@@ -732,6 +732,7 @@ async function refreshDownloads() {
     const res = await client.call('downloads.list');
     const list = res.downloads || [];
     cachedDownloads = list;
+    window.cachedHybridReportsByHash = window.cachedHybridReportsByHash || {};
 
     // Conteo para los botones de filtro
     let countDownloading = 0, countQueued = 0, countPaused = 0, countCompleted = 0, countCompleting = 0;
@@ -837,6 +838,19 @@ async function refreshDownloads() {
     updateSparklines(totalDown, totalUp);
     document.getElementById('downloads-summary').innerHTML =
       `<span style="color:#38bdf8; font-weight:600;">${countDownloading} descargando</span> | <span style="color:#cbd5e1;">${countQueued} en cola</span> | <span style="color:#34d399;">${countCompleted} completadas</span> (${totalSources} fuentes)`;
+
+    if (countBt > 0) {
+      try {
+        const hRes = await client.call('downloads.hybridAlternatives');
+        const map = {};
+        (hRes && hRes.reports ? hRes.reports : []).forEach((rep) => {
+          if (rep && rep.infoHash) map[String(rep.infoHash).toLowerCase()] = rep;
+        });
+        window.cachedHybridReportsByHash = map;
+      } catch (err) {
+        console.debug('Error al consultar alternativas híbridas:', err);
+      }
+    }
 
     renderDownloadsTable();
     renderLiveDownloadsStrip(cachedDownloads);
@@ -1395,6 +1409,14 @@ function renderDownloadsTable() {
       partMapHtml += '</div>';
     }
 
+    const hybridReport = isTorrent ? (window.cachedHybridReportsByHash || {})[(hash || '').toLowerCase()] : null;
+    const hybridAlt = (!isComplete && hybridReport && Array.isArray(hybridReport.alternatives) && !hybridReport.promotedDownloadId)
+      ? hybridReport.alternatives[0]
+      : null;
+    const hybridBtnHtml = hybridAlt
+      ? `<button type="button" class="btn btn-sm" onclick="event.stopPropagation(); promoteHybridAlternative(${JSON.stringify(hash)}, ${JSON.stringify(hybridAlt.ed2kLink)})" title="Alternativa en ${hybridAlt.origin}: ${hybridAlt.fileName} (${hybridAlt.sourceCount} fuentes)">⚡ eD2K (${hybridAlt.sourceCount})</button>`
+      : '';
+
     html += `
       <tr data-id="${id}" class="clickable-row ${isSelected ? 'selected-row' : ''}" onclick="selectDownload('${id}')" ${isComplete ? `ondblclick="window.openPulseVideoPlayer && window.openPulseVideoPlayer({ source: 'download', id: '${id}', title: ${JSON.stringify(humanTitle)}, subtitle: ${JSON.stringify(displayName)} })"` : ''} oncontextmenu="handleRowContextMenu(event, '${id}')">
         <td class="dl-cell-select" style="text-align: center;" onclick="event.stopPropagation();">
@@ -1411,6 +1433,7 @@ function renderDownloadsTable() {
                 ${protocolIcon}
                 ${categoryBadge}
                 <div class="dl-row-title" style="font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${humanTitle}</div>
+                ${hybridBtnHtml}
                 ${(isComplete && typeof window.isDirectUsageMode === 'function' && window.isDirectUsageMode()) ? `<button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); window.openPulseVideoPlayer && window.openPulseVideoPlayer({ source: 'download', id: '${id}', title: ${JSON.stringify(humanTitle)}, subtitle: ${JSON.stringify(displayName)} })" title="Reproducir vídeo">▶ Reproducir</button>` : ''}
                 <button type="button" class="btn btn-sm dl-row-menu-btn" onclick="event.stopPropagation(); handleRowContextMenu(event, '${id}')" aria-label="Acciones de descarga" title="Más acciones">⋮</button>
               </div>
@@ -1852,4 +1875,27 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') hideSmartTooltip();
 });
 window.addEventListener('blur', hideSmartTooltip);
+
+// Promueve una alternativa eD2K/Kad sugerida para un torrent estancado desde la WebUI.
+window.promoteHybridAlternative = async function (infoHash, ed2kLink) {
+  if (typeof client === 'undefined' || !client.ws || client.ws.readyState !== WebSocket.OPEN) {
+    return;
+  }
+  try {
+    await client.call('downloads.promoteHybrid', {
+      infoHash,
+      ed2kLink,
+      removeTorrent: true,
+    });
+    if (typeof showToast === 'function') {
+      showToast('Descarga migrada a eD2K/Kad', 'success');
+    }
+    await refreshDownloads();
+  } catch (err) {
+    console.error('No se pudo promover la alternativa eD2K/Kad:', err);
+    if (typeof showToast === 'function') {
+      showToast(`Error al cambiar a eD2K/Kad: ${err.message || err}`, 'error');
+    }
+  }
+};
 

@@ -627,11 +627,21 @@ async fn handle_torrent_add(
             }
         };
         let target_dest = download_dir.map(PathBuf::from);
+        let bridge_dir = target_dest
+            .clone()
+            .unwrap_or_else(|| state.config.default_download_dir.clone());
+        let bridge_cat = category.map(String::from);
         match engine
-            .add_url(filename, target_dest, category.map(String::from))
+            .add_url(filename, target_dest, bridge_cat.clone())
             .await
         {
             Ok(snap) => {
+                crate::services::HybridBridgeService::spawn_for_torrent(
+                    state.clone(),
+                    snap.info_hash.clone(),
+                    bridge_dir,
+                    bridge_cat,
+                );
                 let torrent_info = json!({
                     "id": (snap.id as i64) + TORRENT_ID_OFFSET,
                     "name": snap.name,

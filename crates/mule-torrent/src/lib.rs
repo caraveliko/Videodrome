@@ -17,8 +17,8 @@ use librqbit::{
     SessionOptions, SessionPersistenceConfig,
 };
 use mule_network_policy::content_policy::{
-    select_torrent_video_files, validate_video_header, HEADER_INSPECT_BYTES,
-    HEADER_INSPECT_MIN_BYTES,
+    is_allowed_video_filename, select_torrent_video_files, validate_video_header,
+    HEADER_INSPECT_BYTES, HEADER_INSPECT_MIN_BYTES,
 };
 use mule_network_policy::{NetworkPolicyManager, NetworkState};
 use serde::{Deserialize, Serialize};
@@ -199,6 +199,13 @@ fn spawn_video_header_watchdog(
             }
         }
     });
+}
+
+/// Metadatos mínimos de un archivo de vídeo dentro de un torrent gestionado.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TorrentVideoFile {
+    pub file_name: String,
+    pub size_bytes: u64,
 }
 
 /// Instantánea pública de estado de una descarga torrent gestionada.
@@ -691,6 +698,44 @@ impl TorrentEngine {
                 .unwrap_or(0),
             output_dir: out_dir.to_string_lossy().to_string(),
             category,
+        })
+    }
+
+    /// Devuelve la lista de archivos de vídeo declarados en los metadatos de un torrent por su `info_hash`.
+    pub fn video_files_by_hash(&self, info_hash: &str) -> Vec<TorrentVideoFile> {
+        let target_hash = info_hash.trim();
+        if target_hash.is_empty() {
+            return Vec::new();
+        }
+        self.session.with_torrents(|torrents| {
+            for (_id, handle) in torrents {
+                if handle.info_hash().as_string().eq_ignore_ascii_case(target_hash) {
+                    return handle
+                        .with_metadata(|meta| {
+                            meta.file_infos
+                                .iter()
+                                .filter_map(|fi| {
+                                    let rel = fi.relative_filename.to_string_lossy();
+                                    let file_name = fi
+                                        .relative_filename
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| rel.into_owned());
+                                    if is_allowed_video_filename(&file_name) {
+                                        Some(TorrentVideoFile {
+                                            file_name,
+                                            size_bytes: fi.len,
+                                        })
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                }
+            }
+            Vec::new()
         })
     }
 

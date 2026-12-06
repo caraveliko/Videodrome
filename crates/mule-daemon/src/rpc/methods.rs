@@ -63,6 +63,10 @@ pub async fn handle_request(
         "downloads.restart" | "downloads.retryConnection" | "downloads.retry" => {
             handle_retry_connection(state, req.params).await
         }
+        "downloads.hybridAlternatives" => {
+            handle_downloads_hybrid_alternatives(state, req.params).await
+        }
+        "downloads.promoteHybrid" => handle_downloads_promote_hybrid(state, req.params).await,
         "history.list" => handle_history_list(state, req.params).await,
         "history.stats" => handle_history_stats(state).await,
         "history.clear" => handle_history_clear(state).await,

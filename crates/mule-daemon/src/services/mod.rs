@@ -10,6 +10,7 @@ pub mod downloads;
 pub mod events;
 pub(crate) mod hello_caps;
 pub mod hole_punch;
+pub mod hybrid_bridge;
 pub mod identity;
 pub mod inbound_listener;
 pub mod incoming_share;
@@ -47,6 +48,7 @@ pub mod uss_ledbat;
 
 pub use client_udp::{ClientUdpService, UdpReaskResult, UdpReaskTarget};
 pub use events::DaemonEvent;
+pub use hybrid_bridge::{HybridAlternative, HybridBridgeReport, HybridBridgeService};
 pub use identity::{IdentityService, IdentityStatus};
 pub use kad::{KadContactEntryDto, KadService, KadStatusSnapshot, NodesDatInspectReport};
 pub use kad_udp::{KadUdpService, KadUdpSnapshot, UdpFirewallStatus};

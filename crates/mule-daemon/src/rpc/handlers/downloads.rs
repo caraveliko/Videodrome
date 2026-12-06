@@ -206,15 +206,22 @@ pub async fn handle_add_ed2k_link(
             .await
             .map_err(JsonRpcError::business)?;
         let snap = engine
-            .add_url(link, Some(target_dir), category_id_opt)
+            .add_url(link, Some(target_dir.clone()), category_id_opt.clone())
             .await
             .map_err(|e| JsonRpcError::business(e.to_string()))?;
+        crate::services::HybridBridgeService::spawn_for_torrent(
+            state.clone(),
+            snap.info_hash.clone(),
+            target_dir,
+            category_id_opt,
+        );
         let u = torrent_info_hash_to_uuid(&snap.info_hash);
         return Ok(json!({
             "downloadId": u.to_string(),
             "status": snap.status,
             "isTorrent": true,
             "name": snap.name,
+            "infoHash": snap.info_hash,
         }));
     }
 
@@ -695,4 +702,73 @@ pub async fn handle_downloads_set_category(
 
     serde_json::to_value(detail)
         .map_err(|e| JsonRpcError::business(format!("Serialization error: {e}")))
+}
+
+/// Consulta las alternativas eD2K/Kad detectadas por el puente híbrido para uno o todos los torrents.
+pub async fn handle_downloads_hybrid_alternatives(
+    state: &AppState,
+    params: Option<Value>,
+) -> Result<Value, JsonRpcError> {
+    if let Some(info_hash) = params
+        .as_ref()
+        .and_then(|p| p["infoHash"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let report = state.hybrid_bridge.get_report(info_hash).await;
+        return Ok(json!({ "report": report }));
+    }
+
+    let reports = state.hybrid_bridge.list_reports().await;
+    Ok(json!({ "reports": reports }))
+}
+
+/// Promueve una alternativa eD2K/Kad sugerida para un torrent y opcionalmente retira el torrent estancado.
+pub async fn handle_downloads_promote_hybrid(
+    state: &AppState,
+    params: Option<Value>,
+) -> Result<Value, JsonRpcError> {
+    let params = params.ok_or_else(|| JsonRpcError::invalid_params("Missing params object"))?;
+    let info_hash = params["infoHash"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| JsonRpcError::invalid_params("Missing 'infoHash' parameter"))?;
+    let ed2k_link = params["ed2kLink"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| JsonRpcError::invalid_params("Missing 'ed2kLink' parameter"))?;
+    let remove_torrent = params["removeTorrent"].as_bool().unwrap_or(true);
+
+    let (output_dir, category_id) = if let Ok(engine) = state.torrent_engine().await {
+        if let Some(tor) = engine
+            .list()
+            .into_iter()
+            .find(|t| t.info_hash.eq_ignore_ascii_case(info_hash))
+        {
+            (std::path::PathBuf::from(tor.output_dir), tor.category)
+        } else {
+            (state.config.default_download_dir.clone(), None)
+        }
+    } else {
+        (state.config.default_download_dir.clone(), None)
+    };
+
+    let download_id = crate::services::hybrid_bridge::promote_to_ed2k(
+        state,
+        info_hash,
+        ed2k_link,
+        &output_dir,
+        category_id,
+        remove_torrent,
+    )
+    .await
+    .map_err(JsonRpcError::business)?;
+
+    Ok(json!({
+        "downloadId": download_id,
+        "promoted": true,
+        "removedTorrent": remove_torrent,
+    }))
 }

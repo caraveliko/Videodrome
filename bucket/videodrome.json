@@ -1,0 +1,33 @@
+{
+    "version": "0.5.4",
+    "description": "Cliente P2P híbrido moderno en Rust (eD2K, Kad DHT y BitTorrent) con WebUI integrada y automatización multimedia.",
+    "homepage": "https://github.com/caraveliko/Videodrome",
+    "license": "GPL-2.0-or-later",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/caraveliko/Videodrome/releases/download/v0.5.4/Videodrome-Server-Windows-x64.zip",
+            "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+    },
+    "bin": [
+        "mule-daemon.exe",
+        "mule-cli.exe"
+    ],
+    "shortcuts": [
+        [
+            "mule-daemon.exe",
+            "Videodrome"
+        ]
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/caraveliko/Videodrome/releases/download/v$version/Videodrome-Server-Windows-x64.zip",
+                "hash": {
+                    "url": "$url.sha256"
+                }
+            }
+        }
+    }
+}

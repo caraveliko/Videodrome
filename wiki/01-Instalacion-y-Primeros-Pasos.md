@@ -90,4 +90,20 @@ Al acceder por primera vez, te recomendamos revisar estos tres ajustes en la pes
 2. **Carpeta de Descargas (*Incoming*)**: Define la ruta de disco donde quieres que se depositen tus archivos completados (ej. `/media/disco/descargas` o `D:\Descargas`).
 3. **Carpeta Temporal (*Temp*)**: Ubicación donde se almacenarán las partes a medias mientras descargan. Te recomendamos que esté en un disco con suficiente espacio libre.
 
+## 6. Instalación Rápida en Windows sin Avisos de SmartScreen (Scoop)
+
+Si descargas el instalador `.exe` directamente desde el navegador, Windows SmartScreen puede mostrar el aviso *«Windows protegió su PC»* porque los binarios *Open Source* sin certificado comercial de firma de código no acumulan reputación automática.
+
+Para instalar **Videodrome** en Windows de forma limpia, verificada por SHA-256 y sin pasar por la marca del navegador (*Mark-of-the-Web*), puedes usar **Scoop** desde PowerShell:
+
+```powershell
+scoop bucket add videodrome https://github.com/caraveliko/Videodrome
+scoop install videodrome
+```
+
+> [!TIP]
+> Cada lanzamiento en GitHub Releases incluye también los manifiestos listos para `winget` (`caraveliko.Videodrome.*.yaml`) y el archivo `.sha256` oficial para verificar la integridad del paquete.
+
+---
+
 ¡Listo! Ya tienes Videodrome preparado para funcionar. Pasa al siguiente manual para aprender a dominar cada pantalla de la interfaz web.

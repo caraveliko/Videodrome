@@ -184,7 +184,7 @@ impl IndexerAggregator {
 
     /// Consulta el servidor eD2K conectado (`OP_SEARCHREQUEST` con filtro de vídeo) con caché
     /// y serialización respetando el espaciado mínimo para no activar límites de tasa del servidor.
-    async fn search_ed2k_server(state: &AppState, query: &str) -> Vec<serde_json::Value> {
+    pub(crate) async fn search_ed2k_server(state: &AppState, query: &str) -> Vec<serde_json::Value> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Vec::new();

@@ -3,6 +3,15 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/), y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.5.4] - 2026-12-06
+
+- **Puente híbrido `Magnet → Kad/eD2K` (`mule-daemon`, `mule-torrent`, `web`)**:
+  - Exposición de los archivos de vídeo resueltos en `TorrentEngine` (`TorrentVideoFile` y `video_files_by_hash`).
+  - Nuevo servicio `HybridBridgeService` con búsqueda cruzada paralela en Kad DHT y servidor eD2K por nombre limpio y tamaño exacto en bytes, caché acotada en memoria (`HYBRID_MAX_CACHED_REPORTS`), vigilancia de estancamiento (90 s sin pares ni descarga) con *failover* automático hacia eD2K/Kad y notificación en tiempo real.
+  - Nuevos métodos JSON-RPC `downloads.hybridAlternatives` y `downloads.promoteHybrid`, y botón `⚡ eD2K (N)` en la WebUI para migrar manualmente alternativas asistidas.
+- **Distribución gratuita en Windows sin avisos de navegador (`bucket/`, `scripts/`, `.github/workflows/release.yml`)**:
+  - Incorporado manifiesto Scoop (`bucket/videodrome.json`) y script `scripts/generate_windows_manifests.ps1` para generar automáticamente en cada *release* los manifiestos de Scoop y `winget` (`caraveliko.Videodrome.*.yaml`).
+
 ## [0.5.2] - 2026-12-04
 
 - **Almacenamiento NAS / NFS y Filmoteca (`mule-daemon`)**:
