@@ -621,9 +621,28 @@ impl AutoGrabber {
         }
     }
 
-    pub(super) fn compute_next_backoff_ms(now: i64, consecutive_failures: u32) -> i64 {
+    /// Calcula el retroceso inteligente acelerado durante las primeras 48 h tras el estreno de una película o episodio.
+    pub(super) fn compute_next_backoff_for_release_ms(
+        now: i64,
+        consecutive_failures: u32,
+        release_date: Option<&str>,
+        digital_release_date: Option<&str>,
+    ) -> i64 {
+        let today = time::OffsetDateTime::now_utc().date();
+        let is_fresh_release = [digital_release_date, release_date]
+            .into_iter()
+            .flatten()
+            .any(|d| {
+                crate::services::media_metadata::days_since_iso_date(Some(d), today)
+                    .is_some_and(|days| (0..=FRESH_RELEASE_BACKOFF_WINDOW_DAYS).contains(&days))
+            });
+        let steps = if is_fresh_release {
+            FRESH_RELEASE_BACKOFF_STEPS_MS
+        } else {
+            BACKOFF_STEPS_MS
+        };
         let idx = (consecutive_failures.saturating_sub(1) as usize)
-            .min(BACKOFF_STEPS_MS.len().saturating_sub(1));
-        now + BACKOFF_STEPS_MS[idx]
+            .min(steps.len().saturating_sub(1));
+        now + steps[idx]
     }
 }

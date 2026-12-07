@@ -90,6 +90,19 @@ pub(super) const BACKOFF_STEPS_MS: &[i64] = &[
     2 * 3600 * 1000, // 3.er fallo: 2 h
     4 * 3600 * 1000, // 4.º+ fallo: 4 h
 ];
+/// Intervalos de retroceso rápido (en ms) durante las primeras 48 h tras el estreno de un título.
+pub(super) const FRESH_RELEASE_BACKOFF_STEPS_MS: &[i64] = &[
+    15 * 60 * 1000, // 1.er fallo: 15 min
+    30 * 60 * 1000, // 2.º fallo: 30 min
+    60 * 60 * 1000, // 3.er fallo: 1 h
+    2 * 3600 * 1000, // 4.º+ fallo: 2 h
+];
+/// Ventana en días desde el estreno durante la cual se aplica retroceso rápido (48 h).
+pub(super) const FRESH_RELEASE_BACKOFF_WINDOW_DAYS: i64 = 2;
+/// Ventana en días desde el estreno para priorizar títulos recién lanzados frente a antiguos (7 días).
+const RECENT_RELEASE_PRIORITY_DAYS: i64 = 7;
+/// Presupuesto máximo de títulos con búsqueda activa por ronda automática para no saturar indexadores.
+const MAX_AUTOGRAB_SEARCHES_PER_ROUND: usize = 12;
 
 mod dispatch;
 mod failover;
@@ -208,6 +221,16 @@ impl AutoGrabber {
             let mut dl_svc = state.downloads.lock().await;
             let _ = dl_svc.set_setting(AUTOGRABBER_STATE_KEY, &raw);
         }
+    }
+
+    /// Devuelve el último `last_status` registrado por el AutoGrabber para cada `media_id`.
+    pub async fn get_last_statuses_map(state: &AppState) -> HashMap<String, String> {
+        let ag_state = Self::load_state(state).await;
+        ag_state
+            .diagnostics
+            .into_iter()
+            .map(|(id, diag)| (id, diag.last_status))
+            .collect()
     }
 
     /// Devuelve el informe de diagnóstico completo para una ficha multimedia (película o serie).
@@ -391,12 +414,51 @@ impl AutoGrabber {
         }))
     }
 
+    /// Emite una notificación de biblioteca cuando un título recibe fecha de estreno o pasa a 'wanted'.
+    pub(crate) async fn notify_release_milestone(
+        state: &AppState,
+        media_id: &str,
+        title: &str,
+        body: String,
+        kind_tag: &str,
+    ) {
+        use crate::services::notifications::{
+            NotificationCategory, NotificationEventInput, NotificationKind, NotificationSeverity,
+        };
+        let notif_title = if kind_tag == "promoted" {
+            format!("¡Estreno disponible! {title}")
+        } else {
+            format!("Fecha confirmada: {title}")
+        };
+        let _ = state
+            .notifications
+            .notify(
+                state,
+                NotificationEventInput {
+                    kind: NotificationKind::MediaReady,
+                    severity: NotificationSeverity::Info,
+                    category: NotificationCategory::Media,
+                    title: notif_title,
+                    body,
+                    metadata: Some(json!({
+                        "mediaId": media_id,
+                        "event": kind_tag,
+                    })),
+                    dedupe_key: Some(format!("media_{kind_tag}:{media_id}")),
+                    cooldown_secs: 3600,
+                },
+            )
+            .await;
+    }
+
     /// Pasada única sobre todos los elementos deseados/mejorables para reparar descargas estancadas, buscar y capturar automáticamente los mejores candidatos
     pub async fn run_auto_grab_round(
         state: &AppState,
         aggregator: &IndexerAggregator,
         force: bool,
     ) -> Value {
+        let round_start_ms = now_ms();
+        let today = time::OffsetDateTime::now_utc().date();
         let (healed_downloads, media_items) = {
             let _pass_guard = autograb_pass_mutex().lock().await;
             let mut ag_state = Self::load_state(state).await;
@@ -412,16 +474,32 @@ impl AutoGrabber {
                 dl_svc.db().list_media_items(None, None).unwrap_or_default()
             };
 
-            // 2. Cola de prioridad: procesar primero los elementos recién añadidos (0 fallos)
+            // 2. Cola de prioridad: primero 'wanted', luego estrenos recientes (últimos 7 días) y menor número de fallos
             items.sort_by_key(|item| {
                 let empty_count = ag_state
                     .diagnostics
                     .get(&item.id)
                     .map(|d| d.consecutive_empty_searches)
                     .unwrap_or(0);
-                let is_wanted_priority = if item.status == "wanted" { 0 } else { 1 };
+                let is_wanted_priority = match item.status.as_str() {
+                    "wanted" => 0,
+                    "unreleased" => 1,
+                    _ => 2,
+                };
+                let is_recent_release = [
+                    item.digital_release_date.as_deref(),
+                    item.release_date.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|d| {
+                    crate::services::media_metadata::days_since_iso_date(Some(d), today)
+                        .is_some_and(|days| (0..=RECENT_RELEASE_PRIORITY_DAYS).contains(&days))
+                });
+                let recent_rank = if is_recent_release { 0 } else { 1 };
                 (
                     is_wanted_priority,
+                    recent_rank,
                     empty_count,
                     std::cmp::Reverse(item.updated_at),
                 )
@@ -432,10 +510,21 @@ impl AutoGrabber {
 
         let mut grabbed_movies = Vec::new();
         let mut grabbed_episodes = Vec::new();
+        let mut active_searches_in_round: usize = 0;
 
         for item in media_items {
             if !item.monitored {
                 continue;
+            }
+            if !force
+                && item.status != "unreleased"
+                && active_searches_in_round >= MAX_AUTOGRAB_SEARCHES_PER_ROUND
+            {
+                tracing::debug!(
+                    limit = MAX_AUTOGRAB_SEARCHES_PER_ROUND,
+                    "AutoGrabber alcanzó el presupuesto máximo de búsquedas por ronda automática"
+                );
+                break;
             }
 
             // Ceder prioridad inmediata si hay una solicitud manual de Auto-Grab esperando turno.
@@ -445,6 +534,11 @@ impl AutoGrabber {
 
             let _pass_guard = autograb_pass_mutex().lock().await;
             let mut ag_state = Self::load_state(state).await;
+            let prev_search_ms = ag_state
+                .diagnostics
+                .get(&item.id)
+                .map(|d| d.last_search_ms)
+                .unwrap_or(0);
 
             if item.media_type == "movie" {
                 if let Some(grabbed) =
@@ -464,6 +558,16 @@ impl AutoGrabber {
                 )
                 .await;
                 grabbed_episodes.append(&mut eps);
+            }
+
+            let updated_diag = ag_state.diagnostics.get(&item.id);
+            let did_active_search = updated_diag.is_some_and(|d| {
+                d.last_search_ms >= round_start_ms
+                    && d.last_search_ms > prev_search_ms
+                    && d.last_status != "unreleased"
+            });
+            if did_active_search {
+                active_searches_in_round += 1;
             }
         }
 

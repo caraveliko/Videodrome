@@ -87,19 +87,215 @@ impl AutoGrabber {
     ) -> Vec<Value> {
         let now = now_ms();
         let mut grabbed_episodes = Vec::new();
+        let mut effective_item = item.clone();
 
-        let episodes = {
+        let mut episodes = {
             let dl_svc = state.downloads.lock().await;
             if let Some(target_season) = only_season {
                 let _ = dl_svc
                     .db()
-                    .set_season_monitored(&item.id, target_season, true, now);
+                    .set_season_monitored(&effective_item.id, target_season, true, now);
             }
             dl_svc
                 .db()
-                .get_episodes_for_media(&item.id)
+                .get_episodes_for_media(&effective_item.id)
                 .unwrap_or_default()
         };
+
+        let today = time::OffsetDateTime::now_utc().date();
+        let today_str = format!("{today}");
+        let current_year = today.year() as u32;
+
+        // Comprobación inteligente de estreno para series: evitar buscar series aún no estrenadas o sin fecha confirmada
+        // y refrescar nuevas temporadas en series 'En emisión' (continuing).
+        if only_episode_id.is_none()
+            && only_season.is_none()
+            && (effective_item.status == "wanted"
+                || effective_item.status == "unreleased"
+                || (effective_item.status == "completed"
+                    && crate::services::media_metadata::is_continuing_show_status(
+                        effective_item.release_status.as_deref(),
+                    )))
+        {
+            let ep_dates: Vec<Option<&str>> =
+                episodes.iter().map(|e| e.air_date.as_deref()).collect();
+            let mut avail = crate::services::media_metadata::evaluate_series_availability(
+                effective_item.year,
+                effective_item.release_date.as_deref(),
+                effective_item.release_status.as_deref(),
+                &ep_dates,
+                &today_str,
+            );
+
+            let prev_had_date = effective_item.release_date.is_some();
+            let adaptive_interval =
+                crate::services::media_metadata::compute_unreleased_refresh_interval_ms(
+                    effective_item.release_date.as_deref(),
+                    None,
+                    today,
+                );
+            let due_for_periodic_refresh = effective_item.status == "unreleased"
+                && (force || now.saturating_sub(effective_item.updated_at) >= adaptive_interval);
+            let due_for_continuing_refresh = effective_item.status != "unreleased"
+                && crate::services::media_metadata::is_continuing_show_status(
+                    effective_item.release_status.as_deref(),
+                )
+                && now.saturating_sub(effective_item.updated_at)
+                    >= crate::services::media_metadata::UNRELEASED_REFRESH_FAR_MS;
+            let missing_release_metadata = effective_item.release_date.is_none()
+                && effective_item.release_status.is_none()
+                && effective_item.year.is_none_or(|y| y >= current_year);
+
+            let mut metadata_updated = false;
+            if effective_item.tvdb_id.is_some()
+                && (due_for_periodic_refresh
+                    || due_for_continuing_refresh
+                    || (!avail.is_released && missing_release_metadata))
+            {
+                if let Some(tv_id) = effective_item.tvdb_id {
+                    if let Ok((meta, fetched_eps)) =
+                        state.media_metadata.get_show_with_episodes(tv_id).await
+                    {
+                        if effective_item.year.is_none() {
+                            effective_item.year = meta.year;
+                        }
+                        if meta.release_date.is_some() {
+                            effective_item.release_date = meta.release_date;
+                        }
+                        if meta.release_status.is_some() {
+                            effective_item.release_status = meta.release_status;
+                        }
+                        if !fetched_eps.is_empty() {
+                            let ep_items: Vec<EpisodeItem> = fetched_eps
+                                .into_iter()
+                                .map(|(season, episode, ep_title, air_date)| EpisodeItem {
+                                    id: Uuid::new_v4().to_string(),
+                                    media_id: effective_item.id.clone(),
+                                    season_number: season,
+                                    episode_number: episode,
+                                    title: ep_title,
+                                    air_date,
+                                    status: "wanted".to_string(),
+                                    monitored: true,
+                                    file_path: None,
+                                    original_release_name: None,
+                                    download_id: None,
+                                    created_at: now,
+                                    updated_at: now,
+                                })
+                                .collect();
+                            let mut dl_svc = state.downloads.lock().await;
+                            let _ = dl_svc.db_mut().sync_episodes_metadata_batch(&ep_items);
+                            episodes = dl_svc
+                                .db()
+                                .get_episodes_for_media(&effective_item.id)
+                                .unwrap_or(episodes);
+                        }
+                        metadata_updated = true;
+
+                        let refreshed_dates: Vec<Option<&str>> =
+                            episodes.iter().map(|e| e.air_date.as_deref()).collect();
+                        avail = crate::services::media_metadata::evaluate_series_availability(
+                            effective_item.year,
+                            effective_item.release_date.as_deref(),
+                            effective_item.release_status.as_deref(),
+                            &refreshed_dates,
+                            &today_str,
+                        );
+                    }
+                }
+            }
+
+            if !avail.is_released {
+                if effective_item.status != "unreleased" || metadata_updated {
+                    effective_item.status = "unreleased".to_string();
+                    let dl_svc = state.downloads.lock().await;
+                    let _ = dl_svc.db().update_media_release_info(
+                        &effective_item.id,
+                        effective_item.year,
+                        effective_item.release_date.as_deref(),
+                        None,
+                        effective_item.release_status.as_deref(),
+                        Some("unreleased"),
+                        now,
+                    );
+                }
+
+                let diag = ag_state
+                    .diagnostics
+                    .entry(effective_item.id.clone())
+                    .or_default();
+                diag.last_search_ms = now;
+                diag.last_status = "unreleased".to_string();
+                diag.summary_message = match avail.available_from {
+                    Some(ref dt) => format!("{} · Estreno previsto: {dt}", avail.reason),
+                    None => format!("{} · Revisión cada 15 días", avail.reason),
+                };
+                let reason_log = diag.summary_message.clone();
+                Self::save_state(state, ag_state).await;
+                if !prev_had_date {
+                    if let Some(ref dt) = effective_item.release_date {
+                        Self::notify_release_milestone(
+                            state,
+                            &effective_item.id,
+                            &effective_item.title,
+                            format!(
+                                "La serie {} ya tiene fecha de estreno: {dt}",
+                                effective_item.title
+                            ),
+                            "date_confirmed",
+                        )
+                        .await;
+                    }
+                }
+                tracing::debug!(
+                    title = %effective_item.title,
+                    reason = %reason_log,
+                    "AutoGrabber omite serie por estrenar"
+                );
+                return grabbed_episodes;
+            } else if effective_item.status == "unreleased" {
+                effective_item.status = "wanted".to_string();
+                let dl_svc = state.downloads.lock().await;
+                let _ = dl_svc.db().update_media_release_info(
+                    &effective_item.id,
+                    effective_item.year,
+                    effective_item.release_date.as_deref(),
+                    None,
+                    effective_item.release_status.as_deref(),
+                    Some("wanted"),
+                    now,
+                );
+                drop(dl_svc);
+                Self::notify_release_milestone(
+                    state,
+                    &effective_item.id,
+                    &effective_item.title,
+                    format!(
+                        "La serie {} se ha estrenado y pasa automáticamente a Buscada",
+                        effective_item.title
+                    ),
+                    "promoted",
+                )
+                .await;
+                tracing::info!(
+                    title = %effective_item.title,
+                    "Serie estrenada: promocionada automáticamente de 'unreleased' a 'wanted'"
+                );
+            } else if metadata_updated {
+                let dl_svc = state.downloads.lock().await;
+                let _ = dl_svc.db().update_media_release_info(
+                    &effective_item.id,
+                    effective_item.year,
+                    effective_item.release_date.as_deref(),
+                    None,
+                    effective_item.release_status.as_deref(),
+                    None,
+                    now,
+                );
+            }
+        }
+        let item = &effective_item;
 
         let active_downloading = episodes
             .iter()
@@ -111,9 +307,6 @@ impl AutoGrabber {
         {
             return grabbed_episodes;
         }
-
-        let today = time::OffsetDateTime::now_utc().date();
-        let today_str = format!("{today}");
 
         let mut wanted_eps: Vec<EpisodeItem> = episodes
             .iter()
@@ -129,9 +322,16 @@ impl AutoGrabber {
                 if !ep.monitored || ep.status != "wanted" {
                     return false;
                 }
-                if let Some(ref d) = ep.air_date {
-                    if !d.is_empty() && d.as_str() > today_str.as_str() {
-                        return false;
+                match ep.air_date.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+                    Some(d) => {
+                        if d > today_str.as_str() {
+                            return false;
+                        }
+                    }
+                    None => {
+                        if item.year.is_none_or(|y| y >= current_year) {
+                            return false;
+                        }
                     }
                 }
                 if !force {
@@ -928,8 +1128,12 @@ impl AutoGrabber {
                     ep_diag.valid_candidates = 0;
                     ep_diag.consecutive_empty_searches =
                         ep_diag.consecutive_empty_searches.saturating_add(1);
-                    ep_diag.next_eligible_search_ms =
-                        Self::compute_next_backoff_ms(now, ep_diag.consecutive_empty_searches);
+                    ep_diag.next_eligible_search_ms = Self::compute_next_backoff_for_release_ms(
+                        now,
+                        ep_diag.consecutive_empty_searches,
+                        ep.air_date.as_deref(),
+                        None,
+                    );
                     ep_diag.top_rejection_reasons = formatted_reasons.clone();
                     ep_diag.last_status = if total_candidates == 0 {
                         "no_results".to_string()

@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// Intervalo mínimo (en milisegundos) entre refrescos de fechas de estreno para películas pendientes (12 horas).
-const UNRELEASED_METADATA_REFRESH_MS: i64 = 12 * 60 * 60 * 1000;
-
 impl AutoGrabber {
     /// Ejecuta la búsqueda, el filtrado, el diagnóstico y la descarga automática para una película dada.
     pub(super) async fn process_movie_item(
@@ -24,13 +21,21 @@ impl AutoGrabber {
             let today_str = format!("{today}");
             let current_year = today.year() as u32;
 
+            let has_no_dates =
+                effective_item.release_date.is_none() && effective_item.digital_release_date.is_none();
+            let refresh_interval = crate::services::media_metadata::compute_unreleased_refresh_interval_ms(
+                effective_item.release_date.as_deref(),
+                effective_item.digital_release_date.as_deref(),
+                today,
+            );
+
+            let prev_had_date =
+                effective_item.release_date.is_some() || effective_item.digital_release_date.is_some();
+
             let needs_refresh = effective_item.tmdb_id.is_some()
                 && ((effective_item.status == "unreleased"
-                    && now.saturating_sub(effective_item.updated_at)
-                        >= UNRELEASED_METADATA_REFRESH_MS)
-                    || (effective_item.release_date.is_none()
-                        && effective_item.digital_release_date.is_none()
-                        && effective_item.year.is_none_or(|y| y >= current_year)));
+                    && (force || now.saturating_sub(effective_item.updated_at) >= refresh_interval))
+                    || (has_no_dates && effective_item.year.is_none_or(|y| y >= current_year)));
 
             let mut metadata_updated = false;
             if needs_refresh {
@@ -88,6 +93,25 @@ impl AutoGrabber {
                 };
                 let reason_log = diag.summary_message.clone();
                 Self::save_state(state, ag_state).await;
+                let confirmed_new_date = effective_item
+                    .digital_release_date
+                    .as_deref()
+                    .or(effective_item.release_date.as_deref());
+                if !prev_had_date {
+                    if let Some(dt) = confirmed_new_date {
+                        Self::notify_release_milestone(
+                            state,
+                            &effective_item.id,
+                            &effective_item.title,
+                            format!(
+                                "{} ya tiene fecha confirmada: {dt}",
+                                effective_item.title
+                            ),
+                            "date_confirmed",
+                        )
+                        .await;
+                    }
+                }
                 tracing::debug!(
                     title = %effective_item.title,
                     reason = %reason_log,
@@ -106,6 +130,18 @@ impl AutoGrabber {
                     Some("wanted"),
                     now,
                 );
+                drop(dl_svc);
+                Self::notify_release_milestone(
+                    state,
+                    &effective_item.id,
+                    &effective_item.title,
+                    format!(
+                        "{} se ha estrenado y pasa automáticamente a Buscada",
+                        effective_item.title
+                    ),
+                    "promoted",
+                )
+                .await;
                 tracing::info!(
                     title = %effective_item.title,
                     "Película estrenada: promocionada automáticamente de 'unreleased' a 'wanted'"
@@ -450,8 +486,12 @@ impl AutoGrabber {
         diag.total_candidates = total_candidates;
         diag.valid_candidates = 0;
         diag.consecutive_empty_searches = diag.consecutive_empty_searches.saturating_add(1);
-        diag.next_eligible_search_ms =
-            Self::compute_next_backoff_ms(now, diag.consecutive_empty_searches);
+        diag.next_eligible_search_ms = Self::compute_next_backoff_for_release_ms(
+            now,
+            diag.consecutive_empty_searches,
+            item.release_date.as_deref(),
+            item.digital_release_date.as_deref(),
+        );
         diag.top_rejection_reasons = formatted_reasons.clone();
 
         if is_upgrade {

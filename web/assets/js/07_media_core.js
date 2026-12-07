@@ -65,6 +65,7 @@ function updateMediaCounters() {
   setEl('count-media-downloading', downloading);
   setEl('count-media-wanted', wanted);
   setEl('count-media-unreleased', unreleased);
+  document.querySelector('#media-quick-filters [data-mquick="downloading"]')?.classList.toggle('has-live', downloading > 0);
   if (typeof window.syncShellNavigationState === 'function') {
     window.syncShellNavigationState();
   }
@@ -661,6 +662,20 @@ async function prefetchFlipCardMeta(mediaId) {
   }
 }
 
+function formatReleaseCountdown(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return '';
+  const m = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return dateStr;
+  const targetUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const diffDays = Math.round((targetUtc - todayUtc) / 86400000);
+  if (diffDays <= 0) return `Hoy (${m[0]})`;
+  if (diffDays === 1) return `Mañana (${m[0]})`;
+  if (diffDays <= 90) return `En ${diffDays} días (${m[0]})`;
+  return m[0];
+}
+
 function renderMediaCards() {
   const container = document.getElementById('media-grid-container');
   const emptyMsg = document.getElementById('media-empty-msg');
@@ -678,6 +693,17 @@ function renderMediaCards() {
     }
     return true;
   });
+
+  if (currentMediaStatusFilter === 'unreleased') {
+    filtered.sort((a, b) => {
+      const da = a.digitalReleaseDate || a.releaseDate || '';
+      const db = b.digitalReleaseDate || b.releaseDate || '';
+      if (da && db) return da.localeCompare(db);
+      if (da) return -1;
+      if (db) return 1;
+      return (a.year || 9999) - (b.year || 9999) || (a.title || '').localeCompare(b.title || '');
+    });
+  }
 
   if (filtered.length === 0) {
     container.innerHTML = '';
@@ -751,32 +777,47 @@ function renderCardQualityLogo(item) {
     let posterProgressBar = '';
     let backStatusLabel = '🟢 En disco';
     let backStatusClass = 'is-done';
+    let cardStatusClass = '';
     if (item.status === 'downloading') {
       statusBadge = `<span class="badge badge-dl media-exception-badge">⬇ Descargando</span>`;
       backStatusLabel = '⬇ Descargando';
       backStatusClass = 'is-dl';
       let dlPct = 0;
+      let dlSources = null;
       if (item.downloadId && window.latestDownloadsMap instanceof Map) {
         const dl = window.latestDownloadsMap.get(String(item.downloadId));
         if (dl) {
           const total = dl.totalBytes || dl.total_bytes || 0;
           const received = dl.receivedBytes || dl.received_bytes || 0;
           dlPct = total > 0 ? Math.min(100, (received / total) * 100) : (dl.progress ? Math.min(100, dl.progress * 100) : 0);
+          dlSources = dl.sourceCount || dl.source_count || 0;
         }
       }
+      cardStatusClass = dlSources === 0 ? ' media-card-no-sources' : ' media-card-wanted';
       if (dlPct > 0) {
         posterProgressBar = `<div class="media-poster-progress" aria-hidden="true"><div class="media-poster-progress-fill" style="width: ${dlPct.toFixed(1)}%;"></div></div>`;
       }
     } else if (item.status === 'wanted') {
-      statusBadge = `<span class="badge badge-wait media-exception-badge">🟡 Buscada</span>`;
-      backStatusLabel = '🟡 Buscada';
-      backStatusClass = 'is-wait';
+      const noSourcesFound = item.lastAutoGrabStatus === 'no_results' || item.lastAutoGrabStatus === 'rejected_all';
+      statusBadge = noSourcesFound
+        ? `<span class="badge badge-err media-exception-badge">🔴 Sin fuentes</span>`
+        : `<span class="badge badge-wait media-exception-badge">🟡 Buscada</span>`;
+      backStatusLabel = noSourcesFound ? '🔴 Sin fuentes' : '🟡 Buscada';
+      backStatusClass = noSourcesFound ? 'is-err' : 'is-wait';
+      cardStatusClass = noSourcesFound ? ' media-card-no-sources' : ' media-card-wanted';
     } else if (item.status === 'unreleased') {
-      statusBadge = `<span class="badge badge-ed2k media-exception-badge">🗓 Por estrenar</span>`;
-      backStatusLabel = item.digitalReleaseDate
-        ? `🗓 Disp. ${item.digitalReleaseDate}`
-        : (item.releaseDate ? `🗓 Estreno ${item.releaseDate}` : '🗓 Por estrenar');
+      const effectiveDate = item.digitalReleaseDate || item.releaseDate;
+      const countdown = effectiveDate ? formatReleaseCountdown(effectiveDate) : '';
+      const footerLabel = countdown ? `🗓 ${escapeHtml(countdown)}` : '🗓 A la espera';
+      statusBadge = `
+        <div class="media-unreleased-ribbon" aria-label="On release">ON RELEASE</div>
+        <div class="media-unreleased-footer">${footerLabel}</div>
+      `;
+      backStatusLabel = countdown
+        ? `🗓 ${countdown}`
+        : '🗓 Por determinar';
       backStatusClass = 'is-wait';
+      cardStatusClass = ' media-card-unreleased';
     }
 
     const safeTitleData = escapeHtml(item.title);
@@ -831,8 +872,12 @@ function renderCardQualityLogo(item) {
 
     const flipDir = Math.random() < 0.5 ? 'left' : 'right';
 
+    const epCountHtml = (!isMovie && typeof item.totalEpisodes === 'number' && item.totalEpisodes > 0)
+      ? `<span class="media-ep-count" title="Episodios en disco (${Number(item.completedEpisodes || 0)} de ${item.totalEpisodes})">${Number(item.completedEpisodes || 0)}/${item.totalEpisodes}</span>`
+      : '';
+
     return `
-      <div class="media-card movie-card" id="media-card-${escapeHtml(item.id)}" data-flip-dir="${flipDir}" data-media-action="open-detail" data-media-id="${escapeHtml(item.id)}" data-media-context="folder" data-path="${safeFilePathData}" data-title="${safeTitleData}" onmouseenter="prefetchFlipCardMeta('${escapeHtml(item.id)}')" onmouseleave="this.dataset.flipDir = Math.random() < 0.5 ? 'left' : 'right'">
+      <div class="media-card movie-card${cardStatusClass}" id="media-card-${escapeHtml(item.id)}" data-flip-dir="${flipDir}" data-media-action="open-detail" data-media-id="${escapeHtml(item.id)}" data-media-context="folder" data-path="${safeFilePathData}" data-title="${safeTitleData}" onmouseenter="prefetchFlipCardMeta('${escapeHtml(item.id)}')" onmouseleave="this.dataset.flipDir = Math.random() < 0.5 ? 'left' : 'right'">
         <div class="media-poster-box movie-poster-box">
           <div class="media-flip-inner">
             <div class="media-flip-face media-flip-front">
@@ -862,6 +907,7 @@ function renderCardQualityLogo(item) {
             <span class="media-meta-left" title="${isMovie ? 'Película' : 'Serie TV'}">
               ${typeIcon}
               <span>${yearStr}</span>
+              ${epCountHtml}
             </span>
             ${renderCardQualityLogo(item)}
           </div>

@@ -104,6 +104,7 @@ pub async fn handle_request(
         "media.grabRelease" => handle_media_grab_release(state, req.params).await,
         "media.scanDisk" => handle_media_scan_disk(state).await,
         "media.refreshMetadata" => handle_media_refresh_metadata(state).await,
+        "media.refreshUnreleased" => handle_media_refresh_unreleased(state, req.params).await,
         "media.calendar" => handle_media_calendar(state, req.params).await,
         "media.autoGrab" => handle_media_auto_grab(state, req.params).await,
         "media.replaceWrongLanguage" => {

@@ -570,7 +570,6 @@ window.handleRowContextMenu = (event, id) => {
   if (event) event.preventDefault();
   if (!contextMenu) return;
   contextMenuTargetId = id;
-  selectDownload(id);
 
   const targetDl = cachedDownloads.find(d => ((d.snapshot || d).id || d.id) === id);
   const snap = targetDl ? (targetDl.snapshot || targetDl) : {};

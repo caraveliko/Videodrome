@@ -2754,6 +2754,65 @@ main {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
   pointer-events: none;
 }
+/* Ficha en espera de estreno: cinta diagonal + franja inferior con fecha (sin borde de color) */
+.media-card-unreleased .media-poster-img {
+  filter: saturate(0.76) brightness(0.88);
+}
+.media-unreleased-ribbon {
+  position: absolute;
+  top: 18px;
+  left: -34px;
+  width: 132px;
+  padding: 4px 0;
+  text-align: center;
+  transform: rotate(-45deg);
+  background: linear-gradient(135deg, #7c3aed 0%, #a78bfa 100%);
+  color: #ffffff;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  border-top: 1px solid rgba(255, 255, 255, 0.28);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.55);
+  z-index: 3;
+  pointer-events: none;
+}
+.media-unreleased-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 5px 8px;
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border-top: 1px solid rgba(167, 139, 250, 0.35);
+  color: #ddd6fe;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 2;
+  pointer-events: none;
+}
+.media-ep-count {
+  font-size: 0.65rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 2px;
+  line-height: 1.3;
+}
 .media-card-body, .movie-info {
   padding: 10px 12px;
   display: flex;
@@ -3317,6 +3376,7 @@ main {
   .media-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 8px !important;
+    padding: 0 2px;
   }
   .btn {
     padding: 6px 9px !important;

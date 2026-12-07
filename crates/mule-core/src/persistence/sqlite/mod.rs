@@ -1075,8 +1075,21 @@ impl Database {
         media::insert_episodes_batch(&mut self.conn, episodes)
     }
 
+    pub fn sync_episodes_metadata_batch(
+        &mut self,
+        episodes: &[EpisodeItem],
+    ) -> Result<usize, CoreError> {
+        media::sync_episodes_metadata_batch(&mut self.conn, episodes)
+    }
+
     pub fn get_episodes_for_media(&self, media_id: &str) -> Result<Vec<EpisodeItem>, CoreError> {
         media::get_episodes_for_media(&self.conn, media_id)
+    }
+
+    pub fn get_episode_counts_by_media(
+        &self,
+    ) -> Result<std::collections::HashMap<String, (usize, usize)>, CoreError> {
+        media::get_episode_counts_by_media(&self.conn)
     }
 
     pub fn get_episode_by_id(&self, episode_id: &str) -> Result<Option<EpisodeItem>, CoreError> {

@@ -81,12 +81,36 @@ window.renderInspectorDownloadPerf = (id) => {
   return true;
 };
 
+let inspectorCloseTimer = null;
+let inspectorSwitchTimer = null;
+
 window.selectDownload = (id) => {
+  const inspector = document.getElementById('download-inspector');
+  const prevId = selectedDownloadId;
+  const wasActive = inspector.classList.contains('active') && !inspector.classList.contains('is-closing');
+
+  if (inspectorCloseTimer) {
+    clearTimeout(inspectorCloseTimer);
+    inspectorCloseTimer = null;
+  }
+  inspector.classList.remove('is-closing');
+
   selectedDownloadId = id;
   lastRenderedPeersKey = '';
   lastRenderedPartsKey = '';
-  const inspector = document.getElementById('download-inspector');
   inspector.classList.add('active');
+
+  if (wasActive && prevId && prevId !== id) {
+    inspector.classList.remove('is-switching');
+    void inspector.offsetWidth;
+    inspector.classList.add('is-switching');
+    if (inspectorSwitchTimer) clearTimeout(inspectorSwitchTimer);
+    inspectorSwitchTimer = setTimeout(() => {
+      inspector.classList.remove('is-switching');
+      inspectorSwitchTimer = null;
+    }, 240);
+  }
+
   document.querySelectorAll('#downloads-list tr').forEach(r => {
     r.classList.toggle('selected-row', r.dataset.id === id);
   });
@@ -94,11 +118,42 @@ window.selectDownload = (id) => {
 };
 
 window.closeInspector = () => {
+  const inspector = document.getElementById('download-inspector');
+  if (!inspector || (!inspector.classList.contains('active') && !selectedDownloadId)) return;
+
   selectedDownloadId = null;
   window.selectedDownloadSnap = null;
-  document.getElementById('download-inspector').classList.remove('active');
   document.querySelectorAll('#downloads-list tr').forEach(r => r.classList.remove('selected-row'));
+
+  if (inspectorSwitchTimer) {
+    clearTimeout(inspectorSwitchTimer);
+    inspectorSwitchTimer = null;
+  }
+  inspector.classList.remove('is-switching');
+  inspector.classList.add('is-closing');
+
+  if (inspectorCloseTimer) clearTimeout(inspectorCloseTimer);
+  inspectorCloseTimer = setTimeout(() => {
+    inspector.classList.remove('active', 'is-closing');
+    inspectorCloseTimer = null;
+  }, 170);
 };
+
+// Minimizar el inspector al hacer clic fuera de él y fuera de las filas de descargas
+document.addEventListener('click', (e) => {
+  if (!selectedDownloadId) return;
+  const target = e.target;
+  if (!target || !target.closest) return;
+  if (
+    target.closest('#download-inspector')
+    || target.closest('#downloads-list tr.clickable-row')
+    || target.closest('#context-menu')
+    || target.closest('.modal-overlay, .pc-modal-backdrop, #pc-video-player-overlay')
+  ) {
+    return;
+  }
+  window.closeInspector();
+});
 
 /**
  * Normaliza un texto para comparar títulos de descargas con la Filmoteca.

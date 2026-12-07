@@ -67,14 +67,48 @@ pub async fn handle_media_list(
     let filter_type = params.as_ref().and_then(|p| p["type"].as_str());
     let filter_status = params.as_ref().and_then(|p| p["status"].as_str());
 
-    let dl_svc = state.downloads.lock().await;
-    let items = dl_svc
-        .db()
-        .list_media_items(filter_type, filter_status)
-        .map_err(|e| JsonRpcError::business(format!("Database error: {e}")))?;
+    let (items, episode_counts) = {
+        let dl_svc = state.downloads.lock().await;
+        let items = dl_svc
+            .db()
+            .list_media_items(filter_type, filter_status)
+            .map_err(|e| JsonRpcError::business(format!("Database error: {e}")))?;
+        let episode_counts = dl_svc.db().get_episode_counts_by_media().unwrap_or_default();
+        (items, episode_counts)
+    };
 
-    serde_json::to_value(items)
-        .map_err(|e| JsonRpcError::business(format!("Serialization error: {e}")))
+    let last_statuses = crate::services::AutoGrabber::get_last_statuses_map(state).await;
+
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let mut val = serde_json::to_value(&item)
+            .map_err(|e| JsonRpcError::business(format!("Serialization error: {e}")))?;
+        if let Some(obj) = val.as_object_mut() {
+            if let Some(last_status) = last_statuses.get(&item.id) {
+                obj.insert(
+                    "lastAutoGrabStatus".to_string(),
+                    Value::String(last_status.clone()),
+                );
+            }
+            if item.media_type == "tv" {
+                if let Some(&(completed_eps, total_eps)) = episode_counts.get(&item.id) {
+                    if total_eps > 0 {
+                        obj.insert(
+                            "completedEpisodes".to_string(),
+                            Value::Number(serde_json::Number::from(completed_eps)),
+                        );
+                        obj.insert(
+                            "totalEpisodes".to_string(),
+                            Value::Number(serde_json::Number::from(total_eps)),
+                        );
+                    }
+                }
+            }
+        }
+        out.push(val);
+    }
+
+    Ok(Value::Array(out))
 }
 
 /// Obtiene un único elemento multimedia con su lista completa de episodios (para series) y créditos/metadatos detallados
@@ -288,10 +322,23 @@ pub async fn handle_media_add(
     let id = Uuid::new_v4().to_string();
     let now = now_ms();
 
-    // Obtener episodios antes de adquirir el bloqueo si es una serie de TV
+    // Obtener metadatos de estreno y episodios antes de adquirir el bloqueo si es una serie de TV
     let episodes_to_insert = if media_type == "tv" {
         if let Some(tv_id) = tvdb_id {
-            state.media_metadata.get_show_episodes(tv_id).await.ok()
+            if let Ok((meta, eps)) = state.media_metadata.get_show_with_episodes(tv_id).await {
+                if year.is_none() {
+                    year = meta.year;
+                }
+                if release_date.is_none() {
+                    release_date = meta.release_date;
+                }
+                if release_status.is_none() {
+                    release_status = meta.release_status;
+                }
+                Some(eps)
+            } else {
+                None
+            }
         } else {
             None
         }
@@ -321,14 +368,30 @@ pub async fn handle_media_add(
         }
     }
 
+    let today = time::OffsetDateTime::now_utc().date();
+    let today_str = format!("{today}");
     let initial_status = if media_type == "movie" {
-        let today = time::OffsetDateTime::now_utc().date();
-        let today_str = format!("{today}");
         crate::services::media_metadata::evaluate_movie_availability(
             year,
             release_date.as_deref(),
             digital_release_date.as_deref(),
             release_status.as_deref(),
+            &today_str,
+        )
+        .recommended_status
+        .to_string()
+    } else if media_type == "tv" {
+        let ep_dates: Vec<Option<&str>> = episodes_to_insert
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(|(_, _, _, d)| d.as_deref())
+            .collect();
+        crate::services::media_metadata::evaluate_series_availability(
+            year,
+            release_date.as_deref(),
+            release_status.as_deref(),
+            &ep_dates,
             &today_str,
         )
         .recommended_status
@@ -1729,4 +1792,208 @@ pub async fn handle_media_clean(
     }
 
     Ok(clean_res)
+}
+
+/// Comprueba de inmediato fechas de estreno y episodios para un título concreto (`id`) o para toda la cola 'Por estrenar'.
+pub async fn handle_media_refresh_unreleased(
+    state: &AppState,
+    params: Option<Value>,
+) -> Result<Value, JsonRpcError> {
+    let target_id = params
+        .as_ref()
+        .and_then(|p| p["id"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    let items = {
+        let dl_svc = state.downloads.lock().await;
+        if let Some(ref id) = target_id {
+            match dl_svc.db().get_media_item(id) {
+                Ok(Some(item)) => vec![item],
+                Ok(None) => return Err(JsonRpcError::business(format!("Media item not found: {id}"))),
+                Err(e) => return Err(JsonRpcError::business(format!("Database error: {e}"))),
+            }
+        } else {
+            dl_svc
+                .db()
+                .list_media_items(None, Some("unreleased"))
+                .unwrap_or_default()
+        }
+    };
+
+    let today = time::OffsetDateTime::now_utc().date();
+    let today_str = format!("{today}");
+    let now = now_ms();
+    let mut checked = 0usize;
+    let mut updated = 0usize;
+    let mut promoted = 0usize;
+    let mut last_item_json = Value::Null;
+
+    for mut item in items {
+        checked += 1;
+        let prev_status = item.status.clone();
+        let prev_had_date = item.release_date.is_some() || item.digital_release_date.is_some();
+
+        if item.media_type == "movie" {
+            if let Some(tid) = item.tmdb_id {
+                if let Ok(meta) = state.media_metadata.get_movie(tid).await {
+                    if item.year.is_none() {
+                        item.year = meta.year;
+                    }
+                    if meta.release_date.is_some() {
+                        item.release_date = meta.release_date;
+                    }
+                    if meta.digital_release_date.is_some() {
+                        item.digital_release_date = meta.digital_release_date;
+                    }
+                    if meta.release_status.is_some() {
+                        item.release_status = meta.release_status;
+                    }
+                }
+            }
+            let avail = crate::services::media_metadata::evaluate_movie_availability(
+                item.year,
+                item.release_date.as_deref(),
+                item.digital_release_date.as_deref(),
+                item.release_status.as_deref(),
+                &today_str,
+            );
+            let new_status = if item.status == "unreleased" && avail.is_released {
+                "wanted"
+            } else if item.status == "wanted" && !avail.is_released {
+                "unreleased"
+            } else {
+                item.status.as_str()
+            };
+            let dl_svc = state.downloads.lock().await;
+            let _ = dl_svc.db().update_media_release_info(
+                &item.id,
+                item.year,
+                item.release_date.as_deref(),
+                item.digital_release_date.as_deref(),
+                item.release_status.as_deref(),
+                Some(new_status),
+                now,
+            );
+            drop(dl_svc);
+            item.status = new_status.to_string();
+        } else if item.media_type == "tv" {
+            if let Some(tv_id) = item.tvdb_id {
+                if let Ok((meta, fetched_eps)) =
+                    state.media_metadata.get_show_with_episodes(tv_id).await
+                {
+                    if item.year.is_none() {
+                        item.year = meta.year;
+                    }
+                    if meta.release_date.is_some() {
+                        item.release_date = meta.release_date;
+                    }
+                    if meta.release_status.is_some() {
+                        item.release_status = meta.release_status;
+                    }
+                    if !fetched_eps.is_empty() {
+                        let ep_items: Vec<EpisodeItem> = fetched_eps
+                            .into_iter()
+                            .map(|(season, episode, ep_title, air_date)| EpisodeItem {
+                                id: Uuid::new_v4().to_string(),
+                                media_id: item.id.clone(),
+                                season_number: season,
+                                episode_number: episode,
+                                title: ep_title,
+                                air_date,
+                                status: "wanted".to_string(),
+                                monitored: true,
+                                file_path: None,
+                                original_release_name: None,
+                                download_id: None,
+                                created_at: now,
+                                updated_at: now,
+                            })
+                            .collect();
+                        let mut dl_svc = state.downloads.lock().await;
+                        let _ = dl_svc.db_mut().sync_episodes_metadata_batch(&ep_items);
+                    }
+                }
+            }
+            let episodes = {
+                let dl_svc = state.downloads.lock().await;
+                dl_svc
+                    .db()
+                    .get_episodes_for_media(&item.id)
+                    .unwrap_or_default()
+            };
+            let ep_dates: Vec<Option<&str>> =
+                episodes.iter().map(|e| e.air_date.as_deref()).collect();
+            let avail = crate::services::media_metadata::evaluate_series_availability(
+                item.year,
+                item.release_date.as_deref(),
+                item.release_status.as_deref(),
+                &ep_dates,
+                &today_str,
+            );
+            let new_status = if item.status == "unreleased" && avail.is_released {
+                "wanted"
+            } else if item.status == "wanted" && !avail.is_released {
+                "unreleased"
+            } else {
+                item.status.as_str()
+            };
+            let dl_svc = state.downloads.lock().await;
+            let _ = dl_svc.db().update_media_release_info(
+                &item.id,
+                item.year,
+                item.release_date.as_deref(),
+                None,
+                item.release_status.as_deref(),
+                Some(new_status),
+                now,
+            );
+            drop(dl_svc);
+            item.status = new_status.to_string();
+        }
+
+        updated += 1;
+        if prev_status == "unreleased" && item.status == "wanted" {
+            promoted += 1;
+            crate::services::AutoGrabber::notify_release_milestone(
+                state,
+                &item.id,
+                &item.title,
+                format!("{} se ha estrenado y pasa a Buscada", item.title),
+                "promoted",
+            )
+            .await;
+        } else if !prev_had_date && (item.release_date.is_some() || item.digital_release_date.is_some()) {
+            let dt = item
+                .digital_release_date
+                .as_deref()
+                .or(item.release_date.as_deref())
+                .unwrap_or("");
+            crate::services::AutoGrabber::notify_release_milestone(
+                state,
+                &item.id,
+                &item.title,
+                format!("{} ya tiene fecha confirmada: {dt}", item.title),
+                "date_confirmed",
+            )
+            .await;
+        }
+
+        last_item_json = json!({
+            "id": item.id,
+            "status": item.status,
+            "releaseDate": item.release_date,
+            "digitalReleaseDate": item.digital_release_date,
+            "releaseStatus": item.release_status,
+            "year": item.year,
+        });
+    }
+
+    Ok(json!({
+        "checked": checked,
+        "updated": updated,
+        "promoted": promoted,
+        "item": last_item_json,
+    }))
 }

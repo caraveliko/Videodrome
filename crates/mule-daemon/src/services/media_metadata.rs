@@ -173,14 +173,25 @@ pub fn normalize_iso_date(raw: Option<&str>) -> Option<String> {
     Some(date_part.to_string())
 }
 
-/// Suma `days` días a una fecha `"YYYY-MM-DD"`.
-pub fn add_days_to_iso_date(date_str: &str, days: i64) -> Option<String> {
+/// Intervalo de refresco remoto cuando el estreno está a más de 30 días o sin fecha confirmada (15 días).
+pub const UNRELEASED_REFRESH_FAR_MS: i64 = 15 * 24 * 60 * 60 * 1000;
+/// Intervalo de refresco remoto durante el último mes previo al estreno (3 días).
+pub const UNRELEASED_REFRESH_MONTH_MS: i64 = 3 * 24 * 60 * 60 * 1000;
+/// Intervalo de refresco remoto durante los últimos 7 días previos al estreno (6 horas).
+pub const UNRELEASED_REFRESH_WEEK_MS: i64 = 6 * 60 * 60 * 1000;
+
+fn parse_iso_date(date_str: &str) -> Option<time::Date> {
     let norm = normalize_iso_date(Some(date_str))?;
     let year: i32 = norm[..4].parse().ok()?;
     let month_u8: u8 = norm[5..7].parse().ok()?;
     let day: u8 = norm[8..10].parse().ok()?;
     let month = time::Month::try_from(month_u8).ok()?;
-    let parsed = time::Date::from_calendar_date(year, month, day).ok()?;
+    time::Date::from_calendar_date(year, month, day).ok()
+}
+
+/// Suma `days` días a una fecha `"YYYY-MM-DD"`.
+pub fn add_days_to_iso_date(date_str: &str, days: i64) -> Option<String> {
+    let parsed = parse_iso_date(date_str)?;
     let shifted = parsed.checked_add(time::Duration::days(days))?;
     Some(format!(
         "{:04}-{:02}-{:02}",
@@ -188,6 +199,46 @@ pub fn add_days_to_iso_date(date_str: &str, days: i64) -> Option<String> {
         u8::from(shifted.month()),
         shifted.day()
     ))
+}
+
+/// Devuelve los días transcurridos desde `date_str` hasta `today` (negativo si aún es futura).
+pub fn days_since_iso_date(date_str: Option<&str>, today: time::Date) -> Option<i64> {
+    let parsed = date_str.and_then(parse_iso_date)?;
+    Some((today - parsed).whole_days())
+}
+
+/// Calcula el intervalo adaptativo de refresco remoto según la cercanía del estreno.
+pub fn compute_unreleased_refresh_interval_ms(
+    release_date: Option<&str>,
+    digital_release_date: Option<&str>,
+    today: time::Date,
+) -> i64 {
+    let target = normalize_iso_date(digital_release_date).or_else(|| normalize_iso_date(release_date));
+    let Some(days_until) = target
+        .as_deref()
+        .and_then(|d| days_since_iso_date(Some(d), today))
+        .map(|since| -since)
+    else {
+        return UNRELEASED_REFRESH_FAR_MS;
+    };
+
+    if days_until <= 0 {
+        0
+    } else if days_until <= 7 {
+        UNRELEASED_REFRESH_WEEK_MS
+    } else if days_until <= 30 {
+        UNRELEASED_REFRESH_MONTH_MS
+    } else {
+        UNRELEASED_REFRESH_FAR_MS
+    }
+}
+
+/// Indica si el estado de una serie corresponde a una emisión continua susceptible de anunciar nuevas temporadas.
+pub fn is_continuing_show_status(status: Option<&str>) -> bool {
+    matches!(
+        status.unwrap_or("").trim().to_ascii_lowercase().as_str(),
+        "continuing" | "running" | "returning series" | "returning_series"
+    )
 }
 
 /// Extrae `(release_date_cinemas, digital_release_date, release_status)` de un JSON de Radarr/TMDB.
@@ -313,6 +364,116 @@ pub fn evaluate_media_item_availability(item: &MediaItem) -> MovieAvailability {
         item.release_status.as_deref(),
         &today_str,
     )
+}
+
+/// Evalúa de forma inteligente si una serie de TV ya ha comenzado a emitirse y es elegible para descarga automática.
+pub fn evaluate_series_availability(
+    year: Option<u32>,
+    release_date: Option<&str>,
+    release_status: Option<&str>,
+    episodes_air_dates: &[Option<&str>],
+    today_str: &str,
+) -> MovieAvailability {
+    let current_year = today_str.get(..4).and_then(|y| y.parse::<u32>().ok());
+    let status_lower = release_status.unwrap_or("").trim().to_ascii_lowercase();
+    let norm_first_aired = normalize_iso_date(release_date);
+
+    let mut earliest_ep_date: Option<String> = None;
+    let mut has_aired_episode = false;
+    for raw_ep_date in episodes_air_dates {
+        if let Some(ep_date) = normalize_iso_date(*raw_ep_date) {
+            if ep_date.as_str() <= today_str {
+                has_aired_episode = true;
+            }
+            if earliest_ep_date
+                .as_ref()
+                .is_none_or(|prev| ep_date < *prev)
+            {
+                earliest_ep_date = Some(ep_date);
+            }
+        }
+    }
+
+    // 1. Si ya existe al menos un episodio emitido hasta hoy, la serie está estrenada.
+    if has_aired_episode {
+        let avail = norm_first_aired.or(earliest_ep_date);
+        return MovieAvailability {
+            is_released: true,
+            is_in_cinemas_only: false,
+            recommended_status: "wanted",
+            available_from: avail,
+            reason: "Serie en emisión o estrenada con episodios disponibles".to_string(),
+        };
+    }
+
+    // 2. Si hay fecha de estreno oficial (firstAired o primer episodio) y es futura.
+    let effective_premiere = norm_first_aired.clone().or(earliest_ep_date);
+    if let Some(ref premiere_date) = effective_premiere {
+        if premiere_date.as_str() > today_str {
+            return MovieAvailability {
+                is_released: false,
+                is_in_cinemas_only: false,
+                recommended_status: "unreleased",
+                available_from: Some(premiere_date.clone()),
+                reason: format!("Pendiente de estreno ({premiere_date})"),
+            };
+        }
+    }
+
+    // 3. Sin episodios emitidos: comprobar estado oficial (upcoming / to be determined / etc.) o año futuro.
+    if matches!(
+        status_lower.as_str(),
+        "upcoming"
+            | "announced"
+            | "rumored"
+            | "planned"
+            | "inproduction"
+            | "in_production"
+            | "in development"
+            | "in_development"
+            | "to be determined"
+            | "to_be_determined"
+            | "tbd"
+    ) {
+        return MovieAvailability {
+            is_released: false,
+            is_in_cinemas_only: false,
+            recommended_status: "unreleased",
+            available_from: effective_premiere,
+            reason: format!("Serie en fase '{status_lower}' sin emisión confirmada"),
+        };
+    }
+
+    if let (Some(y), Some(cy)) = (year, current_year) {
+        if y > cy {
+            return MovieAvailability {
+                is_released: false,
+                is_in_cinemas_only: false,
+                recommended_status: "unreleased",
+                available_from: effective_premiere,
+                reason: format!("Año de estreno futuro ({y})"),
+            };
+        }
+    }
+
+    // 4. Sin fecha de estreno ni episodios con fecha conocida (salvo series históricas anteriores al año actual).
+    if effective_premiere.is_none() && year.is_none_or(|y| Some(y) >= current_year) {
+        return MovieAvailability {
+            is_released: false,
+            is_in_cinemas_only: false,
+            recommended_status: "unreleased",
+            available_from: None,
+            reason: "Serie con fecha de estreno por determinar".to_string(),
+        };
+    }
+
+    MovieAvailability {
+        is_released: true,
+        is_in_cinemas_only: false,
+        recommended_status: "wanted",
+        available_from: effective_premiere,
+        reason: "Serie estrenada y elegible para descarga".to_string(),
+    }
 }
 
 /// Tope máximo de entradas por caché en memoria para evitar crecimiento ilimitado en 24/7.
@@ -1021,8 +1182,14 @@ impl MediaMetadataService {
                             let title =
                                 crate::services::scorer::strip_trailing_year_suffix(raw_title)
                                     .to_string();
-                            let year = item["firstAired"]
+                            let release_date = normalize_iso_date(item["firstAired"].as_str());
+                            let release_status = item["status"]
                                 .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(String::from);
+                            let year = release_date
+                                .as_deref()
                                 .and_then(|d| d.get(0..4))
                                 .and_then(|y| y.parse::<u32>().ok());
                             let overview = item["overview"].as_str().map(String::from);
@@ -1061,9 +1228,9 @@ impl MediaMetadataService {
                                     poster_url,
                                     backdrop_url,
                                     rating,
-                                    release_date: None,
+                                    release_date,
                                     digital_release_date: None,
-                                    release_status: None,
+                                    release_status,
                                 });
                             }
                         }
@@ -1186,8 +1353,55 @@ impl MediaMetadataService {
         })
     }
 
-    /// Obtiene metadatos e imágenes completas de series de TV por ID de TVDB a través de Skyhook de Sonarr
-    pub async fn get_show(&self, tvdb_id: u64) -> Result<SearchMediaResult, String> {
+    /// Consulta TVMaze como respaldo cuando Skyhook/TVDB no aporta fecha de estreno o estado de emisión.
+    async fn get_show_release_from_tvmaze(&self, tvdb_id: u64) -> (Option<String>, Option<String>) {
+        let lookup_url = format!("https://api.tvmaze.com/lookup/shows?thetvdb={tvdb_id}");
+        let Ok(resp) = self.client.get(&lookup_url).send().await else {
+            return (None, None);
+        };
+        if !resp.status().is_success() {
+            return (None, None);
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            return (None, None);
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return (None, None);
+        };
+        let premiered = normalize_iso_date(val["premiered"].as_str());
+        let status = val["status"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        (premiered, status)
+    }
+
+    fn parse_skyhook_episodes(
+        json_val: &serde_json::Value,
+    ) -> Vec<(u32, u32, String, Option<String>)> {
+        let mut episodes = Vec::new();
+        if let Some(eps) = json_val["episodes"].as_array() {
+            for ep in eps {
+                let season = ep["seasonNumber"].as_u64().unwrap_or(0) as u32;
+                let episode = ep["episodeNumber"].as_u64().unwrap_or(0) as u32;
+                if season == 0 {
+                    // Omitir especiales por defecto
+                    continue;
+                }
+                let title = ep["title"].as_str().unwrap_or("").to_string();
+                let air_date = normalize_iso_date(ep["airDate"].as_str());
+                episodes.push((season, episode, title, air_date));
+            }
+        }
+        episodes
+    }
+
+    /// Obtiene metadatos de serie (con respaldo TVMaze para fecha/estado) y su lista de episodios en una sola llamada a Skyhook.
+    pub async fn get_show_with_episodes(
+        &self,
+        tvdb_id: u64,
+    ) -> Result<(SearchMediaResult, Vec<(u32, u32, String, Option<String>)>), String> {
         let url = format!("https://skyhook.sonarr.tv/v1/tvdb/shows/en/{tvdb_id}");
         let resp = self
             .client
@@ -1201,14 +1415,47 @@ impl MediaMetadataService {
         let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
         let item: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
 
+        let episodes = Self::parse_skyhook_episodes(&item);
         let tmdb_id = item["tmdbId"].as_u64();
         let imdb_id = item["imdbId"].as_str().map(String::from);
         let raw_title = item["title"].as_str().unwrap_or("");
         let title = crate::services::scorer::strip_trailing_year_suffix(raw_title).to_string();
-        let year = item["firstAired"]
+
+        let mut release_date = normalize_iso_date(item["firstAired"].as_str());
+        if release_date.is_none() {
+            release_date = episodes
+                .iter()
+                .filter_map(|(_, _, _, d)| d.as_ref())
+                .min()
+                .cloned();
+        }
+        let mut release_status = item["status"]
             .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+
+        if release_date.is_none() || release_status.is_none() {
+            let (maze_premiered, maze_status) = self.get_show_release_from_tvmaze(tvdb_id).await;
+            if release_date.is_none() {
+                release_date = maze_premiered;
+            }
+            if release_status.is_none() {
+                release_status = maze_status;
+            }
+        }
+
+        let year = release_date
+            .as_deref()
             .and_then(|d| d.get(0..4))
-            .and_then(|y| y.parse::<u32>().ok());
+            .and_then(|y| y.parse::<u32>().ok())
+            .or_else(|| {
+                item["year"]
+                    .as_u64()
+                    .filter(|&y| y > 0)
+                    .map(|y| y as u32)
+            });
+
         let raw_overview = item["overview"].as_str().map(String::from);
         let overview = self
             .ensure_spanish_overview(&format!("tv:{tvdb_id}"), raw_overview)
@@ -1231,7 +1478,7 @@ impl MediaMetadataService {
             .as_str()
             .and_then(|v| v.parse::<f64>().ok());
 
-        Ok(SearchMediaResult {
+        let result = SearchMediaResult {
             id: tvdb_id.to_string(),
             tmdb_id,
             tvdb_id: Some(tvdb_id),
@@ -1244,10 +1491,18 @@ impl MediaMetadataService {
             poster_url,
             backdrop_url,
             rating,
-            release_date: None,
+            release_date,
             digital_release_date: None,
-            release_status: None,
-        })
+            release_status,
+        };
+
+        Ok((result, episodes))
+    }
+
+    /// Obtiene metadatos e imágenes completas de series de TV por ID de TVDB a través de Skyhook de Sonarr
+    pub async fn get_show(&self, tvdb_id: u64) -> Result<SearchMediaResult, String> {
+        let (res, _) = self.get_show_with_episodes(tvdb_id).await?;
+        Ok(res)
     }
 
     /// Obtiene detalles de una serie incluyendo todos los episodios (temporada, episodio, título, fecha de emisión)
@@ -1255,33 +1510,7 @@ impl MediaMetadataService {
         &self,
         tvdb_id: u64,
     ) -> Result<Vec<(u32, u32, String, Option<String>)>, String> {
-        let url = format!("https://skyhook.sonarr.tv/v1/tvdb/shows/en/{tvdb_id}");
-        let resp = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        if !resp.status().is_success() {
-            return Err(format!("Get show failed: {}", resp.status()));
-        }
-        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-        let json_val: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        let mut episodes = Vec::new();
-        if let Some(eps) = json_val["episodes"].as_array() {
-            for ep in eps {
-                let season = ep["seasonNumber"].as_u64().unwrap_or(0) as u32;
-                let episode = ep["episodeNumber"].as_u64().unwrap_or(0) as u32;
-                if season == 0 {
-                    // Omitir especiales por defecto
-                    continue;
-                }
-                let title = ep["title"].as_str().unwrap_or("").to_string();
-                let air_date = ep["airDate"].as_str().map(String::from);
-                episodes.push((season, episode, title, air_date));
-            }
-        }
+        let (_, episodes) = self.get_show_with_episodes(tvdb_id).await?;
         Ok(episodes)
     }
 
@@ -1978,5 +2207,72 @@ mod tests {
         );
         assert!(released.is_released);
         assert_eq!(released.recommended_status, "wanted");
+    }
+
+    #[test]
+    fn evaluate_series_availability_distinguishes_unreleased_tbd_and_released() {
+        // Caso 1: Serie de 2027 sin episodios ni fecha exacta (por determinar)
+        let vought =
+            evaluate_series_availability(Some(2027), None, Some("upcoming"), &[], "2026-12-07");
+        assert!(!vought.is_released);
+        assert_eq!(vought.recommended_status, "unreleased");
+
+        // Caso 2: Serie de 2027 sin estado ni episodios
+        let wanted_man = evaluate_series_availability(Some(2027), None, None, &[], "2026-12-07");
+        assert!(!wanted_man.is_released);
+        assert_eq!(wanted_man.recommended_status, "unreleased");
+
+        // Caso 3: Serie con fecha de estreno futura conocida
+        let future_ep = evaluate_series_availability(
+            Some(2027),
+            Some("2027-04-10"),
+            Some("upcoming"),
+            &[Some("2027-04-10")],
+            "2026-12-07",
+        );
+        assert!(!future_ep.is_released);
+        assert_eq!(future_ep.recommended_status, "unreleased");
+        assert_eq!(future_ep.available_from.as_deref(), Some("2027-04-10"));
+
+        // Caso 4: Serie con al menos un episodio ya emitido
+        let aired = evaluate_series_availability(
+            Some(2026),
+            Some("2026-12-01"),
+            Some("continuing"),
+            &[Some("2026-12-01"), Some("2026-12-08")],
+            "2026-12-07",
+        );
+        assert!(aired.is_released);
+        assert_eq!(aired.recommended_status, "wanted");
+
+        // Caso 5: Serie histórica antigua sin fechas detalladas
+        let classic = evaluate_series_availability(Some(2015), None, None, &[], "2026-12-07");
+        assert!(classic.is_released);
+        assert_eq!(classic.recommended_status, "wanted");
+    }
+
+    #[test]
+    fn adaptive_refresh_interval_scales_with_proximity() {
+        let today = parse_iso_date("2026-12-07").expect("fecha válida");
+        assert_eq!(
+            compute_unreleased_refresh_interval_ms(None, None, today),
+            UNRELEASED_REFRESH_FAR_MS
+        );
+        assert_eq!(
+            compute_unreleased_refresh_interval_ms(Some("2027-05-01"), None, today),
+            UNRELEASED_REFRESH_FAR_MS
+        );
+        assert_eq!(
+            compute_unreleased_refresh_interval_ms(Some("2026-12-25"), None, today),
+            UNRELEASED_REFRESH_MONTH_MS
+        );
+        assert_eq!(
+            compute_unreleased_refresh_interval_ms(Some("2026-12-10"), None, today),
+            UNRELEASED_REFRESH_WEEK_MS
+        );
+        assert_eq!(
+            compute_unreleased_refresh_interval_ms(Some("2026-12-07"), None, today),
+            0
+        );
     }
 }

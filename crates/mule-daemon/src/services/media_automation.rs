@@ -138,6 +138,74 @@ async fn emit_media_grabbed_notification(state: &AppState, grab_res: &serde_json
         .await;
 }
 
+/// Reclasifica localmente al arranque los títulos en 'wanted' o 'unreleased' (películas y series)
+/// según sus fechas, estado de lanzamiento y episodios guardados, sin tráfico de red.
+async fn reconcile_unreleased_library_statuses(state: &AppState) {
+    let today = time::OffsetDateTime::now_utc().date();
+    let today_str = format!("{today}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+
+    let dl_svc = state.downloads.lock().await;
+    let Ok(items) = dl_svc.db().list_media_items(None, None) else {
+        return;
+    };
+
+    let mut updated_count = 0usize;
+    for item in items {
+        if item.status != "wanted" && item.status != "unreleased" {
+            continue;
+        }
+        let avail = if item.media_type == "movie" {
+            crate::services::media_metadata::evaluate_movie_availability(
+                item.year,
+                item.release_date.as_deref(),
+                item.digital_release_date.as_deref(),
+                item.release_status.as_deref(),
+                &today_str,
+            )
+        } else if item.media_type == "tv" {
+            let episodes = dl_svc
+                .db()
+                .get_episodes_for_media(&item.id)
+                .unwrap_or_default();
+            let ep_dates: Vec<Option<&str>> =
+                episodes.iter().map(|e| e.air_date.as_deref()).collect();
+            crate::services::media_metadata::evaluate_series_availability(
+                item.year,
+                item.release_date.as_deref(),
+                item.release_status.as_deref(),
+                &ep_dates,
+                &today_str,
+            )
+        } else {
+            continue;
+        };
+
+        if avail.recommended_status != item.status {
+            let _ = dl_svc.db().update_media_release_info(
+                &item.id,
+                item.year,
+                item.release_date.as_deref(),
+                item.digital_release_date.as_deref(),
+                item.release_status.as_deref(),
+                Some(avail.recommended_status),
+                now,
+            );
+            updated_count += 1;
+        }
+    }
+
+    if updated_count > 0 {
+        info!(
+            "[MEDIA_AUTOMATION] Reclasificados {} título(s) entre 'wanted' y 'unreleased' al arrancar",
+            updated_count
+        );
+    }
+}
+
 pub struct MediaAutomation;
 
 impl MediaAutomation {
@@ -145,6 +213,8 @@ impl MediaAutomation {
     pub fn start(state: AppState) -> JoinHandle<()> {
         tokio::spawn(async move {
             info!("[MEDIA_AUTOMATION] Autonomous background media service started (cadence: 1 hour + reactive on download completion)");
+
+            reconcile_unreleased_library_statuses(&state).await;
 
             let mut event_rx = state.event_tx.subscribe();
 

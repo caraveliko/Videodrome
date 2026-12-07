@@ -283,11 +283,10 @@ pub fn insert_episode(conn: &Connection, ep: &EpisodeItem) -> Result<(), CoreErr
     Ok(())
 }
 
-/// Inserción o actualización por lotes (batch) de episodios en una única transacción SQLite.
-/// Evita la multiplicación de escrituras WAL y llamadas fsync al añadir o escanear una serie.
-pub fn insert_episodes_batch(
+fn run_episodes_batch(
     conn: &mut Connection,
     episodes: &[EpisodeItem],
+    sql: &str,
 ) -> Result<usize, CoreError> {
     if episodes.is_empty() {
         return Ok(0);
@@ -295,20 +294,7 @@ pub fn insert_episodes_batch(
     let tx = conn.transaction()?;
     let mut count = 0;
     {
-        let mut stmt = tx.prepare_cached("INSERT INTO media_episodes (
-                id, media_id, season_number, episode_number, title, air_date,
-                status, monitored, file_path, original_release_name, download_id, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-            ON CONFLICT(media_id, season_number, episode_number) DO UPDATE SET
-                title=excluded.title,
-                air_date=excluded.air_date,
-                status=excluded.status,
-                monitored=excluded.monitored,
-                file_path=excluded.file_path,
-                original_release_name=COALESCE(excluded.original_release_name, media_episodes.original_release_name),
-                download_id=excluded.download_id,
-                updated_at=excluded.updated_at",
-        )?;
+        let mut stmt = tx.prepare_cached(sql)?;
 
         for ep in episodes {
             stmt.execute(params![
@@ -331,6 +317,51 @@ pub fn insert_episodes_batch(
     }
     tx.commit()?;
     Ok(count)
+}
+
+/// Inserción o actualización por lotes (batch) de episodios en una única transacción SQLite.
+/// Evita la multiplicación de escrituras WAL y llamadas fsync al añadir o escanear una serie.
+pub fn insert_episodes_batch(
+    conn: &mut Connection,
+    episodes: &[EpisodeItem],
+) -> Result<usize, CoreError> {
+    run_episodes_batch(
+        conn,
+        episodes,
+        "INSERT INTO media_episodes (
+                id, media_id, season_number, episode_number, title, air_date,
+                status, monitored, file_path, original_release_name, download_id, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            ON CONFLICT(media_id, season_number, episode_number) DO UPDATE SET
+                title=excluded.title,
+                air_date=excluded.air_date,
+                status=excluded.status,
+                monitored=excluded.monitored,
+                file_path=excluded.file_path,
+                original_release_name=COALESCE(excluded.original_release_name, media_episodes.original_release_name),
+                download_id=excluded.download_id,
+                updated_at=excluded.updated_at",
+    )
+}
+
+/// Sincroniza metadatos de episodios (título y fecha de emisión) e inserta nuevos episodios
+/// sin sobrescribir el estado, la monitorización ni las rutas locales existentes.
+pub fn sync_episodes_metadata_batch(
+    conn: &mut Connection,
+    episodes: &[EpisodeItem],
+) -> Result<usize, CoreError> {
+    run_episodes_batch(
+        conn,
+        episodes,
+        "INSERT INTO media_episodes (
+                id, media_id, season_number, episode_number, title, air_date,
+                status, monitored, file_path, original_release_name, download_id, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            ON CONFLICT(media_id, season_number, episode_number) DO UPDATE SET
+                title=CASE WHEN excluded.title != '' THEN excluded.title ELSE media_episodes.title END,
+                air_date=COALESCE(excluded.air_date, media_episodes.air_date),
+                updated_at=excluded.updated_at",
+    )
 }
 
 pub fn get_episodes_for_media(
@@ -364,6 +395,31 @@ pub fn get_episodes_for_media(
         episodes.push(r?);
     }
     Ok(episodes)
+}
+
+/// Devuelve el recuento `(completados, totales)` de episodios agrupado por `media_id`.
+pub fn get_episode_counts_by_media(
+    conn: &Connection,
+) -> Result<std::collections::HashMap<String, (usize, usize)>, CoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT media_id,
+                SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END),
+                COUNT(*)
+         FROM media_episodes
+         GROUP BY media_id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let media_id: String = row.get(0)?;
+        let completed: i64 = row.get(1)?;
+        let total: i64 = row.get(2)?;
+        Ok((media_id, (completed.max(0) as usize, total.max(0) as usize)))
+    })?;
+    let mut map = std::collections::HashMap::new();
+    for r in rows {
+        let (id, counts) = r?;
+        map.insert(id, counts);
+    }
+    Ok(map)
 }
 
 /// Obtiene un único episodio por su identificador.

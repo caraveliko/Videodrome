@@ -1195,6 +1195,63 @@ function renderPersonCardHtml(person, highlightClass = '') {
 }
 
 // Modal Detalle de Película o Serie (Vista Panorámica 1080p)
+function computeNextReleaseCheckLabel(item) {
+  const updatedAt = Number(item.updatedAt || 0);
+  if (!updatedAt) return '';
+  const targetStr = item.digitalReleaseDate || item.releaseDate || '';
+  let intervalMs = 15 * 24 * 60 * 60 * 1000;
+  if (targetStr) {
+    const m = String(targetStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) {
+      const targetUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      const now = new Date();
+      const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      const daysUntil = Math.round((targetUtc - todayUtc) / 86400000);
+      if (daysUntil <= 7) intervalMs = 6 * 60 * 60 * 1000;
+      else if (daysUntil <= 30) intervalMs = 3 * 24 * 60 * 60 * 1000;
+    }
+  }
+  const nextMs = updatedAt + intervalMs;
+  if (nextMs <= Date.now()) return 'en la próxima ronda';
+  return new Date(nextMs).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+async function refreshUnreleasedMediaItem(mediaId, btnEl) {
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Comprobando...';
+  }
+  try {
+    const res = await rpcCall('media.refreshUnreleased', { id: mediaId });
+    if (typeof loadMediaLibrary === 'function') {
+      await loadMediaLibrary();
+    }
+    if (typeof showToast === 'function') {
+      const promoted = Number(res?.promoted || 0);
+      const rel = res?.item?.digitalReleaseDate || res?.item?.releaseDate || '';
+      if (promoted > 0) {
+        showToast('¡Estreno disponible! Título pasado a Buscada.', 'success');
+      } else if (rel) {
+        showToast(`Metadatos actualizados · Estreno: ${rel}`, 'info');
+      } else {
+        showToast('Comprobado: sigue sin fecha de estreno confirmada.', 'info');
+      }
+    }
+    if (typeof openMediaDetail === 'function') {
+      await openMediaDetail(mediaId);
+    }
+  } catch (err) {
+    console.error('[Videodrome] refreshUnreleasedMediaItem:', err);
+    if (typeof showToast === 'function') {
+      showToast('Error al comprobar la fecha de estreno.', 'error');
+    }
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = '🔄 Comprobar estreno ahora';
+    }
+  }
+}
+
 async function openMediaDetail(mediaId) {
   const m = document.getElementById('modal-media-detail');
   if (m) m.classList.add('active');
@@ -1347,7 +1404,26 @@ async function openMediaDetail(mediaId) {
           badges.push(`<span class="media-meta-chip">💿 Disponible: ${escapeHtml(digDate)}</span>`);
         }
       } else {
+        if (item.status === 'unreleased') {
+          badges.push('<span class="badge badge-ed2k" style="font-size:0.78rem; padding:4px 10px;">🗓 Por estrenar</span>');
+          const relDate = item.releaseDate || details.releaseDate;
+          if (relDate) {
+            badges.push(`<span class="media-meta-chip">🎬 Estreno: ${escapeHtml(relDate)}</span>`);
+          } else {
+            badges.push('<span class="media-meta-chip">🗓 Fecha por determinar</span>');
+          }
+        }
         badges.push(`<span class="media-meta-chip">${item.monitored ? '🔔 Monitoreada' : '🔕 No monitoreada'}</span>`);
+      }
+
+      const relStatusLower = String(item.releaseStatus || details.showStatus || '').toLowerCase();
+      const isContinuingShow = !isMovie && (relStatusLower === 'continuing' || relStatusLower === 'running');
+      if (item.status === 'unreleased' || isContinuingShow) {
+        const nextCheckLabel = computeNextReleaseCheckLabel(item);
+        if (nextCheckLabel) {
+          badges.push(`<span class="media-meta-chip" title="Cadencia adaptativa según proximidad del estreno">🔄 Próx. revisión: ${escapeHtml(nextCheckLabel)}</span>`);
+        }
+        badges.push(`<button type="button" class="btn btn-sm" style="padding: 3px 10px; font-size: 0.74rem;" onclick="refreshUnreleasedMediaItem('${escapeHtml(item.id)}', this)">🔄 Comprobar estreno ahora</button>`);
       }
       topBadgesEl.innerHTML = badges.join('');
     }

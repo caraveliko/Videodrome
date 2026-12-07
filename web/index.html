@@ -393,11 +393,14 @@
 
           <div class="topbar-cta-divider" aria-hidden="true"></div>
 
-          <!-- Split Button Hero «+ Añadir» alineado a la derecha -->
+          <!-- Split Button buscador sin texto alineado a la derecha -->
           <div class="topbar-add-split" id="topbar-add-split">
-            <button type="button" class="topbar-add-main" id="btn-topbar-quick-add" onclick="openPrimaryAddAction()" title="Buscar y añadir contenido">
-              <svg class="pc-ico pc-ico--sm topbar-add-plus" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-plus"></use></svg>
-              <span>Añadir</span>
+            <button type="button" class="topbar-add-main" id="btn-topbar-quick-add" onclick="openPrimaryAddAction()" aria-label="Buscar en catálogo" title="Buscar en catálogo">
+              <svg class="topbar-add-plus" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5"></circle>
+                <line x1="15.5" y1="15.5" x2="21" y2="21"></line>
+                <path d="M19 3.5l.65 1.85L21.5 6l-1.85.65L19 8.5l-.65-1.85L16.5 6l1.85-.65z" fill="currentColor" stroke="none"></path>
+              </svg>
             </button>
             <button type="button" class="topbar-add-caret" id="btn-topbar-add-menu" onclick="toggleTopbarAddMenu(event)" aria-label="Más formas de añadir" aria-expanded="false" title="Más opciones para añadir">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
@@ -580,41 +583,25 @@
             <!-- Pestañas rápidas visibles de Filmoteca -->
             <div class="filter-group pill-dock pill-dock--quick" id="media-quick-filters" role="group" aria-label="Filtros rápidos de Filmoteca">
               <button type="button" class="filter-btn active" data-mquick="all" onclick="applyQuickMediaFilter('all')" aria-pressed="true">
+                <svg class="quick-tab-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
                 <span>Todos</span>
                 <span id="count-media-all" class="pill-dock-count">0</span>
               </button>
               <button type="button" class="filter-btn" data-mquick="movie" onclick="applyQuickMediaFilter('movie')" aria-pressed="false">
+                <svg class="quick-tab-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><line x1="7" y1="3" x2="7" y2="21"/><line x1="17" y1="3" x2="17" y2="21"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
                 <span>Películas</span>
                 <span id="count-media-movie" class="pill-dock-count">0</span>
               </button>
               <button type="button" class="filter-btn" data-mquick="tv" onclick="applyQuickMediaFilter('tv')" aria-pressed="false">
+                <svg class="quick-tab-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>
                 <span>Series</span>
                 <span id="count-media-tv" class="pill-dock-count">0</span>
               </button>
               <button type="button" class="filter-btn" data-mquick="downloading" onclick="applyQuickMediaFilter('downloading')" aria-pressed="false">
+                <span class="quick-dl-dot" aria-hidden="true"></span>
                 <span>Descargando</span>
                 <span id="count-media-quick-downloading" class="pill-dock-count">0</span>
               </button>
-            </div>
-
-            <!-- Divisor sutil -->
-            <div style="width: 1px; height: 18px; background: var(--border);"></div>
-
-            <!-- Selector desplegable secundario de estado -->
-            <div class="dl-status-dropdown" id="media-status-dropdown">
-              <button type="button" class="dl-status-trigger" id="media-status-trigger" onclick="toggleMediaStatusDropdown(event)" aria-haspopup="listbox" aria-expanded="false" title="Filtrar por estado específico">
-                <span class="dl-status-dot" id="media-status-dot"></span>
-                <span class="dl-status-label" id="media-status-label">Estado</span>
-                <span class="dl-status-count" id="media-status-count">0</span>
-                <svg class="dl-status-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-              </button>
-              <div class="filter-group dl-status-menu" id="media-status-filters" role="listbox">
-                <button type="button" class="filter-btn active" data-mstatus="all" onclick="filterMediaByStatus('all')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: var(--primary);"></span>Todos los estados</span></button>
-                <button type="button" class="filter-btn" data-mstatus="completed" onclick="filterMediaByStatus('completed')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: #34d399;"></span>En biblioteca</span> <span id="count-media-completed">(0)</span></button>
-                <button type="button" class="filter-btn" data-mstatus="downloading" onclick="filterMediaByStatus('downloading')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: #38bdf8;"></span>Descargando</span> <span id="count-media-downloading">(0)</span></button>
-                <button type="button" class="filter-btn" data-mstatus="wanted" onclick="filterMediaByStatus('wanted')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: #fbbf24;"></span>Buscadas</span> <span id="count-media-wanted">(0)</span></button>
-                <button type="button" class="filter-btn" data-mstatus="unreleased" onclick="filterMediaByStatus('unreleased')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: #a78bfa;"></span>Por estrenar</span> <span id="count-media-unreleased">(0)</span></button>
-              </div>
             </div>
           </div>
 
@@ -857,12 +844,16 @@
               <span>Tráfico</span>
             </button>
           </div>
-          <div style="display: flex; gap: 6px; align-items: center; flex-shrink: 0; flex-wrap: wrap;">
+          <div class="inspector-actions">
             <button class="btn btn-sm" id="btn-insp-replace-castilian" title="Descartar esta descarga y buscar otra versión en español de España"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-swap"></use></svg> Otra versión <span class="pc-chip pc-chip--es">ES</span></button>
             <button class="btn btn-sm" id="btn-insp-toggle-pause" title="Pausar o reanudar descarga"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pause"></use></svg> Pausar</button>
             <button class="btn btn-sm" id="btn-insp-remove-list" title="Quitar de la lista de descargas (mantiene el archivo en el disco)"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-trash"></use></svg> Quitar</button>
             <button class="btn btn-sm btn-danger" id="btn-insp-delete-files" title="Eliminar descarga y borrar definitivamente los datos del disco"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-flame-trash"></use></svg> Borrar</button>
-            <button class="btn btn-sm" id="btn-close-inspector" title="Cerrar panel de detalles (Esc)"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-close"></use></svg></button>
+            <button type="button" class="inspector-close-btn" id="btn-close-inspector" title="Cerrar panel de detalles (Esc)" aria-label="Cerrar panel de detalles">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6 18 18M18 6 6 18" />
+              </svg>
+            </button>
           </div>
         </div>
         <div class="inspector-content">
