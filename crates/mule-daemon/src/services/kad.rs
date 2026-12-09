@@ -518,8 +518,11 @@ impl KadService {
     /// Realiza el bootstrap de contactos activos enviando peticiones bootstrap a contactos semilla en paralelo.
     pub async fn bootstrap_active_contacts(&self, sample_size: usize) -> usize {
         let sample = {
+            // Muestrear sobre un pivote aleatorio en lugar de `local_id` para evitar consultar
+            // siempre a las mismas 15 semillas locales y descubrir contactos en cubetas distantes.
+            let random_pivot = KadId::random();
             let table = self.routing_table.lock().await;
-            table.find_closest(&self.local_id(), sample_size)
+            table.find_closest_verified(&random_pivot, sample_size)
         };
 
         if sample.is_empty() {
@@ -739,9 +742,13 @@ impl KadService {
                             let added = kad.bootstrap_active_contacts(15).await;
                             tracing::debug!("Kad background maintenance bootstrap cycle added {} contacts", added);
 
-                            // Realizar una búsqueda find_node aleatoria para explorar y poblar cubos distantes
-                            let random_target = KadId::random();
-                            let _ = kad.find_node(&random_target).await;
+                            // Realizar dos búsquedas find_node aleatorias para explorar y poblar cubos distantes
+                            let target_a = KadId::random();
+                            let target_b = KadId::random();
+                            let _ = tokio::join!(
+                                kad.find_node(&target_a),
+                                kad.find_node(&target_b)
+                            );
                         }
 
                         // Autobúsqueda periódica `NODECOMPLETE` sobre nuestro propio KadID (4 h, eMule).

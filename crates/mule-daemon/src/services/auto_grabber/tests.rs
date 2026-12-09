@@ -163,3 +163,90 @@ fn test_skips_sd_pack_when_hd_episodes_exist_in_pool() {
         0
     );
 }
+
+fn make_test_episode(id: &str, season: u32, ep: u32, status: &str, air_date: Option<&str>) -> EpisodeItem {
+    EpisodeItem {
+        id: id.to_string(),
+        media_id: "series-1".to_string(),
+        season_number: season,
+        episode_number: ep,
+        title: format!("Ep {ep}"),
+        air_date: air_date.map(str::to_string),
+        status: status.to_string(),
+        monitored: true,
+        file_path: None,
+        original_release_name: None,
+        download_id: None,
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+#[test]
+fn test_summarize_series_queue_need_distinguishes_finale_and_cooldown() {
+    let item = MediaItem {
+        id: "series-1".to_string(),
+        media_type: "tv".to_string(),
+        tmdb_id: Some(1),
+        imdb_id: None,
+        tvdb_id: None,
+        title: "Serie Test".to_string(),
+        original_title: None,
+        year: Some(2020),
+        overview: None,
+        poster_path: None,
+        backdrop_path: None,
+        quality_profile: "1080p-es".to_string(),
+        root_folder: String::new(),
+        monitored: true,
+        status: "downloading".to_string(),
+        file_path: None,
+        original_release_name: None,
+        release_date: None,
+        digital_release_date: None,
+        release_status: None,
+        download_id: None,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let now = 1_000_000i64;
+    let today = "2026-12-09";
+    let ag_state = AutoGrabberState::default();
+
+    // Caso 1: 2 descargando y 1 episodio ya emitido en 'wanted' -> necesita rellenado
+    let eps_needs_refill = vec![
+        make_test_episode("e1", 2, 1, "downloading", Some("2025-01-01")),
+        make_test_episode("e2", 2, 2, "downloading", Some("2025-01-08")),
+        make_test_episode("e3", 2, 3, "wanted", Some("2025-01-15")),
+    ];
+    assert_eq!(
+        series::summarize_series_queue_need(&item, &eps_needs_refill, &ag_state, today, 2026, now),
+        (2, true)
+    );
+
+    // Caso 2: final de serie / última temporada: 2 descargando, el resto completados o futuros -> NO rellenar
+    let eps_finale_or_future = vec![
+        make_test_episode("e1", 5, 8, "completed", Some("2026-11-01")),
+        make_test_episode("e2", 5, 9, "downloading", Some("2026-12-01")),
+        make_test_episode("e3", 5, 10, "downloading", Some("2026-12-08")),
+        make_test_episode("e4", 5, 11, "wanted", Some("2026-12-16")),
+    ];
+    assert_eq!(
+        series::summarize_series_queue_need(&item, &eps_finale_or_future, &ag_state, today, 2026, now),
+        (2, false)
+    );
+
+    // Caso 3: hay episodio emitido en 'wanted', pero está en cooldown por búsqueda vacía reciente -> NO rellenar
+    let mut ag_cooldown = AutoGrabberState::default();
+    ag_cooldown.diagnostics.insert(
+        "e3".to_string(),
+        GrabDiagnostic {
+            next_eligible_search_ms: now + 60_000,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        series::summarize_series_queue_need(&item, &eps_needs_refill, &ag_cooldown, today, 2026, now),
+        (2, false)
+    );
+}

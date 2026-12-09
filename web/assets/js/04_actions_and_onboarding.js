@@ -599,7 +599,7 @@ window.handleRowContextMenu = (event, id) => {
 };
 
 document.addEventListener('click', (e) => {
-  if (contextMenu && contextMenu.style.display !== 'none' && !contextMenu.contains(e.target) && !e.target.closest('.dl-row-menu-btn')) {
+  if (contextMenu && contextMenu.style.display !== 'none' && !contextMenu.contains(e.target)) {
     window.closeRowContextMenu();
   }
 });

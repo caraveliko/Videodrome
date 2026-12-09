@@ -4,7 +4,9 @@
 use rusqlite::{params, Connection};
 
 use crate::error::CoreError;
-use crate::model::{CalendarEpisode, EpisodeItem, ExternalIndexer, MediaItem};
+use crate::model::{
+    CalendarEpisode, EpisodeItem, ExternalIndexer, MediaEpisodeSummary, MediaItem,
+};
 
 pub fn insert_media_item(conn: &Connection, item: &MediaItem) -> Result<(), CoreError> {
     conn.execute(
@@ -397,14 +399,25 @@ pub fn get_episodes_for_media(
     Ok(episodes)
 }
 
-/// Devuelve el recuento `(completados, totales)` de episodios agrupado por `media_id`.
+/// Devuelve el resumen agregado de episodios agrupado por `media_id`.
 pub fn get_episode_counts_by_media(
     conn: &Connection,
-) -> Result<std::collections::HashMap<String, (usize, usize)>, CoreError> {
+) -> Result<std::collections::HashMap<String, MediaEpisodeSummary>, CoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT media_id,
                 SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END),
-                COUNT(*)
+                COUNT(*),
+                SUM(CASE WHEN status = 'downloading' THEN 1 ELSE 0 END),
+                SUM(CASE WHEN status NOT IN ('completed', 'downloading')
+                          AND air_date IS NOT NULL
+                          AND air_date != ''
+                          AND substr(air_date, 1, 10) <= date('now')
+                     THEN 1 ELSE 0 END),
+                MIN(CASE WHEN status != 'completed'
+                          AND air_date IS NOT NULL
+                          AND air_date != ''
+                          AND substr(air_date, 1, 10) > date('now')
+                    THEN substr(air_date, 1, 10) ELSE NULL END)
          FROM media_episodes
          GROUP BY media_id",
     )?;
@@ -412,12 +425,24 @@ pub fn get_episode_counts_by_media(
         let media_id: String = row.get(0)?;
         let completed: i64 = row.get(1)?;
         let total: i64 = row.get(2)?;
-        Ok((media_id, (completed.max(0) as usize, total.max(0) as usize)))
+        let downloading: i64 = row.get(3)?;
+        let aired_pending: i64 = row.get(4)?;
+        let next_air_date: Option<String> = row.get(5)?;
+        Ok((
+            media_id,
+            MediaEpisodeSummary {
+                completed: completed.max(0) as usize,
+                total: total.max(0) as usize,
+                downloading: downloading.max(0) as usize,
+                aired_pending: aired_pending.max(0) as usize,
+                next_air_date,
+            },
+        ))
     })?;
     let mut map = std::collections::HashMap::new();
     for r in rows {
-        let (id, counts) = r?;
-        map.insert(id, counts);
+        let (id, summary) = r?;
+        map.insert(id, summary);
     }
     Ok(map)
 }

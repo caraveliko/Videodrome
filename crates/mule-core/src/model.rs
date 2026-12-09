@@ -788,6 +788,21 @@ pub struct EpisodeItem {
     pub updated_at: i64,
 }
 
+/// Resumen agregado de episodios por serie para distinguir descarga activa frente a emisión pendiente.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MediaEpisodeSummary {
+    /// Episodios ya completados en disco.
+    pub completed: usize,
+    /// Total de episodios registrados en la ficha.
+    pub total: usize,
+    /// Episodios con descarga activa en curso.
+    pub downloading: usize,
+    /// Episodios ya emitidos pendientes de descarga.
+    pub aired_pending: usize,
+    /// Fecha ISO (`YYYY-MM-DD`) del próximo episodio futuro pendiente de emisión.
+    pub next_air_date: Option<String>,
+}
+
 /// Entrada de calendario que combina un episodio con la información de su serie principal.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

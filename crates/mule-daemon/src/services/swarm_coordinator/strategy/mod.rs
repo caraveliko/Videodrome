@@ -969,6 +969,20 @@ impl SwarmCoordinator {
         let (obf_enabled, obf_required) = self.state.effective_obfuscation().await;
         let nickname = self.state.current_nickname().await;
         let mut global_connected_this_tick = 0usize;
+        // Deduplicación global por IP:puerto entre todos los archivos activos para evitar
+        // múltiples conexiones TCP simultáneas al mismo cliente eD2K (colisiones y RST).
+        let global_swarm = self.state.peer_session.swarm_snapshot(None).await;
+        let global_connected_addrs: std::collections::HashSet<std::net::SocketAddr> = global_swarm
+            .peers
+            .iter()
+            .filter_map(|p| p.peer_address.as_deref()?.parse::<std::net::SocketAddr>().ok())
+            .collect();
+        let global_connected_ips: std::collections::HashSet<std::net::IpAddr> =
+            global_connected_addrs.iter().map(|a| a.ip()).collect();
+        let mut dialed_addrs_this_tick: std::collections::HashSet<std::net::SocketAddr> =
+            std::collections::HashSet::new();
+        let mut dialed_ips_this_tick: std::collections::HashSet<std::net::IpAddr> =
+            std::collections::HashSet::new();
 
         for dl in active_downloads {
             let file_info = {
@@ -1544,6 +1558,16 @@ impl SwarmCoordinator {
                     }
                 }
 
+                // Evitar marcar una IP que ya tiene sesión activa en otro archivo o ya fue marcada en este tick.
+                if global_connected_addrs.contains(&peer_addr)
+                    || global_connected_ips.contains(&peer_addr.ip())
+                    || dialed_addrs_this_tick.contains(&peer_addr)
+                    || dialed_ips_this_tick.contains(&peer_addr.ip())
+                {
+                    skipped_connected += 1;
+                    continue;
+                }
+
                 let permit = match self.state.network_policy.request_tcp_connect(
                     peer_addr,
                     mule_network_policy::ConnectionPurpose::Ed2kPeer,
@@ -1594,6 +1618,9 @@ impl SwarmCoordinator {
                 let peer_crypt_options = src.crypt_options;
                 let obfu_pad_max = self.state.config.obfuscation_padding_max;
                 let nickname = nickname.clone();
+
+                dialed_addrs_this_tick.insert(peer_addr);
+                dialed_ips_this_tick.insert(peer_addr.ip());
 
                 tracing::debug!(
                     "Swarm coordinator initiating peer connection to {peer} for {file_hash_str} (max={file_max}, active={active_count}, obfu_target_hash={:?}, crypt_opts=0x{:02x})",

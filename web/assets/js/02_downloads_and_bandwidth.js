@@ -836,8 +836,25 @@ async function refreshDownloads() {
     document.getElementById('global-down').textContent = formatSpeed(totalDown);
     document.getElementById('global-up').textContent = formatSpeed(totalUp);
     updateSparklines(totalDown, totalUp);
-    document.getElementById('downloads-summary').innerHTML =
-      `<span style="color:#38bdf8; font-weight:600;">${countDownloading} descargando</span> | <span style="color:#cbd5e1;">${countQueued} en cola</span> | <span style="color:#34d399;">${countCompleted} completadas</span> (${totalSources} fuentes)`;
+    const summaryEl = document.getElementById('downloads-summary');
+    if (summaryEl) {
+      const chips = [];
+      if (countDownloading > 0) {
+        chips.push(`<button type="button" class="dl-stat-chip is-dl" onclick="document.querySelector('#filter-status-group [data-filter=\\'downloading\\']')?.click()" title="Filtrar descargas activas"><span class="dl-stat-dot"></span>${countDownloading} bajando</button>`);
+      }
+      if (countQueued > 0) {
+        chips.push(`<button type="button" class="dl-stat-chip is-queued" onclick="document.querySelector('#filter-status-group [data-filter=\\'queued\\']')?.click()" title="Filtrar en cola"><span class="dl-stat-dot"></span>${countQueued} en cola</button>`);
+      }
+      if (countCompleted > 0) {
+        chips.push(`<button type="button" class="dl-stat-chip is-done" onclick="document.querySelector('#filter-status-group [data-filter=\\'completed\\']')?.click()" title="Filtrar completadas"><span class="dl-stat-dot"></span>${countCompleted} listas</button>`);
+      }
+      if (totalSources > 0) {
+        chips.push(`<span class="dl-stat-chip is-sources" title="Total de fuentes conectadas o conocidas">${totalSources} fuentes</span>`);
+      }
+      summaryEl.innerHTML = chips.length > 0
+        ? chips.join('')
+        : '<span class="dl-stat-chip is-empty">Sin descargas activas</span>';
+    }
 
     if (countBt > 0) {
       try {
@@ -1019,23 +1036,28 @@ function getDownloadCompletionStageMeta(dl) {
   }
 }
 
-function renderDownloadStagePipeline(stageMeta) {
+/**
+ * Determina si una descarga corresponde a una serie o a una película para su distinción visual.
+ */
+function resolveDownloadMediaKind(category, matchedMedia, epInfo) {
+  if (epInfo && (epInfo.season || epInfo.episode)) return 'series';
+  const mediaType = String(matchedMedia?.mediaType || matchedMedia?.media_type || matchedMedia?.kind || '').toLowerCase();
+  if (mediaType === 'tv' || mediaType === 'series' || mediaType === 'episode') return 'series';
+  if (mediaType === 'movie' || mediaType === 'film') return 'movie';
+  const catLower = String(category || '').trim().toLowerCase();
+  if (catLower === 'tv' || catLower === 'series' || catLower === 'show') return 'series';
+  if (catLower === 'movies' || catLower === 'movie' || catLower === 'film' || catLower === 'peliculas') return 'movie';
+  return '';
+}
+
+/**
+ * Construye el texto informativo (tooltip) para la barra de post-procesado.
+ */
+function formatDownloadStageTooltip(stageMeta) {
   if (!stageMeta || !stageMeta.active) return '';
-  const stepNames = ['Verificar', 'Reconstruir', 'Copiar al NAS', 'Organizar'];
-  const currentIdx = Math.min(4, Math.max(1, Number(stageMeta.stepIndex) || 1));
-  const segs = stepNames.map((name, i) => {
-    const idx = i + 1;
-    const cls = idx < currentIdx ? 'is-done' : (idx === currentIdx ? 'is-current' : '');
-    return `<span class="dl-stage-seg ${cls}" title="${idx}. ${name}"></span>`;
-  }).join('');
-  const activeLabel = stepNames[currentIdx - 1] || 'Finalizando';
-  return `
-    <div class="dl-stage-pipeline dl-stage-mini" title="${escapeHtml(stageMeta.pipelineSub || activeLabel)}">
-      <div class="dl-stage-segs">${segs}</div>
-      <span class="dl-stage-mini-label">${activeLabel}…</span>
-      <span class="dl-stage-mini-step">${currentIdx}/4</span>
-    </div>
-  `;
+  return stageMeta.pipelineSub
+    ? `${stageMeta.pipelineTitle} — ${stageMeta.pipelineSub}`
+    : (stageMeta.pipelineTitle || 'Finalizando');
 }
 
 function getDownloadStatusBadge(statusLower, isComplete, isTransferringToNas, stageMeta) {
@@ -1231,7 +1253,7 @@ function renderDownloadsTable() {
       const cb = row.querySelector('.row-checkbox');
       if (cb && cb.checked !== isChecked) cb.checked = isChecked;
 
-      // Celda 1: Barra de progreso, cinta de partes y pipeline de etapas
+      // Celda 1: Barra de progreso y cinta de partes
       const nameCell = row.children[1];
       const pRibbon = row.querySelector('.part-ribbon');
       if (pRibbon) {
@@ -1248,35 +1270,31 @@ function renderDownloadsTable() {
         if (pBg) pBg.remove();
       } else if (isPostProcessing) {
         const barPct = stageMeta.key === 'copying' ? stageMeta.progressPct : 100;
+        const stageTitle = formatDownloadStageTooltip(stageMeta);
         if (!pFill && nameCell) {
           const bgDiv = document.createElement('div');
           bgDiv.className = 'progress-bar-bg completing-bg';
+          bgDiv.title = stageTitle;
           bgDiv.innerHTML = `<div class="progress-bar-fill completing" style="width: ${barPct}%"></div>`;
           nameCell.appendChild(bgDiv);
         } else if (pFill) {
           pFill.style.width = `${barPct}%`;
           if (!pFill.classList.contains('completing')) pFill.className = 'progress-bar-fill completing';
-          if (pFill.parentElement && !pFill.parentElement.classList.contains('completing-bg')) {
-            pFill.parentElement.classList.add('completing-bg');
+          if (pFill.parentElement) {
+            if (!pFill.parentElement.classList.contains('completing-bg')) {
+              pFill.parentElement.classList.add('completing-bg');
+            }
+            if (pFill.parentElement.title !== stageTitle) {
+              pFill.parentElement.title = stageTitle;
+            }
           }
         }
       } else if (pFill) {
         pFill.style.width = `${progress}%`;
         const fillClass = `progress-bar-fill ${statusLower === 'paused' ? 'paused' : ''}`;
         if (pFill.className !== fillClass) pFill.className = fillClass;
-      }
-
-      if (nameCell) {
-        const existingPipe = nameCell.querySelector('.dl-stage-pipeline');
-        if (isPostProcessing) {
-          const pipeHtml = renderDownloadStagePipeline(stageMeta);
-          if (existingPipe) {
-            existingPipe.outerHTML = pipeHtml;
-          } else {
-            nameCell.insertAdjacentHTML('beforeend', pipeHtml);
-          }
-        } else if (existingPipe) {
-          existingPipe.remove();
+        if (pFill.parentElement && pFill.parentElement.title) {
+          pFill.parentElement.removeAttribute('title');
         }
       }
 
@@ -1354,7 +1372,6 @@ function renderDownloadsTable() {
 
     // Categoría con estilo outline sutil
     const category = dl.categoryId || dl.category_id || item.categoryId;
-    const categoryBadge = category ? `<span class="badge-category-outline">${category}</span>` : '';
 
     const statusLower = (dl.status || '').toLowerCase();
     const isTransferringToNas = statusLower === 'completing' || isPostProcessing;
@@ -1365,11 +1382,11 @@ function renderDownloadsTable() {
     if (!isComplete) {
       if (isPostProcessing) {
         const barPct = stageMeta.key === 'copying' ? stageMeta.progressPct : 100;
+        const stageTitle = formatDownloadStageTooltip(stageMeta);
         progressBarHtml = `
-          <div class="progress-bar-bg completing-bg">
+          <div class="progress-bar-bg completing-bg" title="${escapeHtml(stageTitle)}">
             <div class="progress-bar-fill completing" style="width: ${barPct}%"></div>
           </div>
-          ${renderDownloadStagePipeline(stageMeta)}
         `;
       } else if (dl.parts && dl.parts.length > 0) {
         progressBarHtml = `<div class="part-ribbon" title="${progress}% completado">${buildPartRibbonSegments(dl.parts)}</div>`;
@@ -1393,6 +1410,12 @@ function renderDownloadsTable() {
       : { season: null, episode: null, label: '' };
     const epTag = epInfo.label ? ` · ${epInfo.label}` : '';
     const humanTitle = matchedMedia ? `${matchedMedia.title || displayName}${epTag}` : displayName;
+    const mediaKind = resolveDownloadMediaKind(category, matchedMedia, epInfo);
+    const kindClass = mediaKind ? ` is-${mediaKind}` : '';
+    const categoryBadge = category ? `<span class="badge-category-outline${kindClass}">${category}</span>` : '';
+    const kindWatermarkHtml = mediaKind
+      ? `<span class="dl-row-kind-watermark${kindClass}" aria-hidden="true"><svg class="pc-ico" width="50" height="50"><use href="/assets/pulse-icons.svg?v=1#${mediaKind === 'series' ? 'pc-tv' : 'pc-cinema'}"></use></svg></span>`
+      : '';
     const posterSrc = typeof window.resolveDownloadPosterUrl === 'function'
       ? window.resolveDownloadPosterUrl(matchedMedia, epInfo.season)
       : (matchedMedia ? (matchedMedia.posterPath || matchedMedia.posterUrl || '/assets/poster-fallback.svg') : '/assets/poster-fallback.svg');
@@ -1424,6 +1447,7 @@ function renderDownloadsTable() {
         </td>
         <td class="dl-cell-name" data-id="${id}" data-label="Archivo">
           <div class="dl-row-main-wrap">
+            ${kindWatermarkHtml}
             <div class="dl-poster-wrap">
               <img class="dl-row-poster" src="${posterSrc}" ${mediaIdAttr} ${seasonAttr} alt="" width="36" height="54" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/assets/poster-fallback.svg';">
               ${posterStatusIcon}
@@ -1435,7 +1459,6 @@ function renderDownloadsTable() {
                 <div class="dl-row-title" style="font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${humanTitle}</div>
                 ${hybridBtnHtml}
                 ${(isComplete && typeof window.isDirectUsageMode === 'function' && window.isDirectUsageMode()) ? `<button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); window.openPulseVideoPlayer && window.openPulseVideoPlayer({ source: 'download', id: '${id}', title: ${JSON.stringify(humanTitle)}, subtitle: ${JSON.stringify(displayName)} })" title="Reproducir vídeo">▶ Reproducir</button>` : ''}
-                <button type="button" class="btn btn-sm dl-row-menu-btn" onclick="event.stopPropagation(); handleRowContextMenu(event, '${id}')" aria-label="Acciones de descarga" title="Más acciones">⋮</button>
               </div>
               ${matchedMedia ? `<div class="dl-row-subtitle">${displayName}</div>` : ''}
               <div class="dl-hash-muted" style="font-size: 0.72rem; color: var(--text-muted); font-family: monospace;">${hash}</div>

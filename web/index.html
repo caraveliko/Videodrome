@@ -391,6 +391,75 @@
             </div>
           </div>
 
+          <!-- Centro de Sistema (acciones operativas en 1 clic) -->
+          <div style="position: relative; display: inline-flex;" id="system-ops-container">
+            <button type="button" class="btn btn-sm header-icon-btn" id="btn-system-ops" onclick="toggleSystemOpsPopover(event)" aria-label="Centro de Sistema" aria-expanded="false" title="Centro de Sistema y acciones rápidas">
+              <svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg>
+              <span class="system-boost-dot" id="system-boost-dot" style="display: none;"></span>
+            </button>
+            <div class="system-ops-popover" id="system-ops-popover" role="dialog" aria-label="Centro de Sistema">
+              <div class="system-ops-section-label">Red P2P</div>
+              <div class="system-ops-list">
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.flushSourcesAndReask', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-amber" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg>
+                  <span class="system-cmd-label">Re-sondear fuentes</span>
+                  <span class="system-cmd-hint">Limpia cooldowns</span>
+                </button>
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.reconnectP2p', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-sky" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg>
+                  <span class="system-cmd-label">Reconectar red P2P</span>
+                  <span class="system-cmd-hint">eD2K · Kad · UPnP</span>
+                </button>
+              </div>
+
+              <div class="system-ops-section-label">Mantenimiento</div>
+              <div class="system-ops-list">
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.optimizeDb', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-violet" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-database"></use></svg>
+                  <span class="system-cmd-label">Optimizar base de datos</span>
+                  <span class="system-cmd-hint">VACUUM</span>
+                </button>
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.runMediaMaintenance', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-emerald" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-cinema"></use></svg>
+                  <span class="system-cmd-label">Sincronizar Filmoteca</span>
+                  <span class="system-cmd-hint">NAS · Subtítulos</span>
+                </button>
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.selfCheck', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-sky" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pulse"></use></svg>
+                  <span class="system-cmd-label">Autodiagnóstico</span>
+                  <span class="system-cmd-hint">Salud del nodo</span>
+                </button>
+                <button type="button" class="system-cmd-item" onclick="exportDiagnosticBundle(this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-downloads"></use></svg>
+                  <span class="system-cmd-label">Exportar diagnóstico</span>
+                  <span class="system-cmd-hint">JSON</span>
+                </button>
+              </div>
+
+              <div class="system-check-list" id="system-self-check-results" style="display: none;"></div>
+
+              <div class="system-boost-row">
+                <div class="system-boost-info">
+                  <strong>Ancho de banda libre</strong>
+                  <small id="system-boost-status">Sin límite temporal</small>
+                </div>
+                <div class="system-boost-seg">
+                  <button type="button" class="system-seg-btn" onclick="setSystemBandwidthBoost(30)">30m</button>
+                  <button type="button" class="system-seg-btn" onclick="setSystemBandwidthBoost(60)">60m</button>
+                  <button type="button" class="system-seg-btn is-reset" id="btn-boost-cancel" style="display: none;" onclick="setSystemBandwidthBoost(0)">Off</button>
+                </div>
+              </div>
+
+              <div class="system-ops-footer">
+                <button type="button" class="system-cmd-item is-danger" onclick="confirmRestartDaemon(this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-refresh"></use></svg>
+                  <span class="system-cmd-label">Reiniciar daemon</span>
+                  <span class="system-cmd-hint">systemd</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div class="topbar-cta-divider" aria-hidden="true"></div>
 
           <!-- Split Button buscador sin texto alineado a la derecha -->
@@ -4351,6 +4420,7 @@
   <script src="/assets/js/11_shell_and_ux.js?v=1"></script>
   <script src="/assets/js/12_video_player_core.js?v=1"></script>
   <script src="/assets/js/13_video_player_ui.js?v=1"></script>
+  <script src="/assets/js/14_system_control.js?v=1"></script>
   <script src="/assets/atmosphere.js?v=5"></script>
 </body>
 </html>

@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 use crate::error::JsonRpcError;
 use crate::rpc::handlers::{
     categories::*, downloads::*, friends::*, history::*, kad::*, lab::*, media::*, network::*,
-    notifications::*, servers::*, settings::*, shares::*, sources::*, updater::*, upnp::*,
+    notifications::*, servers::*, settings::*, shares::*, sources::*, system_ops::*, updater::*,
+    upnp::*,
 };
 use crate::rpc::types::{JsonRpcRequest, JsonRpcResponse};
 use crate::state::AppState;
@@ -45,6 +46,14 @@ pub async fn handle_request(
         "system.nasInfo" => handle_nas_info(state).await,
         "system.logs" => handle_logs(state, req.params).await,
         "system.installFfmpeg" => handle_system_install_ffmpeg(state, req.params).await,
+        "system.flushSourcesAndReask" => handle_system_flush_sources(state).await,
+        "system.reconnectP2p" => handle_system_reconnect_p2p(state).await,
+        "system.optimizeDb" => handle_system_optimize_db(state).await,
+        "system.bandwidthBoost" => handle_system_bandwidth_boost(state, req.params).await,
+        "system.selfCheck" => handle_system_self_check(state).await,
+        "system.runMediaMaintenance" => handle_system_run_media_maintenance(state).await,
+        "system.diagnosticBundle" => handle_system_diagnostic_bundle(state).await,
+        "system.restartDaemon" => handle_system_restart_daemon(state).await,
         "system.stop" | "system.shutdown" => handle_stop(state).await,
         "downloads.list" => handle_downloads_list(state).await,
         "downloads.get" => handle_downloads_get(state, req.params).await,

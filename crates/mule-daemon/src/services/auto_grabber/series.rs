@@ -9,6 +9,8 @@ const MAX_FORCED_EPISODES_PER_PASS: usize = 24;
 const MAX_AUTO_EPISODES_PER_PASS: usize = 20;
 /// Objetivo de episodios descargando simultáneamente por serie para mantener flujo continuo sin saturar la cola.
 const TARGET_ACTIVE_SERIES_DOWNLOADS: usize = 15;
+/// Umbral mínimo de episodios descargándose por serie para activar el rellenado reactivo ligero.
+pub(super) const SERIES_QUEUE_LOW_WATERMARK: usize = 3;
 /// Concurrencia de búsquedas individuales por episodio dentro de una misma serie.
 const EPISODE_SEARCH_CONCURRENCY: usize = 4;
 /// Umbral mínimo de candidatos en el pool base de la serie antes de lanzar una segunda pasada de búsqueda.
@@ -21,6 +23,64 @@ const MIN_HD_EPISODES_TO_PREFER_OVER_SD_PACK: usize = 2;
 fn is_hd_quality_tag(quality: &str) -> bool {
     let q = quality.trim().to_ascii_lowercase();
     q.contains("2160") || q.contains("4k") || q.contains("1080") || q.contains("720")
+}
+
+/// Comprueba si un episodio está monitorizado, emitido y fuera de *cooldown* para buscarse.
+pub(super) fn is_episode_eligible_for_search(
+    ep: &EpisodeItem,
+    item: &MediaItem,
+    ag_state: &AutoGrabberState,
+    today_str: &str,
+    current_year: u32,
+    now: i64,
+    force: bool,
+) -> bool {
+    if !ep.monitored || ep.status != "wanted" {
+        return false;
+    }
+    match ep.air_date.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => {
+            if d > today_str {
+                return false;
+            }
+        }
+        None => {
+            if item.year.is_none_or(|y| y >= current_year) {
+                return false;
+            }
+        }
+    }
+    if !force {
+        if let Some(diag) = ag_state.diagnostics.get(&ep.id) {
+            if now < diag.next_eligible_search_ms {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Devuelve `(descargando_activos, hay_emitidos_elegibles)` para decidir si una serie necesita rellenado.
+pub(super) fn summarize_series_queue_need(
+    item: &MediaItem,
+    episodes: &[EpisodeItem],
+    ag_state: &AutoGrabberState,
+    today_str: &str,
+    current_year: u32,
+    now: i64,
+) -> (usize, bool) {
+    let mut active_downloading = 0usize;
+    let mut has_eligible_wanted = false;
+    for ep in episodes {
+        if ep.status == "downloading" {
+            active_downloading += 1;
+        } else if !has_eligible_wanted
+            && is_episode_eligible_for_search(ep, item, ag_state, today_str, current_year, now, false)
+        {
+            has_eligible_wanted = true;
+        }
+    }
+    (active_downloading, has_eligible_wanted)
 }
 
 /// Comprueba si conviene omitir un pack de temporada SD en un perfil HD porque el pool ya contiene
@@ -319,29 +379,15 @@ impl AutoGrabber {
                         return false;
                     }
                 }
-                if !ep.monitored || ep.status != "wanted" {
-                    return false;
-                }
-                match ep.air_date.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-                    Some(d) => {
-                        if d > today_str.as_str() {
-                            return false;
-                        }
-                    }
-                    None => {
-                        if item.year.is_none_or(|y| y >= current_year) {
-                            return false;
-                        }
-                    }
-                }
-                if !force {
-                    if let Some(diag) = ag_state.diagnostics.get(&ep.id) {
-                        if now < diag.next_eligible_search_ms {
-                            return false;
-                        }
-                    }
-                }
-                true
+                is_episode_eligible_for_search(
+                    ep,
+                    item,
+                    ag_state,
+                    today_str.as_str(),
+                    current_year,
+                    now,
+                    force,
+                )
             })
             .cloned()
             .collect();

@@ -325,25 +325,43 @@ impl MediaAutomation {
                             };
                             emit_media_ready_notification(&state, &org_res, &sub_res).await;
 
-                            // Disparar inmediatamente una pasada de AutoGrabber en segundo plano para rellenar la cola
-                            // con los siguientes episodios pendientes de la serie (flujo continuo sin esperar al temporizador).
+                            // Rellenar de forma ligera únicamente las series con cola baja que tengan capítulos emitidos pendientes.
                             let state_grab = state.clone();
                             tokio::spawn(async move {
                                 let aggregator = IndexerAggregator::new();
                                 let grab_res =
-                                    AutoGrabber::run_auto_grab_round(&state_grab, &aggregator, false).await;
-                                let movies = grab_res["grabbedMovies"]
-                                    .as_array()
-                                    .map(|a| a.len())
-                                    .unwrap_or(0);
+                                    AutoGrabber::refill_low_series_queues(&state_grab, &aggregator)
+                                        .await;
                                 let eps = grab_res["grabbedEpisodes"]
                                     .as_array()
                                     .map(|a| a.len())
                                     .unwrap_or(0);
-                                if movies > 0 || eps > 0 {
+                                if eps > 0 {
                                     info!(
-                                        "[MEDIA_AUTOMATION] Reactive auto-grabbed {} movies and {} episodes after completion",
-                                        movies, eps
+                                        "[MEDIA_AUTOMATION] Reactive refill auto-grabbed {} episodes after completion",
+                                        eps
+                                    );
+                                    emit_media_grabbed_notification(&state_grab, &grab_res).await;
+                                }
+                            });
+                        } else if event_str.contains("\"DownloadRemoved\"")
+                            || event_str.contains("\"downloadRemoved\"")
+                        {
+                            // Si se elimina/cancela una descarga de serie dejando la cola baja, evaluar rellenado ligero.
+                            let state_grab = state.clone();
+                            tokio::spawn(async move {
+                                let aggregator = IndexerAggregator::new();
+                                let grab_res =
+                                    AutoGrabber::refill_low_series_queues(&state_grab, &aggregator)
+                                        .await;
+                                let eps = grab_res["grabbedEpisodes"]
+                                    .as_array()
+                                    .map(|a| a.len())
+                                    .unwrap_or(0);
+                                if eps > 0 {
+                                    info!(
+                                        "[MEDIA_AUTOMATION] Reactive refill auto-grabbed {} episodes after removal",
+                                        eps
                                     );
                                     emit_media_grabbed_notification(&state_grab, &grab_res).await;
                                 }

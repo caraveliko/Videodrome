@@ -209,32 +209,60 @@
   }
   window.syncShellNavigationState = syncShellNavigationState;
 
+  let lastScrollTop = 0;
+  let lastScrollEl = null;
+
   /**
-   * Desplaza suavemente el contenido principal hasta arriba del todo.
+   * Desplaza suavemente el contenedor activo hasta arriba del todo.
    */
   window.scrollContentToTop = function() {
-    const contentEl = document.querySelector('.app-content');
-    if (contentEl) {
-      contentEl.scrollTo({ top: 0, behavior: 'smooth' });
+    const target = (lastScrollEl && lastScrollEl.isConnected && lastScrollEl.scrollTop > 0)
+      ? lastScrollEl
+      : document.querySelector('.app-content');
+    if (target) {
+      target.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
   /**
-   * Sincroniza el encogimiento del encabezado y el botón flotante de subir según el scroll.
+   * Sincroniza el ocultamiento animado del encabezado al bajar, su encogimiento y el botón de subir.
    */
-  function syncScrollUi() {
+  function syncScrollUi(scrollerEl) {
     const contentEl = document.querySelector('.app-content');
     const topbar = document.querySelector('.app-topbar');
     const scrollBtn = document.getElementById('btn-scroll-top');
     const ringFg = document.getElementById('scroll-top-ring-fg');
     if (!contentEl) return;
 
-    const top = contentEl.scrollTop || 0;
+    const activeScroller = (scrollerEl && scrollerEl.isConnected && scrollerEl.scrollHeight > scrollerEl.clientHeight + 2)
+      ? scrollerEl
+      : contentEl;
+    const top = Math.max(0, activeScroller.scrollTop || 0);
+    const maxScroll = Math.max(0, activeScroller.scrollHeight - activeScroller.clientHeight);
+    if (lastScrollEl !== activeScroller) {
+      lastScrollEl = activeScroller;
+      lastScrollTop = top;
+    }
+    const delta = top - lastScrollTop;
+
     if (topbar) {
-      if (top > 72) {
-        topbar.classList.add('topbar-compact');
-      } else if (top < 24) {
-        topbar.classList.remove('topbar-compact');
+      const hasOpenTopbarMenu = !!topbar.querySelector('#topbar-add-split.open');
+      if (top <= 24) {
+        topbar.classList.remove('topbar-compact', 'topbar-hidden');
+        lastScrollTop = top;
+      } else {
+        if (top > 72) {
+          topbar.classList.add('topbar-compact');
+        }
+        if (!hasOpenTopbarMenu && maxScroll > 140 && delta > 6 && top > 64) {
+          topbar.classList.add('topbar-hidden');
+          lastScrollTop = top;
+        } else if (delta < -6) {
+          topbar.classList.remove('topbar-hidden');
+          lastScrollTop = top;
+        } else if (Math.abs(delta) >= 6) {
+          lastScrollTop = top;
+        }
       }
     }
 
@@ -242,8 +270,8 @@
       scrollBtn.classList.toggle('visible', top > 260);
     }
     if (ringFg) {
-      const maxScroll = Math.max(1, contentEl.scrollHeight - contentEl.clientHeight);
-      const ratio = Math.min(1, Math.max(0, top / maxScroll));
+      const safeMax = Math.max(1, maxScroll);
+      const ratio = Math.min(1, Math.max(0, top / safeMax));
       const circ = 113.1;
       ringFg.style.strokeDashoffset = String((circ - circ * ratio).toFixed(2));
     }
@@ -257,8 +285,13 @@
     const contentEl = document.querySelector('.app-content');
     if (contentEl && contentEl.scrollTop > 0) {
       contentEl.scrollTop = 0;
-      syncScrollUi();
     }
+    if (lastScrollEl && lastScrollEl !== contentEl && lastScrollEl.isConnected && lastScrollEl.scrollTop > 0) {
+      lastScrollEl.scrollTop = 0;
+    }
+    lastScrollTop = 0;
+    lastScrollEl = contentEl;
+    syncScrollUi(contentEl);
 
     if (window.isDirectUsageMode() && (target === 'media-library' || target === 'media-calendar')) {
       target = 'media-queue';
@@ -427,6 +460,9 @@
   };
 
   function closeAllShellSheets(except) {
+    if (except !== 'system-ops' && typeof window.closeSystemOpsPopover === 'function') {
+      window.closeSystemOpsPopover();
+    }
     if (except !== 'telemetry') {
       document.getElementById('telemetry-sheet')?.classList.remove('active');
       document.getElementById('telemetry-sheet-backdrop')?.classList.remove('active');
@@ -747,14 +783,19 @@
     const appContentEl = document.querySelector('.app-content');
     if (appContentEl) {
       let scrollRaf = 0;
-      appContentEl.addEventListener('scroll', () => {
+      let pendingTarget = appContentEl;
+      appContentEl.addEventListener('scroll', (ev) => {
+        const t = ev.target;
+        if (t && t.nodeType === 1 && !t.closest('.modal, .context-menu, .popover')) {
+          pendingTarget = t;
+        }
         if (scrollRaf) return;
         scrollRaf = requestAnimationFrame(() => {
           scrollRaf = 0;
-          syncScrollUi();
+          syncScrollUi(pendingTarget);
         });
-      }, { passive: true });
-      syncScrollUi();
+      }, { passive: true, capture: true });
+      syncScrollUi(appContentEl);
     }
 
     document.addEventListener('keydown', (ev) => {

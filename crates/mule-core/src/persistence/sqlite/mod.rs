@@ -9,8 +9,9 @@ use crate::error::CoreError;
 use crate::kad::{KadContact, KadIndexedNote, KadIndexedSource, KadKeywordEntry};
 use crate::model::{
     CalendarEpisode, Download, DownloadCategory, DownloadStatus, Ed2kServer, EpisodeItem,
-    ExternalIndexer, Friend, HistoryEntry, HistoryFilter, HistoryStats, MediaItem,
-    NotificationFilter, NotificationRecord, PeerCredit, PeerSource, PeerSourceStatus, SharedFile,
+    ExternalIndexer, Friend, HistoryEntry, HistoryFilter, HistoryStats, MediaEpisodeSummary,
+    MediaItem, NotificationFilter, NotificationRecord, PeerCredit, PeerSource, PeerSourceStatus,
+    SharedFile,
 };
 use crate::persistence::traits::{
     DownloadRepository, KadRepository, PeerSourceRepository, ServerRepository,
@@ -503,6 +504,18 @@ impl Database {
     /// Elimina todas las fuentes de pares para un hash de archivo.
     pub fn clear_peer_sources(&mut self, file_hash: &str) -> Result<usize, CoreError> {
         sources::clear_peer_sources(&mut self.conn, file_hash)
+    }
+
+    pub fn flush_active_source_cooldowns(&mut self) -> Result<usize, CoreError> {
+        sources::flush_active_source_cooldowns(&mut self.conn)
+    }
+
+    pub fn purge_stale_peer_sources(&mut self, cutoff_unix_ms: i64) -> Result<usize, CoreError> {
+        sources::purge_stale_peer_sources(&mut self.conn, cutoff_unix_ms)
+    }
+
+    pub fn optimize_database(&self) -> Result<(u64, u64), CoreError> {
+        sources::optimize_database(&self.conn)
     }
 
     /// Persiste el punto de enlace IPv6 y puerto QUIC de una fuente de par `PC26`.
@@ -1088,7 +1101,7 @@ impl Database {
 
     pub fn get_episode_counts_by_media(
         &self,
-    ) -> Result<std::collections::HashMap<String, (usize, usize)>, CoreError> {
+    ) -> Result<std::collections::HashMap<String, MediaEpisodeSummary>, CoreError> {
         media::get_episode_counts_by_media(&self.conn)
     }
 

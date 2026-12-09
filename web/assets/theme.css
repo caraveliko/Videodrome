@@ -1608,37 +1608,65 @@ tr.selected-row td:first-child {
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.30) !important;
 }
 
-/* Botones planos de utilidad en la barra de herramientas */
+/* Controles de utilidad y dock segmentado en la barra de herramientas de descargas */
 #btn-toggle-compact-mode,
 #btn-dropdown-clean {
-  background: transparent !important;
-  border-color: transparent !important;
+  height: 32px;
+  padding: 0 11px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: 9px !important;
   box-shadow: none !important;
-  backdrop-filter: none !important;
   color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
 #btn-toggle-compact-mode:hover,
 #btn-dropdown-clean:hover {
-  background: rgba(255, 255, 255, 0.06) !important;
+  background: rgba(255, 255, 255, 0.09) !important;
+  border-color: var(--border-specular) !important;
   color: #ffffff;
 }
 
+#btn-toggle-compact-mode {
+  margin-left: 2px;
+}
+
 #dl-action-group {
-  background: transparent !important;
-  border: none !important;
-  border-radius: 0 !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: 10px !important;
+  padding: 2px;
   gap: 2px;
 }
 
 #dl-action-group .btn {
   border-right: none !important;
-  border-radius: 5px !important;
+  border-radius: 7px !important;
   backdrop-filter: none !important;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 
-#dl-action-group .btn:hover {
-  background: rgba(255, 255, 255, 0.07) !important;
+#dl-action-group #btn-action-resume:hover {
+  background: rgba(52, 211, 153, 0.16) !important;
+  color: #34d399 !important;
+}
+
+#dl-action-group #btn-action-pause:hover {
+  background: rgba(251, 191, 36, 0.16) !important;
+  color: #fbbf24 !important;
+}
+
+#dl-action-group #btn-action-restart:hover {
+  background: rgba(56, 189, 248, 0.16) !important;
+  color: #38bdf8 !important;
+}
+
+#dl-action-group #btn-action-delete:hover {
+  background: rgba(248, 113, 113, 0.18) !important;
+  color: #f87171 !important;
 }
 
 /* Franja de filtros integrada visualmente sobre la tabla de descargas */
@@ -4613,6 +4641,11 @@ tr:hover .share-copy-btn,
 .media-flip-status.is-dl {
   border-color: rgba(56, 189, 248, 0.45);
   color: #7dd3fc;
+}
+
+.media-flip-status.is-on-air {
+  border-color: rgba(167, 139, 250, 0.48);
+  color: #c4b5fd;
 }
 
 .media-flip-status.is-wait {

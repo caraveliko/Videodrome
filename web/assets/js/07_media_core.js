@@ -772,13 +772,29 @@ function renderCardQualityLogo(item) {
     const yearStr = item.year ? item.year : '';
     const qualityStr = item.qualityProfile || '1080p';
 
-    // 1. Estado en carátula: solo se muestran insignias cuando hay descarga o búsqueda activa
+    // 1. Estado en carátula: distingue descarga activa real frente a serie en emisión esperando capítulo
     let statusBadge = '';
     let posterProgressBar = '';
     let backStatusLabel = '🟢 En disco';
     let backStatusClass = 'is-done';
     let cardStatusClass = '';
-    if (item.status === 'downloading') {
+
+    const downloadingEps = Number(item.downloadingEpisodes || 0);
+    const airedPendingEps = Number(item.airedPendingEpisodes || 0);
+    const completedEps = Number(item.completedEpisodes || 0);
+    const totalEps = Number(item.totalEpisodes || 0);
+    const hasActiveSeriesDownload = !isMovie && downloadingEps > 0;
+    const isOnAirWaiting = !isMovie
+      && !hasActiveSeriesDownload
+      && airedPendingEps === 0
+      && item.status !== 'unreleased'
+      && (Boolean(item.nextAirDate) || (item.status === 'downloading' && totalEps > 0 && completedEps < totalEps));
+    const isEffectivelyDownloading = isMovie ? (item.status === 'downloading') : hasActiveSeriesDownload;
+    const isEffectivelyWanted = !isEffectivelyDownloading && !isOnAirWaiting && (
+      item.status === 'wanted' || (!isMovie && item.status === 'downloading' && airedPendingEps > 0)
+    );
+
+    if (isEffectivelyDownloading) {
       statusBadge = `<span class="badge badge-dl media-exception-badge">⬇ Descargando</span>`;
       backStatusLabel = '⬇ Descargando';
       backStatusClass = 'is-dl';
@@ -797,7 +813,16 @@ function renderCardQualityLogo(item) {
       if (dlPct > 0) {
         posterProgressBar = `<div class="media-poster-progress" aria-hidden="true"><div class="media-poster-progress-fill" style="width: ${dlPct.toFixed(1)}%;"></div></div>`;
       }
-    } else if (item.status === 'wanted') {
+    } else if (isOnAirWaiting) {
+      const countdown = item.nextAirDate ? formatReleaseCountdown(item.nextAirDate) : '';
+      const tipText = item.nextAirDate
+        ? `Esperando emisión del próximo capítulo (${countdown || item.nextAirDate})`
+        : 'Serie en emisión esperando el próximo capítulo';
+      statusBadge = `<span class="badge badge-on-air media-exception-badge" title="${escapeHtml(tipText)}">📡 En emisión</span>`;
+      backStatusLabel = countdown ? `📡 En emisión (${countdown})` : '📡 En emisión';
+      backStatusClass = 'is-on-air';
+      cardStatusClass = ' media-card-on-air';
+    } else if (isEffectivelyWanted) {
       const noSourcesFound = item.lastAutoGrabStatus === 'no_results' || item.lastAutoGrabStatus === 'rejected_all';
       statusBadge = noSourcesFound
         ? `<span class="badge badge-err media-exception-badge">🔴 Sin fuentes</span>`

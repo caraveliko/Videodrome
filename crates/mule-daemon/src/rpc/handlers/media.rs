@@ -91,16 +91,30 @@ pub async fn handle_media_list(
                 );
             }
             if item.media_type == "tv" {
-                if let Some(&(completed_eps, total_eps)) = episode_counts.get(&item.id) {
-                    if total_eps > 0 {
+                if let Some(summary) = episode_counts.get(&item.id) {
+                    if summary.total > 0 {
                         obj.insert(
                             "completedEpisodes".to_string(),
-                            Value::Number(serde_json::Number::from(completed_eps)),
+                            Value::Number(serde_json::Number::from(summary.completed)),
                         );
                         obj.insert(
                             "totalEpisodes".to_string(),
-                            Value::Number(serde_json::Number::from(total_eps)),
+                            Value::Number(serde_json::Number::from(summary.total)),
                         );
+                        obj.insert(
+                            "downloadingEpisodes".to_string(),
+                            Value::Number(serde_json::Number::from(summary.downloading)),
+                        );
+                        obj.insert(
+                            "airedPendingEpisodes".to_string(),
+                            Value::Number(serde_json::Number::from(summary.aired_pending)),
+                        );
+                        if let Some(ref next_date) = summary.next_air_date {
+                            obj.insert(
+                                "nextAirDate".to_string(),
+                                Value::String(next_date.clone()),
+                            );
+                        }
                     }
                 }
             }
