@@ -290,3 +290,52 @@ pub fn get_peer_source_modern_endpoints(
         Ok(None)
     }
 }
+
+/// Limpia enfriamientos transitorios (`failed`/`tried`) de descargas activas para permitir su re-sondeo inmediato.
+pub fn flush_active_source_cooldowns(conn: &mut Connection) -> Result<usize, CoreError> {
+    let rows = conn.execute(
+        "UPDATE peer_sources
+         SET status = 'candidate',
+             cooldown_until_unix_ms = NULL,
+             fail_count = 0
+         WHERE status IN ('failed', 'tried')
+           AND file_hash IN (
+               SELECT lower(hex(ed2k_hash))
+               FROM downloads
+               WHERE status NOT IN ('completed', 'error')
+           )",
+        [],
+    )?;
+    Ok(rows)
+}
+
+/// Elimina fuentes muertas antiguas (`failed`/`rejected`) o huérfanas de descargas ya completadas.
+pub fn purge_stale_peer_sources(
+    conn: &mut Connection,
+    cutoff_unix_ms: i64,
+) -> Result<usize, CoreError> {
+    let rows = conn.execute(
+        "DELETE FROM peer_sources
+         WHERE (status IN ('failed', 'rejected') AND last_seen_unix_ms < ?1)
+            OR file_hash NOT IN (
+                SELECT lower(hex(ed2k_hash))
+                FROM downloads
+                WHERE status != 'completed'
+            )",
+        params![cutoff_unix_ms],
+    )?;
+    Ok(rows)
+}
+
+/// Consulta el tamaño lógico de la base de datos y ejecuta `wal_checkpoint(TRUNCATE)` + `VACUUM`.
+pub fn optimize_database(conn: &Connection) -> Result<(u64, u64), CoreError> {
+    let measure = |c: &Connection| -> Result<u64, CoreError> {
+        let page_count: i64 = c.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+        let page_size: i64 = c.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        Ok((page_count.max(0) as u64).saturating_mul(page_size.max(0) as u64))
+    };
+    let before = measure(conn)?;
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")?;
+    let after = measure(conn)?;
+    Ok((before, after))
+}

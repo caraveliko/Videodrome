@@ -9,8 +9,9 @@ use crate::error::CoreError;
 use crate::kad::{KadContact, KadIndexedNote, KadIndexedSource, KadKeywordEntry};
 use crate::model::{
     CalendarEpisode, Download, DownloadCategory, DownloadStatus, Ed2kServer, EpisodeItem,
-    ExternalIndexer, Friend, HistoryEntry, HistoryFilter, HistoryStats, MediaItem,
-    NotificationFilter, NotificationRecord, PeerCredit, PeerSource, PeerSourceStatus, SharedFile,
+    ExternalIndexer, Friend, HistoryEntry, HistoryFilter, HistoryStats, MediaEpisodeSummary,
+    MediaItem, NotificationFilter, NotificationRecord, PeerCredit, PeerSource, PeerSourceStatus,
+    SharedFile,
 };
 use crate::persistence::traits::{
     DownloadRepository, KadRepository, PeerSourceRepository, ServerRepository,
@@ -413,6 +414,16 @@ impl Database {
         servers::clear_servers(&mut self.conn)
     }
 
+    /// Actualiza usuarios y archivos compartidos conocidos de un servidor eD2K.
+    pub fn update_server_stats(
+        &self,
+        address: &str,
+        users: u64,
+        files: u64,
+    ) -> Result<bool, CoreError> {
+        servers::update_server_stats(&self.conn, address, users, files)
+    }
+
     // ── Registro de fuentes de pares ───────────────────────────────────────────────
 
     /// Inserta o actualiza un lote de fuentes de pares para un hash de archivo dado.
@@ -503,6 +514,18 @@ impl Database {
     /// Elimina todas las fuentes de pares para un hash de archivo.
     pub fn clear_peer_sources(&mut self, file_hash: &str) -> Result<usize, CoreError> {
         sources::clear_peer_sources(&mut self.conn, file_hash)
+    }
+
+    pub fn flush_active_source_cooldowns(&mut self) -> Result<usize, CoreError> {
+        sources::flush_active_source_cooldowns(&mut self.conn)
+    }
+
+    pub fn purge_stale_peer_sources(&mut self, cutoff_unix_ms: i64) -> Result<usize, CoreError> {
+        sources::purge_stale_peer_sources(&mut self.conn, cutoff_unix_ms)
+    }
+
+    pub fn optimize_database(&self) -> Result<(u64, u64), CoreError> {
+        sources::optimize_database(&self.conn)
     }
 
     /// Persiste el punto de enlace IPv6 y puerto QUIC de una fuente de par `PC26`.
@@ -1075,8 +1098,21 @@ impl Database {
         media::insert_episodes_batch(&mut self.conn, episodes)
     }
 
+    pub fn sync_episodes_metadata_batch(
+        &mut self,
+        episodes: &[EpisodeItem],
+    ) -> Result<usize, CoreError> {
+        media::sync_episodes_metadata_batch(&mut self.conn, episodes)
+    }
+
     pub fn get_episodes_for_media(&self, media_id: &str) -> Result<Vec<EpisodeItem>, CoreError> {
         media::get_episodes_for_media(&self.conn, media_id)
+    }
+
+    pub fn get_episode_counts_by_media(
+        &self,
+    ) -> Result<std::collections::HashMap<String, MediaEpisodeSummary>, CoreError> {
+        media::get_episode_counts_by_media(&self.conn)
     }
 
     pub fn get_episode_by_id(&self, episode_id: &str) -> Result<Option<EpisodeItem>, CoreError> {

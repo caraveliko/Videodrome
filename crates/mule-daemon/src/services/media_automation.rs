@@ -138,6 +138,74 @@ async fn emit_media_grabbed_notification(state: &AppState, grab_res: &serde_json
         .await;
 }
 
+/// Reclasifica localmente al arranque los títulos en 'wanted' o 'unreleased' (películas y series)
+/// según sus fechas, estado de lanzamiento y episodios guardados, sin tráfico de red.
+async fn reconcile_unreleased_library_statuses(state: &AppState) {
+    let today = time::OffsetDateTime::now_utc().date();
+    let today_str = format!("{today}");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+
+    let dl_svc = state.downloads.lock().await;
+    let Ok(items) = dl_svc.db().list_media_items(None, None) else {
+        return;
+    };
+
+    let mut updated_count = 0usize;
+    for item in items {
+        if item.status != "wanted" && item.status != "unreleased" {
+            continue;
+        }
+        let avail = if item.media_type == "movie" {
+            crate::services::media_metadata::evaluate_movie_availability(
+                item.year,
+                item.release_date.as_deref(),
+                item.digital_release_date.as_deref(),
+                item.release_status.as_deref(),
+                &today_str,
+            )
+        } else if item.media_type == "tv" {
+            let episodes = dl_svc
+                .db()
+                .get_episodes_for_media(&item.id)
+                .unwrap_or_default();
+            let ep_dates: Vec<Option<&str>> =
+                episodes.iter().map(|e| e.air_date.as_deref()).collect();
+            crate::services::media_metadata::evaluate_series_availability(
+                item.year,
+                item.release_date.as_deref(),
+                item.release_status.as_deref(),
+                &ep_dates,
+                &today_str,
+            )
+        } else {
+            continue;
+        };
+
+        if avail.recommended_status != item.status {
+            let _ = dl_svc.db().update_media_release_info(
+                &item.id,
+                item.year,
+                item.release_date.as_deref(),
+                item.digital_release_date.as_deref(),
+                item.release_status.as_deref(),
+                Some(avail.recommended_status),
+                now,
+            );
+            updated_count += 1;
+        }
+    }
+
+    if updated_count > 0 {
+        info!(
+            "[MEDIA_AUTOMATION] Reclasificados {} título(s) entre 'wanted' y 'unreleased' al arrancar",
+            updated_count
+        );
+    }
+}
+
 pub struct MediaAutomation;
 
 impl MediaAutomation {
@@ -145,6 +213,8 @@ impl MediaAutomation {
     pub fn start(state: AppState) -> JoinHandle<()> {
         tokio::spawn(async move {
             info!("[MEDIA_AUTOMATION] Autonomous background media service started (cadence: 1 hour + reactive on download completion)");
+
+            reconcile_unreleased_library_statuses(&state).await;
 
             let mut event_rx = state.event_tx.subscribe();
 
@@ -255,25 +325,43 @@ impl MediaAutomation {
                             };
                             emit_media_ready_notification(&state, &org_res, &sub_res).await;
 
-                            // Disparar inmediatamente una pasada de AutoGrabber en segundo plano para rellenar la cola
-                            // con los siguientes episodios pendientes de la serie (flujo continuo sin esperar al temporizador).
+                            // Rellenar de forma ligera únicamente las series con cola baja que tengan capítulos emitidos pendientes.
                             let state_grab = state.clone();
                             tokio::spawn(async move {
                                 let aggregator = IndexerAggregator::new();
                                 let grab_res =
-                                    AutoGrabber::run_auto_grab_round(&state_grab, &aggregator, false).await;
-                                let movies = grab_res["grabbedMovies"]
-                                    .as_array()
-                                    .map(|a| a.len())
-                                    .unwrap_or(0);
+                                    AutoGrabber::refill_low_series_queues(&state_grab, &aggregator)
+                                        .await;
                                 let eps = grab_res["grabbedEpisodes"]
                                     .as_array()
                                     .map(|a| a.len())
                                     .unwrap_or(0);
-                                if movies > 0 || eps > 0 {
+                                if eps > 0 {
                                     info!(
-                                        "[MEDIA_AUTOMATION] Reactive auto-grabbed {} movies and {} episodes after completion",
-                                        movies, eps
+                                        "[MEDIA_AUTOMATION] Reactive refill auto-grabbed {} episodes after completion",
+                                        eps
+                                    );
+                                    emit_media_grabbed_notification(&state_grab, &grab_res).await;
+                                }
+                            });
+                        } else if event_str.contains("\"DownloadRemoved\"")
+                            || event_str.contains("\"downloadRemoved\"")
+                        {
+                            // Si se elimina/cancela una descarga de serie dejando la cola baja, evaluar rellenado ligero.
+                            let state_grab = state.clone();
+                            tokio::spawn(async move {
+                                let aggregator = IndexerAggregator::new();
+                                let grab_res =
+                                    AutoGrabber::refill_low_series_queues(&state_grab, &aggregator)
+                                        .await;
+                                let eps = grab_res["grabbedEpisodes"]
+                                    .as_array()
+                                    .map(|a| a.len())
+                                    .unwrap_or(0);
+                                if eps > 0 {
+                                    info!(
+                                        "[MEDIA_AUTOMATION] Reactive refill auto-grabbed {} episodes after removal",
+                                        eps
                                     );
                                     emit_media_grabbed_notification(&state_grab, &grab_res).await;
                                 }

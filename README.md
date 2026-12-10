@@ -13,7 +13,7 @@
 **La reinvención moderna y asíncrona en Rust de las redes eMule (eD2K + Kad DHT) y Torrent, con cifrado `PC26`, filmoteca inteligente en español e interfaz web integrada.**
 
 [![Licencia: GPL-2.0-or-later](https://img.shields.io/badge/Licencia-GPL--2.0--or--later-blue.svg)](LICENSE)
-[![Última versión](https://img.shields.io/github/v/release/caraveliko/Videodrome?include_prereleases&label=%C3%9Altima%20versi%C3%B3n&color=success)](https://github.com/caraveliko/Videodrome/releases/latest)
+[![Última versión](https://img.shields.io/github/v/release/caraveliko/Videodrome?label=%C3%9Altima%20versi%C3%B3n&color=success)](https://github.com/caraveliko/Videodrome/releases/latest)
 [![Plataforma](https://img.shields.io/badge/Plataforma-Windows%20%7C%20Linux%20%7C%20aarch64-lightgrey)](#descarga)
 [![Docker](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED.svg)](docs/docker.md)
 [![Rust: 1.80+](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](Cargo.toml)
@@ -70,6 +70,14 @@
 
 > [!NOTE]
 > **Neutralidad tecnológica:** Videodrome es un motor de transporte descentralizado; **no incluye, no aloja ni indexa** archivos multimedia, enlaces ni listas de servidores de terceros. El uso final es responsabilidad exclusiva del usuario.
+
+### ✨ Novedades en v0.5.5
+
+- **Centro de Sistema**: nuevo panel operativo integrado en la WebUI para métricas, estado del servicio y tareas de mantenimiento.
+- **Calendario mensual con portadas**: vista en cuadrícula de 7 columnas con carátulas de cada serie, código de episodio y estado en tiempo real.
+- **Filmoteca y navegación más limpias**: emblemas contextuales por sección, barra superior que se oculta suavemente al hacer scroll hacia abajo, estado *En emisión* y desplazamiento fluido en temporadas y descargas activas.
+- **Auto-Grab y descargas más seguros**: log en vivo de operaciones, conservación de archivos previos en mejoras de calidad hasta confirmar fuentes y permanencia de descargas completadas en la lista hasta usar **Limpiar**.
+- **Servidores eD2K y motor P2P**: logos cacheados para servidores, servidor recomendado automático por archivos/usuarios, purga de servidores muertos al actualizar y mejoras en Kad expansivo y `swarm_coordinator`.
 
 ### 🔄 De eMule clásico (2002) a Videodrome
 

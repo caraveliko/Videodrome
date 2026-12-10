@@ -26,6 +26,10 @@ pub const MAX_FILES_PER_KEYWORD_BATCH: usize = 150;
 pub const KAD_KEYWORD_PUBLISH_CONCURRENCY: usize = 3;
 /// Pausa de cadencia entre palabras clave durante la republicación en lote (eMule: 2 s).
 pub const KAD_KEYWORD_PUBLISH_PACING_MS: u64 = 2000;
+/// Número máximo de palabras clave alternativas consultadas en cascada durante una búsqueda Kad.
+pub const MAX_KAD_FALLBACK_KEYWORDS: usize = 2;
+/// Longitud mínima preferida para considerar una palabra clave como específica en Kad.
+const MIN_SPECIFIC_KEYWORD_LEN: usize = 4;
 
 /// Elemento de archivo a indexar por palabras clave en Kad DHT.
 #[derive(Debug, Clone)]
@@ -119,6 +123,42 @@ pub const LOW_SPECIFICITY_WORDS: &[&str] = &[
     "lost",
     "black",
     "white",
+    "american",
+    "americana",
+    "americanos",
+    "americanas",
+    "espanola",
+    "española",
+    "french",
+    "francesa",
+    "british",
+    "new",
+    "nueva",
+    "nuevo",
+    "last",
+    "ultimo",
+    "ultima",
+    "life",
+    "vida",
+    "man",
+    "woman",
+    "girl",
+    "boy",
+    "day",
+    "days",
+    "big",
+    "little",
+    "good",
+    "bad",
+    "real",
+    "great",
+    "first",
+    "second",
+    "final",
+    "return",
+    "returns",
+    "series",
+    "serie",
     "castellano",
     "spanish",
     "espanol",
@@ -138,49 +178,96 @@ pub const LOW_SPECIFICITY_WORDS: &[&str] = &[
     "hevc",
 ];
 
-/// Selecciona la palabra clave más discriminante para una búsqueda en Kad DHT.
-pub fn select_best_kad_keyword(term: &str) -> (String, KadId) {
+/// Devuelve las palabras clave más discriminantes de `term` ordenadas por especificidad y longitud.
+pub fn select_ranked_kad_keywords(term: &str, max_keywords: usize) -> Vec<(String, KadId)> {
     let keywords = extract_kad_keywords(term);
-    let candidates: Vec<&(String, KadId)> = keywords
+    let candidates: Vec<(String, KadId)> = keywords
         .iter()
         .filter(|(w, _)| {
             !STOP_WORDS.contains(&w.as_str()) && !w.chars().all(|c| c.is_ascii_digit())
         })
+        .cloned()
         .collect();
 
-    let best_kw = candidates
-        .iter()
-        .copied()
-        .filter(|(w, _)| !LOW_SPECIFICITY_WORDS.contains(&w.as_str()) && w.len() >= 4)
-        .max_by_key(|(w, _)| w.len())
-        .or_else(|| {
-            candidates
-                .iter()
-                .copied()
-                .filter(|(w, _)| !LOW_SPECIFICITY_WORDS.contains(&w.as_str()))
-                .max_by_key(|(w, _)| w.len())
-        })
-        .or_else(|| candidates.into_iter().max_by_key(|(w, _)| w.len()))
-        .or_else(|| keywords.first());
+    let mut ranked: Vec<(String, KadId)> = Vec::new();
+    let mut push_tier = |mut tier: Vec<&(String, KadId)>| {
+        tier.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+        for item in tier {
+            if !ranked.iter().any(|(w, _)| w == &item.0) {
+                ranked.push(item.clone());
+            }
+        }
+    };
 
-    if let Some((w, id)) = best_kw {
-        (w.clone(), *id)
-    } else {
-        hash_kad_keyword(term)
+    // 1. Específicas de longitud suficiente, de mayor a menor longitud
+    push_tier(
+        candidates
+            .iter()
+            .filter(|(w, _)| {
+                !LOW_SPECIFICITY_WORDS.contains(&w.as_str()) && w.len() >= MIN_SPECIFIC_KEYWORD_LEN
+            })
+            .collect(),
+    );
+
+    // 2. Específicas cortas (< 4 caracteres)
+    push_tier(
+        candidates
+            .iter()
+            .filter(|(w, _)| !LOW_SPECIFICITY_WORDS.contains(&w.as_str()))
+            .collect(),
+    );
+
+    // 3. Resto de candidatas no vacías (incluidas las de baja especificidad como respaldo)
+    push_tier(candidates.iter().collect());
+
+    // 4. Último recurso: primera palabra extraída o el término completo
+    if ranked.is_empty() {
+        if let Some(first) = keywords.first() {
+            ranked.push(first.clone());
+        } else {
+            ranked.push(hash_kad_keyword(term));
+        }
     }
+
+    if max_keywords > 0 {
+        ranked.truncate(max_keywords);
+    }
+    ranked
 }
 
-pub async fn search_keywords_iterative(
+/// Selecciona la palabra clave más discriminante para una búsqueda en Kad DHT.
+pub fn select_best_kad_keyword(term: &str) -> (String, KadId) {
+    select_ranked_kad_keywords(term, 1)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| hash_kad_keyword(term))
+}
+
+/// Comprueba si algún nombre de archivo devuelto coincide con al menos `min_hits` palabras clave.
+fn entry_matches_min_keywords(file_name: &str, ranked: &[(String, KadId)], min_hits: usize) -> bool {
+    let normalized = file_name.to_lowercase();
+    let hits = ranked
+        .iter()
+        .filter(|(w, _)| normalized.contains(w.as_str()))
+        .count();
+    hits >= min_hits
+}
+
+/// Consulta una única palabra clave en Kad DHT mediante convergencia iterativa y `SEARCH_KEY_REQ`.
+#[allow(clippy::too_many_arguments)]
+async fn query_single_kad_keyword(
     term: &str,
+    norm_word: &str,
+    keyword_kad_id: KadId,
     min_size: Option<u64>,
     max_size: Option<u64>,
     routing_table: &Mutex<KBucketTable>,
     policy_mgr: &NetworkPolicyManager,
     ip_filter: &Arc<IpFilter>,
     udp: &Arc<KadUdpService>,
-) -> Result<Vec<serde_json::Value>, String> {
-    let (norm_word, keyword_kad_id) = select_best_kad_keyword(term);
-
+    seen_hashes: &mut std::collections::HashSet<String>,
+    discovered_entries: &mut Vec<serde_json::Value>,
+) -> Result<(), String> {
     {
         let table = routing_table.lock().await;
         if table.find_closest(&keyword_kad_id, 1).is_empty() {
@@ -189,13 +276,14 @@ pub async fn search_keywords_iterative(
                 term,
                 norm_word
             );
-            return Ok(Vec::new());
+            return Ok(());
         }
     }
 
     tracing::info!(
-        "Kad search_keywords: starting search for '{}' (hash={}): performing iterative find_node convergence...",
+        "Kad search_keywords: starting search for '{}' (kw='{}', hash={}): performing iterative find_node convergence...",
         term,
+        norm_word,
         keyword_kad_id.to_hex()
     );
 
@@ -219,14 +307,11 @@ pub async fn search_keywords_iterative(
     tracing::info!(
         "Kad search_keywords: querying {} converged contacts for keyword '{}' ({} within SEARCHTOLERANCE)...",
         search_targets.len(),
-        term,
+        norm_word,
         within_tol
     );
 
-    let mut discovered_entries: Vec<serde_json::Value> = Vec::new();
-    let mut seen_hashes = std::collections::HashSet::new();
     let profile = policy_mgr.profile();
-
     let mut futs = Vec::with_capacity(search_targets.len());
     for contact in search_targets {
         let addr = SocketAddr::new(IpAddr::V4(contact.ip), contact.udp_port);
@@ -306,6 +391,71 @@ pub async fn search_keywords_iterative(
                     e
                 );
             }
+        }
+    }
+    Ok(())
+}
+
+pub async fn search_keywords_iterative(
+    term: &str,
+    min_size: Option<u64>,
+    max_size: Option<u64>,
+    routing_table: &Mutex<KBucketTable>,
+    policy_mgr: &NetworkPolicyManager,
+    ip_filter: &Arc<IpFilter>,
+    udp: &Arc<KadUdpService>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let ranked = select_ranked_kad_keywords(term, MAX_KAD_FALLBACK_KEYWORDS);
+    let mut discovered_entries: Vec<serde_json::Value> = Vec::new();
+    let mut seen_hashes = std::collections::HashSet::new();
+
+    if let Some((first_word, first_id)) = ranked.first() {
+        query_single_kad_keyword(
+            term,
+            first_word,
+            *first_id,
+            min_size,
+            max_size,
+            routing_table,
+            policy_mgr,
+            ip_filter,
+            udp,
+            &mut seen_hashes,
+            &mut discovered_entries,
+        )
+        .await?;
+    }
+
+    // Si hay varias palabras clave y la primera no devolvió ningún candidato que contenga
+    // al menos dos palabras de la búsqueda, consultar la segunda palabra más discriminante.
+    if ranked.len() >= 2 {
+        let has_multi_word_match = discovered_entries.iter().any(|e| {
+            e["fileName"]
+                .as_str()
+                .map(|name| entry_matches_min_keywords(name, &ranked, 2))
+                .unwrap_or(false)
+        });
+        if !has_multi_word_match {
+            let (second_word, second_id) = &ranked[1];
+            tracing::info!(
+                "Kad search_keywords: la palabra primaria no dio coincidencias multipalabra para '{}'; probando respaldo '{}'",
+                term,
+                second_word
+            );
+            query_single_kad_keyword(
+                term,
+                second_word,
+                *second_id,
+                min_size,
+                max_size,
+                routing_table,
+                policy_mgr,
+                ip_filter,
+                udp,
+                &mut seen_hashes,
+                &mut discovered_entries,
+            )
+            .await?;
         }
     }
 
@@ -547,5 +697,10 @@ mod tests {
         // "El secreto de la isla de las focas" : "secreto" es poco específico, "isla" 4 letras, "focas" 5 letras.
         let (kw_focas, _) = select_best_kad_keyword("El secreto de la isla de las focas");
         assert_eq!(kw_focas, "focas");
+
+        // "American Horror Story 2011" : "american" es poco específico, debe priorizar "horror" y después "story".
+        let ranked_ahs = select_ranked_kad_keywords("American Horror Story 2011", 3);
+        let words: Vec<&str> = ranked_ahs.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(words, vec!["horror", "story", "american"]);
     }
 }

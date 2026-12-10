@@ -55,11 +55,39 @@ pub const MAX_CONNECT_PER_TICK: usize = 12;
 /// (anti-ráfaga global: máx 24 conexiones / 3 s ≈ 8 conn/s).
 pub const MAX_GLOBAL_CONNECT_PER_TICK: usize = 24;
 
+/// Número máximo de servidores UDP consultados por tanda en rotación round-robin.
+pub const UDP_SERVER_BATCH_SIZE: usize = 8;
+
+/// Cadencia entre tandas UDP distintas para descargas con pocas fuentes (≤ `LOW_SOURCE_PRIORITY_THRESHOLD`),
+/// siempre respetando `UDP_SERVER_REASK_INTERVAL` (30 min) por servidor individual.
+pub const UDP_LOW_SOURCE_BATCH_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// Umbral de fuentes considerado bajo para acelerar rotación UDP y reintento Kad inicial.
+pub const LOW_SOURCE_PRIORITY_THRESHOLD: usize = 5;
+
+/// Reintento rápido único en Kad si la primera búsqueda devolvió 0 fuentes.
+pub const KAD_EMPTY_FIRST_RETRY_INTERVAL: Duration = Duration::from_secs(90);
+
+/// Enfriamiento mínimo de seguridad para búsqueda manual de fuentes en Kad/UDP.
+pub const MANUAL_REASK_KAD_UDP_COOLDOWN: Duration = Duration::from_secs(60);
+
+/// Enfriamiento mínimo de seguridad para consulta TCP manual al servidor conectado.
+pub const MANUAL_REASK_TCP_COOLDOWN: Duration = Duration::from_secs(180);
+
+/// Tiempo sin progreso de bytes antes de activar curación suave de partes faltantes (2 horas).
+pub const PART_HEAL_STALL_THRESHOLD: Duration = Duration::from_secs(2 * 3600);
+
+/// Intervalo mínimo global entre ciclos automáticos de curación suave de fuentes (30 minutos).
+pub const PART_HEAL_GLOBAL_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+
 /// Intervalo entre latidos periódicos del sistema (60 segundos).
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Retraso mínimo entre dos intentos automáticos de (re)conexión al servidor.
-pub const SERVER_RECONNECT_INTERVAL: Duration = Duration::from_secs(60);
+pub const SERVER_RECONNECT_INTERVAL: Duration = Duration::from_secs(15);
+
+/// Duración mínima de sesión para considerar estable una conexión al servidor (30 s).
+pub const SERVER_EARLY_DROP_THRESHOLD: Duration = Duration::from_secs(30);
 
 /// Retroceso por dirección antes de reintentar un servidor cuya conexión falló.
 pub const SERVER_FAIL_COOLDOWN: Duration = Duration::from_secs(300);
@@ -184,6 +212,11 @@ pub struct SwarmCoordinator {
     /// Última petición UDP de fuentes por archivo (ciclo de eMule
     /// `m_lastudpsearchtime` reducido a una cadencia por archivo).
     pub(crate) last_source_query_udp: HashMap<String, Instant>,
+    /// Cursor de rotación round-robin de servidores UDP por hash de archivo.
+    pub(crate) udp_server_cursor: HashMap<String, usize>,
+    /// Marca de tiempo de la última consulta UDP por `(hash_archivo, servidor_udp)` para
+    /// garantizar que ningún servidor reciba peticiones repetidas antes de `UDP_SERVER_REASK_INTERVAL`.
+    pub(crate) udp_server_file_last_queried: HashMap<(String, std::net::SocketAddr), Instant>,
     /// Estado de búsqueda Kad por archivo (`m_LastSearchTimeKad` +
     /// `m_TotalSearchesKad` de eMule).
     pub(crate) kad_source_search: HashMap<String, KadSourceSearchState>,
@@ -198,12 +231,18 @@ pub struct SwarmCoordinator {
     /// Dirección del servidor que estaba conectado antes de la última caída (excluido
     /// de la selección inmediata de conmutación por error).
     pub(crate) last_connected_server: Option<String>,
+    /// Instante en que se estableció la conexión con `last_connected_server`.
+    pub(crate) last_connected_server_since: Option<Instant>,
     /// Última pasada de purga por exceso de fuentes por hash de archivo (regla del 80 % de eMule).
     pub(crate) last_source_purge: HashMap<String, Instant>,
     /// Última pasada de reequilibrio completo A4AF (cadencia de ~8 min de eMule).
     pub(crate) last_a4af_full: Instant,
     /// Seguimiento de concurrencia inteligente de descargas, rotación y enfriamientos por atasco.
     pub(crate) download_trackers: HashMap<Uuid, DownloadActivityTracker>,
+    /// Marca de tiempo del último ciclo automático de curación suave de fuentes.
+    pub(crate) last_part_heal: Option<Instant>,
+    /// Último progreso de bytes observado por hash de archivo `(bytes, instante)` para curación suave.
+    pub(crate) part_heal_progress: HashMap<String, (u64, Instant)>,
 }
 
 #[cfg(test)]

@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 use crate::error::JsonRpcError;
 use crate::rpc::handlers::{
     categories::*, downloads::*, friends::*, history::*, kad::*, lab::*, media::*, network::*,
-    notifications::*, servers::*, settings::*, shares::*, sources::*, updater::*, upnp::*,
+    notifications::*, servers::*, settings::*, shares::*, sources::*, system_ops::*, updater::*,
+    upnp::*,
 };
 use crate::rpc::types::{JsonRpcRequest, JsonRpcResponse};
 use crate::state::AppState;
@@ -45,6 +46,14 @@ pub async fn handle_request(
         "system.nasInfo" => handle_nas_info(state).await,
         "system.logs" => handle_logs(state, req.params).await,
         "system.installFfmpeg" => handle_system_install_ffmpeg(state, req.params).await,
+        "system.flushSourcesAndReask" => handle_system_flush_sources(state).await,
+        "system.reconnectP2p" => handle_system_reconnect_p2p(state).await,
+        "system.optimizeDb" => handle_system_optimize_db(state).await,
+        "system.bandwidthBoost" => handle_system_bandwidth_boost(state, req.params).await,
+        "system.selfCheck" => handle_system_self_check(state).await,
+        "system.runMediaMaintenance" => handle_system_run_media_maintenance(state).await,
+        "system.diagnosticBundle" => handle_system_diagnostic_bundle(state).await,
+        "system.restartDaemon" => handle_system_restart_daemon(state).await,
         "system.stop" | "system.shutdown" => handle_stop(state).await,
         "downloads.list" => handle_downloads_list(state).await,
         "downloads.get" => handle_downloads_get(state, req.params).await,
@@ -63,6 +72,11 @@ pub async fn handle_request(
         "downloads.restart" | "downloads.retryConnection" | "downloads.retry" => {
             handle_retry_connection(state, req.params).await
         }
+        "downloads.reaskSources" => handle_downloads_reask_sources(state, req.params).await,
+        "downloads.hybridAlternatives" => {
+            handle_downloads_hybrid_alternatives(state, req.params).await
+        }
+        "downloads.promoteHybrid" => handle_downloads_promote_hybrid(state, req.params).await,
         "history.list" => handle_history_list(state, req.params).await,
         "history.stats" => handle_history_stats(state).await,
         "history.clear" => handle_history_clear(state).await,
@@ -100,6 +114,7 @@ pub async fn handle_request(
         "media.grabRelease" => handle_media_grab_release(state, req.params).await,
         "media.scanDisk" => handle_media_scan_disk(state).await,
         "media.refreshMetadata" => handle_media_refresh_metadata(state).await,
+        "media.refreshUnreleased" => handle_media_refresh_unreleased(state, req.params).await,
         "media.calendar" => handle_media_calendar(state, req.params).await,
         "media.autoGrab" => handle_media_auto_grab(state, req.params).await,
         "media.replaceWrongLanguage" => {

@@ -3,6 +3,27 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/), y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.5.5] - 2026-12-10
+
+- **Centro de Sistema y control operativo (`mule-daemon`, `web`)**:
+  - Nueva vista de **Sistema** (`system_ops.rs` y `14_system_control.js`) con métricas, acciones de mantenimiento y control unificado del daemon.
+- **Filmoteca, Calendario y Auto-Grab (`mule-daemon`, `web`)**:
+  - Estado **En emisión**, buscador sin texto, cinta de próximos estrenos, tarjetas con estado e iconos contextuales en cabecera (`#topbar-view-meta`), barra superior que se oculta suavemente al hacer scroll hacia abajo (`topbar-hidden`) y desplazamiento horizontal fluido en temporadas y descargas activas.
+  - Vista mensual del calendario con cuadrícula de 7 columnas, mini-portadas (`seriesPosterPath`) y chips de dos líneas con estado.
+  - Píldora en vivo de **Auto-Grab** con registro operativo en tiempo real, conservación de descargas existentes en mejoras de calidad hasta confirmar fuentes y preservación de descargas completadas en la lista hasta que el usuario pulse **Limpiar**.
+- **Red P2P, Servidores eD2K y Cola (`mule-core`, `mule-daemon`, `web`)**:
+  - Logos/favicons locales para servidores eD2K (`web/assets/server-logos/`), selección automática de servidor recomendado por archivos compartidos y usuarios, y depuración de servidores muertos al actualizar desde URL.
+  - Búsqueda Kad expansiva y mejoras de mantenimiento y asignación de fuentes en `swarm_coordinator`.
+
+## [0.5.4] - 2026-12-06
+
+- **Puente híbrido `Magnet → Kad/eD2K` (`mule-daemon`, `mule-torrent`, `web`)**:
+  - Exposición de los archivos de vídeo resueltos en `TorrentEngine` (`TorrentVideoFile` y `video_files_by_hash`).
+  - Nuevo servicio `HybridBridgeService` con búsqueda cruzada paralela en Kad DHT y servidor eD2K por nombre limpio y tamaño exacto en bytes, caché acotada en memoria (`HYBRID_MAX_CACHED_REPORTS`), vigilancia de estancamiento (90 s sin pares ni descarga) con *failover* automático hacia eD2K/Kad y notificación en tiempo real.
+  - Nuevos métodos JSON-RPC `downloads.hybridAlternatives` y `downloads.promoteHybrid`, y botón `⚡ eD2K (N)` en la WebUI para migrar manualmente alternativas asistidas.
+- **Distribución gratuita en Windows sin avisos de navegador (`bucket/`, `scripts/`, `.github/workflows/release.yml`)**:
+  - Incorporado manifiesto Scoop (`bucket/videodrome.json`) y script `scripts/generate_windows_manifests.ps1` para generar automáticamente en cada *release* los manifiestos de Scoop y `winget` (`caraveliko.Videodrome.*.yaml`).
+
 ## [0.5.2] - 2026-12-04
 
 - **Almacenamiento NAS / NFS y Filmoteca (`mule-daemon`)**:

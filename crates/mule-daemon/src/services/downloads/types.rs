@@ -66,6 +66,9 @@ pub struct DownloadSnapshot {
     /// Protocolo: "ed2k" o "torrent"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol: Option<String>,
+    /// Número de partes incompletas cuya disponibilidad actual entre fuentes conocidas es 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_parts_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -276,6 +279,16 @@ impl ActiveDownload {
                 self.sources.values(),
                 &verified_parts,
             );
+            if !matches!(
+                self.download.status,
+                DownloadStatus::Completed
+                    | DownloadStatus::Completing
+                    | DownloadStatus::Verifying
+                    | DownloadStatus::Failed
+                    | DownloadStatus::Removed
+            ) {
+                snap.missing_parts_count = Some(count_missing_parts_from_summary(&snap.parts));
+            }
         }
         snap
     }
@@ -456,7 +469,18 @@ pub fn make_snapshot(
         completion_stage: None,
         copy_progress: None,
         protocol: Some("ed2k".to_string()),
+        missing_parts_count: None,
     }
+}
+
+/// Cuenta cuántas partes aún incompletas tienen disponibilidad `0` entre las fuentes frescas.
+pub(crate) fn count_missing_parts_from_summary(parts: &[PartProgressSummary]) -> u32 {
+    parts
+        .iter()
+        .filter(|p| {
+            p.state != "completed" && p.state != "verified" && p.available_source_count == 0
+        })
+        .count() as u32
 }
 
 #[cfg(test)]

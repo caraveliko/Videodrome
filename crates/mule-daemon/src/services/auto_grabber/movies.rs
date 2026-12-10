@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// Intervalo mínimo (en milisegundos) entre refrescos de fechas de estreno para películas pendientes (12 horas).
-const UNRELEASED_METADATA_REFRESH_MS: i64 = 12 * 60 * 60 * 1000;
-
 impl AutoGrabber {
     /// Ejecuta la búsqueda, el filtrado, el diagnóstico y la descarga automática para una película dada.
     pub(super) async fn process_movie_item(
@@ -24,13 +21,21 @@ impl AutoGrabber {
             let today_str = format!("{today}");
             let current_year = today.year() as u32;
 
+            let has_no_dates =
+                effective_item.release_date.is_none() && effective_item.digital_release_date.is_none();
+            let refresh_interval = crate::services::media_metadata::compute_unreleased_refresh_interval_ms(
+                effective_item.release_date.as_deref(),
+                effective_item.digital_release_date.as_deref(),
+                today,
+            );
+
+            let prev_had_date =
+                effective_item.release_date.is_some() || effective_item.digital_release_date.is_some();
+
             let needs_refresh = effective_item.tmdb_id.is_some()
                 && ((effective_item.status == "unreleased"
-                    && now.saturating_sub(effective_item.updated_at)
-                        >= UNRELEASED_METADATA_REFRESH_MS)
-                    || (effective_item.release_date.is_none()
-                        && effective_item.digital_release_date.is_none()
-                        && effective_item.year.is_none_or(|y| y >= current_year)));
+                    && (force || now.saturating_sub(effective_item.updated_at) >= refresh_interval))
+                    || (has_no_dates && effective_item.year.is_none_or(|y| y >= current_year)));
 
             let mut metadata_updated = false;
             if needs_refresh {
@@ -88,6 +93,25 @@ impl AutoGrabber {
                 };
                 let reason_log = diag.summary_message.clone();
                 Self::save_state(state, ag_state).await;
+                let confirmed_new_date = effective_item
+                    .digital_release_date
+                    .as_deref()
+                    .or(effective_item.release_date.as_deref());
+                if !prev_had_date {
+                    if let Some(dt) = confirmed_new_date {
+                        Self::notify_release_milestone(
+                            state,
+                            &effective_item.id,
+                            &effective_item.title,
+                            format!(
+                                "{} ya tiene fecha confirmada: {dt}",
+                                effective_item.title
+                            ),
+                            "date_confirmed",
+                        )
+                        .await;
+                    }
+                }
                 tracing::debug!(
                     title = %effective_item.title,
                     reason = %reason_log,
@@ -106,6 +130,18 @@ impl AutoGrabber {
                     Some("wanted"),
                     now,
                 );
+                drop(dl_svc);
+                Self::notify_release_milestone(
+                    state,
+                    &effective_item.id,
+                    &effective_item.title,
+                    format!(
+                        "{} se ha estrenado y pasa automáticamente a Buscada",
+                        effective_item.title
+                    ),
+                    "promoted",
+                )
+                .await;
                 tracing::info!(
                     title = %effective_item.title,
                     "Película estrenada: promocionada automáticamente de 'unreleased' a 'wanted'"
@@ -335,17 +371,12 @@ impl AutoGrabber {
                 continue;
             }
             if let Some((_, _, current_score)) = upgrade_ctx {
-                let is_better_lang = r.language == "Castellano" || r.language == "Dual";
-                let wants_4k = item.quality_profile.to_lowercase().contains("4k")
-                    || item.quality_profile.to_lowercase().contains("2160p");
-                let is_acceptable_hd = r.quality == "1080p" || (wants_4k && r.quality == "2160p");
-                if !is_better_lang
-                    || !is_acceptable_hd
-                    || r.score < current_score + MIN_UPGRADE_SCORE_DELTA
-                {
-                    *rejection_counts
-                        .entry("No supera la versión actual para Upgrade".to_string())
-                        .or_insert(0) += 1;
+                if let Some(reason) = movie_upgrade_rejection_reason(
+                    &r,
+                    &item.quality_profile,
+                    current_score,
+                ) {
+                    *rejection_counts.entry(reason.to_string()).or_insert(0) += 1;
                     continue;
                 }
             }
@@ -450,8 +481,12 @@ impl AutoGrabber {
         diag.total_candidates = total_candidates;
         diag.valid_candidates = 0;
         diag.consecutive_empty_searches = diag.consecutive_empty_searches.saturating_add(1);
-        diag.next_eligible_search_ms =
-            Self::compute_next_backoff_ms(now, diag.consecutive_empty_searches);
+        diag.next_eligible_search_ms = Self::compute_next_backoff_for_release_ms(
+            now,
+            diag.consecutive_empty_searches,
+            item.release_date.as_deref(),
+            item.digital_release_date.as_deref(),
+        );
         diag.top_rejection_reasons = formatted_reasons.clone();
 
         if is_upgrade {
@@ -487,5 +522,66 @@ impl AutoGrabber {
             );
         }
         None
+    }
+}
+
+/// Evalúa si un candidato cumple los requisitos de idioma, calidad, puntuación y fuentes confirmadas
+/// para sustituir una película ya existente en disco (Upgrade).
+fn movie_upgrade_rejection_reason(
+    release: &ScoredRelease,
+    quality_profile: &str,
+    current_score: i32,
+) -> Option<&'static str> {
+    if release.sources < MIN_UPGRADE_CONFIRMED_SOURCES {
+        return Some("Sin fuentes confirmadas para Upgrade");
+    }
+    let is_better_lang = release.language == "Castellano" || release.language == "Dual";
+    let profile_lower = quality_profile.to_lowercase();
+    let wants_4k = profile_lower.contains("4k") || profile_lower.contains("2160p");
+    let is_acceptable_hd = release.quality == "1080p" || (wants_4k && release.quality == "2160p");
+    if !is_better_lang || !is_acceptable_hd || release.score < current_score + MIN_UPGRADE_SCORE_DELTA
+    {
+        return Some("No supera la versión actual para Upgrade");
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_release(score: i32, sources: u64) -> ScoredRelease {
+        ScoredRelease {
+            title: "Pelicula.2024.1080p.Castellano.mkv".to_string(),
+            link: "ed2k://|file|Pelicula.mkv|1024|0123456789ABCDEF0123456789ABCDEF|/".to_string(),
+            protocol: "ed2k".to_string(),
+            size_bytes: 1_500_000_000,
+            sources,
+            indexer_name: "Kad".to_string(),
+            score,
+            quality: "1080p".to_string(),
+            language: "Castellano".to_string(),
+            hash: "0123456789ABCDEF0123456789ABCDEF".to_string(),
+            is_rejected: false,
+            rejection_reason: None,
+        }
+    }
+
+    #[test]
+    fn upgrade_rejects_candidate_without_confirmed_sources() {
+        let candidate = sample_release(180, 0);
+        assert_eq!(
+            movie_upgrade_rejection_reason(&candidate, "1080p-es", 100),
+            Some("Sin fuentes confirmadas para Upgrade")
+        );
+    }
+
+    #[test]
+    fn upgrade_accepts_candidate_with_confirmed_sources_and_better_score() {
+        let candidate = sample_release(140, 3);
+        assert_eq!(
+            movie_upgrade_rejection_reason(&candidate, "1080p-es", 100),
+            None
+        );
     }
 }

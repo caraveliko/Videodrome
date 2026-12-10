@@ -20,9 +20,12 @@ use crate::services::server_session::ServerConnectionStatus;
 use super::types::{
     max_source_per_file_soft, max_source_per_file_udp, A4afFileState, DownloadActivityTracker,
     KadSourceSearchState, SwarmCoordinator, SwarmLimits, HEARTBEAT_INTERVAL, KADEMLIA_ASK_INTERVAL,
-    KADEMLIA_REASK_INTERVAL, KAD_MAX_FILE_SEARCHES, KAD_MAX_TOTAL_SEARCHES, MAX_CONNECT_PER_TICK,
-    MAX_GLOBAL_CONNECT_PER_TICK, SERVER_REASK_INTERVAL, SMART_QUEUE_ROTATION_COOLDOWN,
-    SMART_QUEUE_STALL_TIMEOUT, UDP_SERVER_REASK_INTERVAL,
+    KADEMLIA_REASK_INTERVAL, KAD_EMPTY_FIRST_RETRY_INTERVAL, KAD_MAX_FILE_SEARCHES,
+    KAD_MAX_TOTAL_SEARCHES, LOW_SOURCE_PRIORITY_THRESHOLD, MAX_CONNECT_PER_TICK,
+    MAX_GLOBAL_CONNECT_PER_TICK, PART_HEAL_GLOBAL_COOLDOWN, PART_HEAL_STALL_THRESHOLD,
+    SERVER_REASK_INTERVAL, SMART_QUEUE_ROTATION_COOLDOWN,
+    SMART_QUEUE_STALL_TIMEOUT, UDP_LOW_SOURCE_BATCH_INTERVAL, UDP_SERVER_BATCH_SIZE,
+    UDP_SERVER_REASK_INTERVAL,
 };
 
 /// `PartFile.cpp:2291` de eMule — `UDPReaskForDownload` se dispara mientras
@@ -969,6 +972,40 @@ impl SwarmCoordinator {
         let (obf_enabled, obf_required) = self.state.effective_obfuscation().await;
         let nickname = self.state.current_nickname().await;
         let mut global_connected_this_tick = 0usize;
+        // Deduplicación global por IP:puerto entre todos los archivos activos para evitar
+        // múltiples conexiones TCP simultáneas al mismo cliente eD2K (colisiones y RST).
+        let global_swarm = self.state.peer_session.swarm_snapshot(None).await;
+        let global_connected_addrs: std::collections::HashSet<std::net::SocketAddr> = global_swarm
+            .peers
+            .iter()
+            .filter_map(|p| p.peer_address.as_deref()?.parse::<std::net::SocketAddr>().ok())
+            .collect();
+        let global_connected_ips: std::collections::HashSet<std::net::IpAddr> =
+            global_connected_addrs.iter().map(|a| a.ip()).collect();
+        let mut dialed_addrs_this_tick: std::collections::HashSet<std::net::SocketAddr> =
+            std::collections::HashSet::new();
+        let mut dialed_ips_this_tick: std::collections::HashSet<std::net::IpAddr> =
+            std::collections::HashSet::new();
+
+        // Priorizar descargas con menos fuentes conocidas (0–5) para acelerar su descubrimiento
+        let active_downloads = {
+            let dl_guard = self.state.downloads.lock().await;
+            let mut prioritized: Vec<(usize, _)> = active_downloads
+                .into_iter()
+                .map(|dl| {
+                    let count = dl_guard
+                        .get_download_file_info(&dl.id)
+                        .map(|(_, _, hash, _)| {
+                            let h_hex = hex::encode(hash.0);
+                            dl_guard.list_peer_sources(&h_hex).map(|s| s.len()).unwrap_or(0)
+                        })
+                        .unwrap_or(0);
+                    (count, dl)
+                })
+                .collect();
+            prioritized.sort_by_key(|(count, _)| *count);
+            prioritized.into_iter().map(|(_, dl)| dl).collect::<Vec<_>>()
+        };
 
         for dl in active_downloads {
             let file_info = {
@@ -1006,6 +1043,35 @@ impl SwarmCoordinator {
             //       KADEMLIATOTALFILE búsquedas simultáneas y
             //       KADEMLIAASKTIME entre dos inicios.
             let source_count = candidate_sources.len();
+
+            // Seguimiento de progreso para curación suave cuando faltan partes en el enjambre
+            let last_progress_instant = match self.part_heal_progress.get(&hash_hex).copied() {
+                Some((prev_bytes, prev_ts)) if dl.received_bytes <= prev_bytes => prev_ts,
+                _ => {
+                    self.part_heal_progress
+                        .insert(hash_hex.clone(), (dl.received_bytes, now));
+                    now
+                }
+            };
+            let missing_parts = dl.missing_parts_count.unwrap_or(0);
+            if dl.received_bytes > 0
+                && missing_parts > 0
+                && now.duration_since(last_progress_instant) >= PART_HEAL_STALL_THRESHOLD
+                && self
+                    .last_part_heal
+                    .is_none_or(|t| now.duration_since(t) >= PART_HEAL_GLOBAL_COOLDOWN)
+            {
+                self.last_part_heal = Some(now);
+                self.last_source_query_udp.remove(&hash_hex);
+                self.kad_source_search.remove(&hash_hex);
+                tracing::info!(
+                    "[PART_HEAL] Descarga {} ({}) lleva {:.0} min sin avanzar y le faltan {} partes con disponibilidad 0; lanzando curación suave de fuentes",
+                    dl.id,
+                    hash_hex,
+                    now.duration_since(last_progress_instant).as_secs_f64() / 60.0,
+                    missing_parts
+                );
+            }
             let file_max = file_max_sources
                 .get(&hash_hex)
                 .copied()
@@ -1032,16 +1098,19 @@ impl SwarmCoordinator {
                 }
             }
 
+            let udp_batch_interval = if source_count <= LOW_SOURCE_PRIORITY_THRESHOLD {
+                UDP_LOW_SOURCE_BATCH_INTERVAL
+            } else {
+                UDP_SERVER_REASK_INTERVAL
+            };
             let udp_due = self
                 .last_source_query_udp
                 .get(&hash_hex)
-                .is_none_or(|t| now.duration_since(*t) >= UDP_SERVER_REASK_INTERVAL);
+                .is_none_or(|t| now.duration_since(*t) >= udp_batch_interval);
             if udp_due && source_count < max_source_per_file_udp(file_max) {
-                // Consulta de fuentes por UDP (OP_GLOBGETSOURCES2) hacia servidores — su puerto UDP
-                // es TCP+4 (convención de eMule). En el eMule oficial (Process() en DownloadQueue.cpp),
-                // esta consulta se envía al servidor conectado Y a un lote round-robin de
-                // servidores conocidos válidos (hasta 8) para descubrir fuentes registradas en distintos
-                // servidores eD2K. Envío sin espera; las respuestas llegan como OP_GLOBFOUNDSOURCES.
+                // Consulta de fuentes por UDP (OP_GLOBGETSOURCES2) con rotación round-robin
+                // real sobre todos los servidores conocidos válidos, respetando siempre
+                // `UDP_SERVER_REASK_INTERVAL` (30 min) por servidor individual para evitar bloqueos.
                 self.last_source_query_udp.insert(hash_hex.clone(), now);
 
                 let connected_udp_addr = self
@@ -1057,14 +1126,22 @@ impl SwarmCoordinator {
                     });
 
                 if let Some(udp_addr) = connected_udp_addr {
-                    self.state
-                        .server_udp
-                        .send_glob_get_sources(udp_addr, &hash.0, size)
-                        .await;
+                    let key = (hash_hex.clone(), udp_addr);
+                    let srv_due = self
+                        .udp_server_file_last_queried
+                        .get(&key)
+                        .is_none_or(|t| now.duration_since(*t) >= UDP_SERVER_REASK_INTERVAL);
+                    if srv_due {
+                        self.udp_server_file_last_queried.insert(key, now);
+                        self.state
+                            .server_udp
+                            .send_glob_get_sources(udp_addr, &hash.0, size)
+                            .await;
+                    }
                 }
 
-                // Consulta UDP multiservidor a través de servidores conocidos permitidos desde BD
-                let other_servers: Vec<SocketAddr> = {
+                // Consulta UDP multiservidor round-robin sobre servidores conocidos permitidos desde BD
+                let candidate_servers: Vec<SocketAddr> = {
                     let dl_guard = self.state.downloads.lock().await;
                     dl_guard
                         .list_servers()
@@ -1080,15 +1157,37 @@ impl SwarmCoordinator {
                             addr
                         })
                         .filter(|addr| connected_udp_addr.as_ref() != Some(addr))
-                        .take(8)
                         .collect()
                 };
 
-                for srv_udp in other_servers {
-                    self.state
-                        .server_udp
-                        .send_glob_get_sources(srv_udp, &hash.0, size)
-                        .await;
+                if !candidate_servers.is_empty() {
+                    let total_srvs = candidate_servers.len();
+                    let start = self.udp_server_cursor.get(&hash_hex).copied().unwrap_or(0) % total_srvs;
+                    let mut queried_in_batch = 0usize;
+                    let mut next_cursor = start;
+                    for offset in 0..total_srvs {
+                        let idx = (start + offset) % total_srvs;
+                        next_cursor = (idx + 1) % total_srvs;
+                        let srv_udp = candidate_servers[idx];
+                        let key = (hash_hex.clone(), srv_udp);
+                        let srv_due = self
+                            .udp_server_file_last_queried
+                            .get(&key)
+                            .is_none_or(|t| now.duration_since(*t) >= UDP_SERVER_REASK_INTERVAL);
+                        if !srv_due {
+                            continue;
+                        }
+                        self.udp_server_file_last_queried.insert(key, now);
+                        self.state
+                            .server_udp
+                            .send_glob_get_sources(srv_udp, &hash.0, size)
+                            .await;
+                        queried_in_batch += 1;
+                        if queried_in_batch >= UDP_SERVER_BATCH_SIZE {
+                            break;
+                        }
+                    }
+                    self.udp_server_cursor.insert(hash_hex.clone(), next_cursor);
                 }
             }
 
@@ -1096,18 +1195,29 @@ impl SwarmCoordinator {
                 .kad_source_search
                 .get(&hash_hex)
                 .is_none_or(|s| now >= s.next_reask);
+            let in_flight_kad = self.state.kad.in_flight_file_searches().await;
+            let prev_kad_searches = self
+                .kad_source_search
+                .get(&hash_hex)
+                .map(|s| s.total_searches)
+                .unwrap_or(0);
+            // Reservar al menos 1 hueco Kad para descargas con fuentes si este archivo ya falló antes con 0 fuentes
+            let kad_slot_limit = if source_count == 0 && prev_kad_searches >= 1 {
+                KAD_MAX_FILE_SEARCHES.saturating_sub(1).max(1)
+            } else {
+                KAD_MAX_FILE_SEARCHES
+            };
             if kad_due
                 && source_count < max_source_per_file_udp(file_max)
                 && self.state.network_policy.profile().allows_udp_kad()
-                && self.state.kad.in_flight_file_searches().await < KAD_MAX_FILE_SEARCHES
+                && in_flight_kad < kad_slot_limit
                 && now.duration_since(self.last_kad_file_request) >= KADEMLIA_ASK_INTERVAL
             {
-                let total_searches = self
-                    .kad_source_search
-                    .get(&hash_hex)
-                    .map(|s| (s.total_searches + 1).min(KAD_MAX_TOTAL_SEARCHES))
-                    .unwrap_or(1);
-                let kad_reask_interval = if source_count < 40 {
+                let total_searches = (prev_kad_searches + 1).min(KAD_MAX_TOTAL_SEARCHES);
+                let kad_reask_interval = if total_searches == 1 && source_count == 0 {
+                    // Un único reintento rápido tras el primer barrido vacío en Kad
+                    KAD_EMPTY_FIRST_RETRY_INTERVAL
+                } else if source_count < 40 {
                     // Para archivos con menos fuentes conocidas, buscar en Kad agresivamente
                     // (cada 3 a 10 min máx) para poblar el enjambre rápidamente.
                     Duration::from_secs(3 * 60)
@@ -1544,6 +1654,16 @@ impl SwarmCoordinator {
                     }
                 }
 
+                // Evitar marcar una IP que ya tiene sesión activa en otro archivo o ya fue marcada en este tick.
+                if global_connected_addrs.contains(&peer_addr)
+                    || global_connected_ips.contains(&peer_addr.ip())
+                    || dialed_addrs_this_tick.contains(&peer_addr)
+                    || dialed_ips_this_tick.contains(&peer_addr.ip())
+                {
+                    skipped_connected += 1;
+                    continue;
+                }
+
                 let permit = match self.state.network_policy.request_tcp_connect(
                     peer_addr,
                     mule_network_policy::ConnectionPurpose::Ed2kPeer,
@@ -1594,6 +1714,9 @@ impl SwarmCoordinator {
                 let peer_crypt_options = src.crypt_options;
                 let obfu_pad_max = self.state.config.obfuscation_padding_max;
                 let nickname = nickname.clone();
+
+                dialed_addrs_this_tick.insert(peer_addr);
+                dialed_ips_this_tick.insert(peer_addr.ip());
 
                 tracing::debug!(
                     "Swarm coordinator initiating peer connection to {peer} for {file_hash_str} (max={file_max}, active={active_count}, obfu_target_hash={:?}, crypt_opts=0x{:02x})",

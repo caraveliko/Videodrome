@@ -120,6 +120,8 @@ async fn test_server_connect_refused_when_disabled_in_db() {
         ping: 0,
         preference: 0,
         failed_count: 0,
+        users: 0,
+        files: 0,
         dyn_ip: None,
         version: None,
         filter_status: mule_core::model::ServerFilterStatus::Disabled,

@@ -10,6 +10,13 @@
     <polygon points="10.5,9.5 14.8,12 10.5,14.5" fill="currentColor" />
   </symbol>
 
+  <symbol id="pc-tv" viewBox="0 0 24 24" fill="none">
+    <path d="M8.5 4.2 12 7.5l3.5-3.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+    <rect x="3" y="7.5" width="18" height="12.5" rx="2.5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="1.8" />
+    <path d="M8 20v1.5M16 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+    <polygon points="10.5,11.3 14.8,13.75 10.5,16.2" fill="currentColor" />
+  </symbol>
+
   <symbol id="pc-downloads" viewBox="0 0 24 24" fill="none">
     <path d="M4 15v3a2.5 2.5 0 0 0 2.5 2.5h11A2.5 2.5 0 0 0 20 18v-3" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
     <circle cx="12" cy="10" r="6.5" fill="currentColor" fill-opacity="0.14" />
@@ -215,5 +222,17 @@
 
   <symbol id="pc-status-error" viewBox="0 0 24 24" fill="none">
     <path d="M7.5 7.5 16.5 16.5M16.5 7.5 7.5 16.5" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" />
+  </symbol>
+
+  <!-- SISTEMA Y DIAGNÓSTICO -->
+  <symbol id="pc-database" viewBox="0 0 24 24" fill="none">
+    <ellipse cx="12" cy="6" rx="7.5" ry="3" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.8" />
+    <path d="M4.5 6v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6" stroke="currentColor" stroke-width="1.8" />
+    <path d="M4.5 12v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6" stroke="currentColor" stroke-width="1.8" />
+  </symbol>
+
+  <symbol id="pc-pulse" viewBox="0 0 24 24" fill="none">
+    <rect x="3" y="4" width="18" height="16" rx="3" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" />
+    <path d="M6 12h3l2-4.5 2.5 9 2-4.5H18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
   </symbol>
 </svg>

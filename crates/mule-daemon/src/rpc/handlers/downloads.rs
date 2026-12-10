@@ -61,6 +61,7 @@ pub async fn handle_downloads_list(state: &AppState) -> Result<Value, JsonRpcErr
                     completion_stage: None,
                     copy_progress: None,
                     protocol: Some("torrent".to_string()),
+                    missing_parts_count: None,
                 },
                 ed2k_hash: t.info_hash.clone(),
                 aich_root: None,
@@ -206,15 +207,22 @@ pub async fn handle_add_ed2k_link(
             .await
             .map_err(JsonRpcError::business)?;
         let snap = engine
-            .add_url(link, Some(target_dir), category_id_opt)
+            .add_url(link, Some(target_dir.clone()), category_id_opt.clone())
             .await
             .map_err(|e| JsonRpcError::business(e.to_string()))?;
+        crate::services::HybridBridgeService::spawn_for_torrent(
+            state.clone(),
+            snap.info_hash.clone(),
+            target_dir,
+            category_id_opt,
+        );
         let u = torrent_info_hash_to_uuid(&snap.info_hash);
         return Ok(json!({
             "downloadId": u.to_string(),
             "status": snap.status,
             "isTorrent": true,
             "name": snap.name,
+            "infoHash": snap.info_hash,
         }));
     }
 
@@ -672,6 +680,132 @@ pub async fn handle_retry_connection(
     Ok(crate::rpc::handlers::json_value(&detail))
 }
 
+/// Registro de enfriamiento `(último_kad_udp, último_tcp)` indexado por hash de archivo.
+type ManualReaskCooldownMap = std::collections::HashMap<
+    String,
+    (std::time::Instant, Option<std::time::Instant>),
+>;
+
+/// Estado de enfriamiento por hash para evitar ráfagas manuales sobre servidores y Kad.
+static MANUAL_REASK_COOLDOWNS: std::sync::OnceLock<tokio::sync::Mutex<ManualReaskCooldownMap>> =
+    std::sync::OnceLock::new();
+
+/// Lanza una búsqueda manual inmediata de fuentes (Kad + servidores UDP + TCP conectado si procede)
+/// respetando los enfriamientos de seguridad para evitar baneos por flood.
+pub async fn handle_downloads_reask_sources(
+    state: &AppState,
+    params: Option<Value>,
+) -> Result<Value, JsonRpcError> {
+    use crate::services::swarm_coordinator::{
+        MANUAL_REASK_KAD_UDP_COOLDOWN, MANUAL_REASK_TCP_COOLDOWN, UDP_SERVER_BATCH_SIZE,
+    };
+
+    let params = params.ok_or_else(|| JsonRpcError::invalid_params("Missing params object"))?;
+    let id_str = params["id"]
+        .as_str()
+        .ok_or_else(|| JsonRpcError::invalid_params("Missing 'id' parameter"))?;
+    let id = Uuid::parse_str(id_str)
+        .map_err(|e| JsonRpcError::invalid_params(&format!("Invalid UUID: {e}")))?;
+
+    let (hash, size, candidate_servers) = {
+        let dl_guard = state.downloads.lock().await;
+        let (_, _, hash, size) = dl_guard
+            .get_download_file_info(&id)
+            .ok_or_else(|| JsonRpcError::business(format!("Download '{id}' not found")))?;
+        let servers: Vec<std::net::SocketAddr> = dl_guard
+            .list_servers()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| {
+                s.filter_status == mule_core::model::ServerFilterStatus::Allowed
+                    && s.failed_count < 3
+            })
+            .filter_map(|s| s.address.parse::<std::net::SocketAddr>().ok())
+            .map(|mut addr| {
+                addr.set_port(addr.port().saturating_add(4));
+                addr
+            })
+            .take(UDP_SERVER_BATCH_SIZE)
+            .collect();
+        (hash, size, servers)
+    };
+
+    let hash_hex = hex::encode(hash.0);
+    let now = std::time::Instant::now();
+    let map = MANUAL_REASK_COOLDOWNS.get_or_init(|| tokio::sync::Mutex::new(Default::default()));
+
+    let (allow_kad_udp, allow_tcp, cooldown_remaining) = {
+        let mut guard = map.lock().await;
+        if let Some((last_ku, last_tcp)) = guard.get(&hash_hex).copied() {
+            let elapsed_ku = now.duration_since(last_ku);
+            if elapsed_ku < MANUAL_REASK_KAD_UDP_COOLDOWN {
+                let rem = (MANUAL_REASK_KAD_UDP_COOLDOWN - elapsed_ku).as_secs().max(1);
+                (false, false, rem)
+            } else {
+                let tcp_ok = last_tcp
+                    .is_none_or(|t| now.duration_since(t) >= MANUAL_REASK_TCP_COOLDOWN);
+                let new_tcp = if tcp_ok { Some(now) } else { last_tcp };
+                guard.insert(hash_hex.clone(), (now, new_tcp));
+                (true, tcp_ok, 0)
+            }
+        } else {
+            guard.insert(hash_hex.clone(), (now, Some(now)));
+            (true, true, 0)
+        }
+    };
+
+    if !allow_kad_udp {
+        return Ok(json!({
+            "ok": false,
+            "cooldownRemainingSecs": cooldown_remaining,
+            "message": format!("Espera {cooldown_remaining} s antes de volver a buscar fuentes para este archivo")
+        }));
+    }
+
+    let mut kad_triggered = false;
+    if state.network_policy.profile().allows_udp_kad() {
+        let kad = std::sync::Arc::clone(&state.kad);
+        let h = hash_hex.clone();
+        tokio::spawn(async move {
+            let _ = kad.search_sources(&h, size).await;
+        });
+        kad_triggered = true;
+    }
+
+    let mut udp_servers_queried = 0usize;
+    for srv_udp in candidate_servers {
+        state
+            .server_udp
+            .send_glob_get_sources(srv_udp, &hash.0, size)
+            .await;
+        udp_servers_queried += 1;
+    }
+
+    let mut tcp_triggered = false;
+    if allow_tcp
+        && state.server_session.snapshot().await.status
+            == crate::services::server_session::ServerConnectionStatus::Connected
+    {
+        let (obf_enabled, _) = state.effective_obfuscation().await;
+        let req = mule_protocol::ed2k::GetSourcesRequest::with_obfuscation(
+            hash.0,
+            size,
+            obf_enabled,
+        );
+        if state.server_session.get_sources(req).await.is_ok() {
+            tcp_triggered = true;
+        }
+    }
+
+    Ok(json!({
+        "ok": true,
+        "kadTriggered": kad_triggered,
+        "udpServersQueried": udp_servers_queried,
+        "tcpTriggered": tcp_triggered,
+        "cooldownRemainingSecs": 0
+    }))
+}
+
 pub async fn handle_downloads_set_category(
     state: &AppState,
     params: Option<Value>,
@@ -695,4 +829,73 @@ pub async fn handle_downloads_set_category(
 
     serde_json::to_value(detail)
         .map_err(|e| JsonRpcError::business(format!("Serialization error: {e}")))
+}
+
+/// Consulta las alternativas eD2K/Kad detectadas por el puente híbrido para uno o todos los torrents.
+pub async fn handle_downloads_hybrid_alternatives(
+    state: &AppState,
+    params: Option<Value>,
+) -> Result<Value, JsonRpcError> {
+    if let Some(info_hash) = params
+        .as_ref()
+        .and_then(|p| p["infoHash"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let report = state.hybrid_bridge.get_report(info_hash).await;
+        return Ok(json!({ "report": report }));
+    }
+
+    let reports = state.hybrid_bridge.list_reports().await;
+    Ok(json!({ "reports": reports }))
+}
+
+/// Promueve una alternativa eD2K/Kad sugerida para un torrent y opcionalmente retira el torrent estancado.
+pub async fn handle_downloads_promote_hybrid(
+    state: &AppState,
+    params: Option<Value>,
+) -> Result<Value, JsonRpcError> {
+    let params = params.ok_or_else(|| JsonRpcError::invalid_params("Missing params object"))?;
+    let info_hash = params["infoHash"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| JsonRpcError::invalid_params("Missing 'infoHash' parameter"))?;
+    let ed2k_link = params["ed2kLink"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| JsonRpcError::invalid_params("Missing 'ed2kLink' parameter"))?;
+    let remove_torrent = params["removeTorrent"].as_bool().unwrap_or(true);
+
+    let (output_dir, category_id) = if let Ok(engine) = state.torrent_engine().await {
+        if let Some(tor) = engine
+            .list()
+            .into_iter()
+            .find(|t| t.info_hash.eq_ignore_ascii_case(info_hash))
+        {
+            (std::path::PathBuf::from(tor.output_dir), tor.category)
+        } else {
+            (state.config.default_download_dir.clone(), None)
+        }
+    } else {
+        (state.config.default_download_dir.clone(), None)
+    };
+
+    let download_id = crate::services::hybrid_bridge::promote_to_ed2k(
+        state,
+        info_hash,
+        ed2k_link,
+        &output_dir,
+        category_id,
+        remove_torrent,
+    )
+    .await
+    .map_err(JsonRpcError::business)?;
+
+    Ok(json!({
+        "downloadId": download_id,
+        "promoted": true,
+        "removedTorrent": remove_torrent,
+    }))
 }

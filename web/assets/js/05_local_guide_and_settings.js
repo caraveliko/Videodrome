@@ -975,6 +975,9 @@ function setStorageLocationMode(mode) {
   if (input) input.placeholder = isNas ? '/mnt/nas' : 'Ej. /mnt/hdd/Multimedia o D:\\Media';
   if (nasWrap) nasWrap.style.display = isNas ? 'block' : 'none';
   if (!isNas && reqNfs) reqNfs.checked = false;
+  if (typeof window.applyNasUiVisibility === 'function') {
+    window.applyNasUiVisibility();
+  }
 }
 
 /**

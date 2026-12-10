@@ -5,7 +5,7 @@ use futures_util::future::join_all;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tracing::{info, warn};
@@ -72,6 +72,8 @@ pub(super) const STALL_BLACKLIST_TTL_MS: i64 = 24 * 3600 * 1000;
 pub(super) const UPGRADE_CHECK_INTERVAL_MS: i64 = 12 * 3600 * 1000;
 /// Ganancia mínima de puntuación requerida para activar una mejora automática.
 pub(super) const MIN_UPGRADE_SCORE_DELTA: i32 = 35;
+/// Número mínimo de fuentes confirmadas requerido para iniciar una mejora automática de calidad.
+pub(super) const MIN_UPGRADE_CONFIRMED_SOURCES: u64 = 1;
 /// Número mínimo de episodios faltantes en una misma temporada para buscar primero un paquete de temporada.
 pub(super) const MIN_WANTED_EPS_FOR_SEASON_PACK: usize = 3;
 /// Puntuación mínima requerida para aceptar un paquete de temporada.
@@ -90,6 +92,33 @@ pub(super) const BACKOFF_STEPS_MS: &[i64] = &[
     2 * 3600 * 1000, // 3.er fallo: 2 h
     4 * 3600 * 1000, // 4.º+ fallo: 4 h
 ];
+/// Intervalos de retroceso rápido (en ms) durante las primeras 48 h tras el estreno de un título.
+pub(super) const FRESH_RELEASE_BACKOFF_STEPS_MS: &[i64] = &[
+    15 * 60 * 1000, // 1.er fallo: 15 min
+    30 * 60 * 1000, // 2.º fallo: 30 min
+    60 * 60 * 1000, // 3.er fallo: 1 h
+    2 * 3600 * 1000, // 4.º+ fallo: 2 h
+];
+/// Ventana en días desde el estreno durante la cual se aplica retroceso rápido (48 h).
+pub(super) const FRESH_RELEASE_BACKOFF_WINDOW_DAYS: i64 = 2;
+/// Ventana en días desde el estreno para priorizar títulos recién lanzados frente a antiguos (7 días).
+const RECENT_RELEASE_PRIORITY_DAYS: i64 = 7;
+/// Presupuesto máximo de títulos con búsqueda activa por ronda automática para no saturar indexadores.
+const MAX_AUTOGRAB_SEARCHES_PER_ROUND: usize = 12;
+/// Tiempo mínimo entre pasadas reactivas de rellenado de series tras completar o eliminar descargas (90 s).
+const REACTIVE_REFILL_DEBOUNCE_MS: i64 = 90 * 1000;
+/// Tiempo mínimo entre intentos reactivos de rellenado sobre una misma serie (5 min).
+const SERIES_REFILL_COOLDOWN_MS: i64 = 5 * 60 * 1000;
+/// Número máximo de series procesadas en una pasada reactiva ligera.
+const MAX_REACTIVE_SERIES_PER_PASS: usize = 3;
+
+static LAST_REACTIVE_REFILL_MS: AtomicI64 = AtomicI64::new(0);
+static SERIES_REFILL_COOLDOWNS: OnceLock<tokio::sync::Mutex<HashMap<String, i64>>> =
+    OnceLock::new();
+
+fn series_refill_cooldowns() -> &'static tokio::sync::Mutex<HashMap<String, i64>> {
+    SERIES_REFILL_COOLDOWNS.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
 
 mod dispatch;
 mod failover;
@@ -208,6 +237,16 @@ impl AutoGrabber {
             let mut dl_svc = state.downloads.lock().await;
             let _ = dl_svc.set_setting(AUTOGRABBER_STATE_KEY, &raw);
         }
+    }
+
+    /// Devuelve el último `last_status` registrado por el AutoGrabber para cada `media_id`.
+    pub async fn get_last_statuses_map(state: &AppState) -> HashMap<String, String> {
+        let ag_state = Self::load_state(state).await;
+        ag_state
+            .diagnostics
+            .into_iter()
+            .map(|(id, diag)| (id, diag.last_status))
+            .collect()
     }
 
     /// Devuelve el informe de diagnóstico completo para una ficha multimedia (película o serie).
@@ -391,12 +430,51 @@ impl AutoGrabber {
         }))
     }
 
+    /// Emite una notificación de biblioteca cuando un título recibe fecha de estreno o pasa a 'wanted'.
+    pub(crate) async fn notify_release_milestone(
+        state: &AppState,
+        media_id: &str,
+        title: &str,
+        body: String,
+        kind_tag: &str,
+    ) {
+        use crate::services::notifications::{
+            NotificationCategory, NotificationEventInput, NotificationKind, NotificationSeverity,
+        };
+        let notif_title = if kind_tag == "promoted" {
+            format!("¡Estreno disponible! {title}")
+        } else {
+            format!("Fecha confirmada: {title}")
+        };
+        let _ = state
+            .notifications
+            .notify(
+                state,
+                NotificationEventInput {
+                    kind: NotificationKind::MediaReady,
+                    severity: NotificationSeverity::Info,
+                    category: NotificationCategory::Media,
+                    title: notif_title,
+                    body,
+                    metadata: Some(json!({
+                        "mediaId": media_id,
+                        "event": kind_tag,
+                    })),
+                    dedupe_key: Some(format!("media_{kind_tag}:{media_id}")),
+                    cooldown_secs: 3600,
+                },
+            )
+            .await;
+    }
+
     /// Pasada única sobre todos los elementos deseados/mejorables para reparar descargas estancadas, buscar y capturar automáticamente los mejores candidatos
     pub async fn run_auto_grab_round(
         state: &AppState,
         aggregator: &IndexerAggregator,
         force: bool,
     ) -> Value {
+        let round_start_ms = now_ms();
+        let today = time::OffsetDateTime::now_utc().date();
         let (healed_downloads, media_items) = {
             let _pass_guard = autograb_pass_mutex().lock().await;
             let mut ag_state = Self::load_state(state).await;
@@ -412,16 +490,33 @@ impl AutoGrabber {
                 dl_svc.db().list_media_items(None, None).unwrap_or_default()
             };
 
-            // 2. Cola de prioridad: procesar primero los elementos recién añadidos (0 fallos)
+            // 2. Cola de prioridad: primero 'wanted', luego estrenos recientes (últimos 7 días) y menor número de fallos
             items.sort_by_key(|item| {
                 let empty_count = ag_state
                     .diagnostics
                     .get(&item.id)
                     .map(|d| d.consecutive_empty_searches)
                     .unwrap_or(0);
-                let is_wanted_priority = if item.status == "wanted" { 0 } else { 1 };
+                let is_wanted_priority = match item.status.as_str() {
+                    "wanted" => 0,
+                    "downloading" => 1,
+                    "unreleased" => 2,
+                    _ => 3,
+                };
+                let is_recent_release = [
+                    item.digital_release_date.as_deref(),
+                    item.release_date.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|d| {
+                    crate::services::media_metadata::days_since_iso_date(Some(d), today)
+                        .is_some_and(|days| (0..=RECENT_RELEASE_PRIORITY_DAYS).contains(&days))
+                });
+                let recent_rank = if is_recent_release { 0 } else { 1 };
                 (
                     is_wanted_priority,
+                    recent_rank,
                     empty_count,
                     std::cmp::Reverse(item.updated_at),
                 )
@@ -432,10 +527,21 @@ impl AutoGrabber {
 
         let mut grabbed_movies = Vec::new();
         let mut grabbed_episodes = Vec::new();
+        let mut active_searches_in_round: usize = 0;
 
         for item in media_items {
             if !item.monitored {
                 continue;
+            }
+            if !force
+                && item.status != "unreleased"
+                && active_searches_in_round >= MAX_AUTOGRAB_SEARCHES_PER_ROUND
+            {
+                tracing::debug!(
+                    limit = MAX_AUTOGRAB_SEARCHES_PER_ROUND,
+                    "AutoGrabber alcanzó el presupuesto máximo de búsquedas por ronda automática"
+                );
+                break;
             }
 
             // Ceder prioridad inmediata si hay una solicitud manual de Auto-Grab esperando turno.
@@ -445,6 +551,11 @@ impl AutoGrabber {
 
             let _pass_guard = autograb_pass_mutex().lock().await;
             let mut ag_state = Self::load_state(state).await;
+            let prev_search_ms = ag_state
+                .diagnostics
+                .get(&item.id)
+                .map(|d| d.last_search_ms)
+                .unwrap_or(0);
 
             if item.media_type == "movie" {
                 if let Some(grabbed) =
@@ -464,6 +575,16 @@ impl AutoGrabber {
                 )
                 .await;
                 grabbed_episodes.append(&mut eps);
+            }
+
+            let updated_diag = ag_state.diagnostics.get(&item.id);
+            let did_active_search = updated_diag.is_some_and(|d| {
+                d.last_search_ms >= round_start_ms
+                    && d.last_search_ms > prev_search_ms
+                    && d.last_status != "unreleased"
+            });
+            if did_active_search {
+                active_searches_in_round += 1;
             }
         }
 
@@ -488,6 +609,129 @@ impl AutoGrabber {
             "grabbedMovies": grabbed_movies,
             "grabbedEpisodes": grabbed_episodes,
             "healedDownloads": healed_downloads
+        })
+    }
+
+    /// Pasada reactiva ligera: rellena únicamente series monitorizadas con pocos capítulos activos en cola
+    /// (`1..=SERIES_QUEUE_LOW_WATERMARK`) que tengan episodios ya emitidos y fuera de *cooldown*.
+    /// Evita confundir el final de serie o última temporada y cede de inmediato si hay otra ronda activa.
+    pub async fn refill_low_series_queues(
+        state: &AppState,
+        aggregator: &IndexerAggregator,
+    ) -> Value {
+        let now = now_ms();
+        let prev = LAST_REACTIVE_REFILL_MS.load(Ordering::Acquire);
+        if now.saturating_sub(prev) < REACTIVE_REFILL_DEBOUNCE_MS {
+            return json!({ "grabbedMovies": [], "grabbedEpisodes": [], "skipped": "debounce" });
+        }
+
+        let _pass_guard = match autograb_pass_mutex().try_lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                return json!({ "grabbedMovies": [], "grabbedEpisodes": [], "skipped": "busy" });
+            }
+        };
+        LAST_REACTIVE_REFILL_MS.store(now, Ordering::Release);
+
+        let ag_state = Self::load_state(state).await;
+        let today = time::OffsetDateTime::now_utc().date();
+        let today_str = format!(
+            "{:04}-{:02}-{:02}",
+            today.year(),
+            u8::from(today.month()),
+            today.day()
+        );
+        let current_year = today.year().max(0) as u32;
+
+        let candidates: Vec<(usize, MediaItem)> = {
+            let dl_svc = state.downloads.lock().await;
+            let items = dl_svc
+                .db()
+                .list_media_items(Some("tv"), None)
+                .unwrap_or_default();
+            let mut out = Vec::new();
+            for item in items {
+                if !item.monitored || item.status == "unreleased" || item.status == "completed" {
+                    continue;
+                }
+                let episodes = dl_svc
+                    .db()
+                    .get_episodes_for_media(&item.id)
+                    .unwrap_or_default();
+                let (active_downloading, has_eligible_wanted) = series::summarize_series_queue_need(
+                    &item,
+                    &episodes,
+                    &ag_state,
+                    &today_str,
+                    current_year,
+                    now,
+                );
+                if active_downloading > 0
+                    && active_downloading <= series::SERIES_QUEUE_LOW_WATERMARK
+                    && has_eligible_wanted
+                {
+                    out.push((active_downloading, item));
+                }
+            }
+            out
+        };
+
+        if candidates.is_empty() {
+            return json!({ "grabbedMovies": [], "grabbedEpisodes": [], "skipped": "none_needed" });
+        }
+
+        let mut sorted = candidates;
+        sorted.sort_by_key(|(active, item)| (*active, std::cmp::Reverse(item.updated_at)));
+
+        let mut cooldowns = series_refill_cooldowns().lock().await;
+        cooldowns.retain(|_, ts| now.saturating_sub(*ts) < SERIES_REFILL_COOLDOWN_MS);
+        let mut selected = Vec::new();
+        for (active, item) in sorted {
+            if let Some(&last_ts) = cooldowns.get(&item.id) {
+                if now.saturating_sub(last_ts) < SERIES_REFILL_COOLDOWN_MS {
+                    continue;
+                }
+            }
+            cooldowns.insert(item.id.clone(), now);
+            selected.push((active, item));
+            if selected.len() >= MAX_REACTIVE_SERIES_PER_PASS {
+                break;
+            }
+        }
+        drop(cooldowns);
+
+        if selected.is_empty() {
+            return json!({ "grabbedMovies": [], "grabbedEpisodes": [], "skipped": "cooldown" });
+        }
+
+        let mut ag_state = ag_state;
+        let mut grabbed_episodes = Vec::new();
+        for (active, item) in selected {
+            if MANUAL_AUTOGRAB_WAITERS.load(Ordering::Acquire) > 0 {
+                break;
+            }
+            tracing::debug!(
+                title = %item.title,
+                active_downloading = active,
+                "AutoGrabber rellenando cola baja de serie"
+            );
+            let mut eps = Self::process_series_item(
+                state,
+                aggregator,
+                &item,
+                None,
+                None,
+                &mut ag_state,
+                false,
+            )
+            .await;
+            grabbed_episodes.append(&mut eps);
+        }
+
+        json!({
+            "grabbedMovies": [],
+            "grabbedEpisodes": grabbed_episodes,
+            "healedDownloads": []
         })
     }
 }

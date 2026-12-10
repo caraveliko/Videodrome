@@ -108,6 +108,14 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass `
             -File scripts\test_packaged_bundle.ps1
 
+      - name: Generar manifiestos Scoop y Winget
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = if ($tag -and $tag.StartsWith('v')) { $tag.Substring(1) } else { "" }
+          powershell -NoProfile -ExecutionPolicy Bypass `
+            -File scripts\generate_windows_manifests.ps1 -Version "$ver" -Repository "${{ github.repository }}"
+
       - name: Subir artefacto Windows a Release
         if: github.event_name == 'push'
         shell: pwsh
@@ -125,6 +133,9 @@ jobs:
           if (Test-Path $rawExe) { $assets += $rawExe }
           $sbom = Get-ChildItem dist\Videodrome-Server-Windows\sbom\*.json -ErrorAction SilentlyContinue
           foreach ($s in $sbom) { $assets += $s.FullName }
+          if (Test-Path "bucket\videodrome.json") { $assets += (Resolve-Path "bucket\videodrome.json").Path }
+          $wingetFiles = Get-ChildItem dist\winget\*.yaml -ErrorAction SilentlyContinue
+          foreach ($w in $wingetFiles) { $assets += $w.FullName }
           gh release upload $tag $assets --clobber
 
       - name: Subir artefacto Windows de prueba (workflow_dispatch)

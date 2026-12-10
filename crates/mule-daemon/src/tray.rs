@@ -816,6 +816,7 @@ mod tests {
                 completion_stage: None,
                 copy_progress: None,
                 protocol: Some("ed2k".to_string()),
+                missing_parts_count: None,
             },
         }
         .to_wire_json()

@@ -9,7 +9,9 @@ window.__agLiveState = {
   sources: null,
   captures: [],
   diagnostics: [],
-  drawerTab: 'captured',
+  drawerTab: 'activity',
+  userSelectedTab: false,
+  startedAt: 0,
   title: 'Auto-Grab',
   summary: '',
   finished: false,
@@ -36,7 +38,9 @@ function resetAutoGrabLiveState(title) {
     sources: null,
     captures: [],
     diagnostics: [],
-    drawerTab: window.__agLiveState?.drawerTab || 'captured',
+    drawerTab: 'activity',
+    userSelectedTab: false,
+    startedAt: Date.now(),
     title: repairMojibakeText(title || 'Auto-Grab'),
     summary: '',
     finished: false,
@@ -48,17 +52,30 @@ function updateAutoGrabDetailsButton() {
   const btn = document.getElementById('btn-media-op-details');
   if (!btn) return;
   const st = window.__agLiveState;
-  const hasData = st.captures.length > 0 || st.diagnostics.length > 0 || Boolean(st.sources);
+  const hasData = st.captures.length > 0 || st.diagnostics.length > 0;
   btn.style.display = hasData ? 'inline-flex' : 'none';
-  btn.textContent = st.captures.length > 0 ? `Ver detalles (${st.captures.length})` : 'Ver detalles';
+  if (st.captures.length > 0) {
+    btn.textContent = `Ver capturas (${st.captures.length})`;
+  } else if (st.diagnostics.length > 0) {
+    btn.textContent = `Ver actividad (${st.diagnostics.length})`;
+  } else {
+    btn.textContent = 'Ver detalles';
+  }
+}
+
+function stopMediaOpElapsedTimer() {
+  if (window.__mediaOpElapsedInterval) {
+    clearInterval(window.__mediaOpElapsedInterval);
+    window.__mediaOpElapsedInterval = null;
+  }
 }
 
 function startMediaOperation(title, desc, icon) {
   const banner = document.getElementById('media-op-banner');
   const titleEl = document.getElementById('media-op-title');
   const descEl = document.getElementById('media-op-desc');
-  const iconEl = document.getElementById('media-op-icon');
   const badgeEl = document.getElementById('media-op-badge');
+  const timerEl = document.getElementById('media-op-timer');
   const bar = document.getElementById('media-op-progressbar');
   const chipsEl = document.getElementById('media-op-sources-chips');
 
@@ -67,21 +84,27 @@ function startMediaOperation(title, desc, icon) {
     banner.classList.remove('is-done', 'is-error');
     banner.classList.add('is-running');
   }
-  if (titleEl) titleEl.textContent = repairMojibakeText(title);
+  if (titleEl) titleEl.textContent = repairMojibakeText(title).replace(/\.\.\.$/, '');
   if (descEl) descEl.textContent = repairMojibakeText(desc);
-  if (iconEl) iconEl.textContent = icon;
   if (badgeEl) {
     badgeEl.textContent = 'En curso';
-    badgeEl.style.color = '#60a5fa';
-    badgeEl.style.background = 'rgba(59, 130, 246, 0.2)';
-    badgeEl.style.borderColor = 'rgba(59, 130, 246, 0.35)';
+    badgeEl.style.color = '#93c5fd';
+    badgeEl.style.background = 'rgba(59, 130, 246, 0.16)';
+    badgeEl.style.borderColor = 'rgba(59, 130, 246, 0.28)';
   }
   if (bar) {
-    bar.style.width = '20%';
-    bar.style.background = 'linear-gradient(90deg, #3b82f6, #06b6d4)';
+    bar.style.width = '18%';
   }
   if (chipsEl) chipsEl.innerHTML = '';
   resetAutoGrabLiveState(title);
+
+  stopMediaOpElapsedTimer();
+  const startedAt = window.__agLiveState.startedAt || Date.now();
+  if (timerEl) timerEl.textContent = '0 s';
+  window.__mediaOpElapsedInterval = setInterval(() => {
+    const el = document.getElementById('media-op-timer');
+    if (el) el.textContent = `${Math.floor((Date.now() - startedAt) / 1000)} s`;
+  }, 1000);
 
   clearTimeout(window.__mediaOpTimer);
   showToast(repairMojibakeText(title), 'info', icon);
@@ -98,20 +121,22 @@ function finishMediaOperation(success, title, desc, icon) {
   const banner = document.getElementById('media-op-banner');
   const titleEl = document.getElementById('media-op-title');
   const descEl = document.getElementById('media-op-desc');
-  const iconEl = document.getElementById('media-op-icon');
   const badgeEl = document.getElementById('media-op-badge');
+  const timerEl = document.getElementById('media-op-timer');
   const bar = document.getElementById('media-op-progressbar');
 
-  const cleanTitle = repairMojibakeText(title);
+  stopMediaOpElapsedTimer();
+  const cleanTitle = repairMojibakeText(title).replace(/\.\.\.$/, '');
   const cleanDesc = repairMojibakeText(desc);
 
   if (titleEl) titleEl.textContent = cleanTitle;
   if (descEl) descEl.textContent = cleanDesc;
-  if (iconEl) iconEl.textContent = icon;
+  if (timerEl && window.__agLiveState.startedAt) {
+    timerEl.textContent = `${Math.max(1, Math.round((Date.now() - window.__agLiveState.startedAt) / 1000))} s`;
+  }
 
   if (bar) {
     bar.style.width = '100%';
-    bar.style.background = success ? 'linear-gradient(90deg, #10b981, #22c55e)' : '#ef4444';
   }
   if (banner) {
     banner.classList.remove('is-running', 'is-done', 'is-error');
@@ -119,9 +144,9 @@ function finishMediaOperation(success, title, desc, icon) {
   }
   if (badgeEl) {
     badgeEl.textContent = success ? 'Finalizado' : 'Error';
-    badgeEl.style.color = success ? '#22c55e' : '#ef4444';
-    badgeEl.style.background = success ? 'rgba(34, 197, 94, 0.2)' : 'rgba(239, 68, 68, 0.2)';
-    badgeEl.style.borderColor = success ? 'rgba(34, 197, 94, 0.35)' : 'rgba(239, 68, 68, 0.35)';
+    badgeEl.style.color = success ? '#6ee7b7' : '#fca5a5';
+    badgeEl.style.background = success ? 'rgba(52, 211, 153, 0.16)' : 'rgba(248, 113, 113, 0.16)';
+    badgeEl.style.borderColor = success ? 'rgba(52, 211, 153, 0.32)' : 'rgba(248, 113, 113, 0.35)';
   }
 
   window.__agLiveState.finished = true;
@@ -170,7 +195,29 @@ function renderAutoGrabSourceChips() {
   chipsEl.innerHTML = defs
     .filter(([, val]) => Number(val || 0) > 0)
     .map(([label, val]) => `<span class="ag-chip">${label} <strong>${Number(val)}</strong></span>`)
+    .join('<span style="opacity:0.35;">·</span>');
+}
+
+function renderAutoGrabEnginesStrip() {
+  const strip = document.getElementById('ag-drawer-engines-strip');
+  if (!strip) return;
+  const s = window.__agLiveState.sources;
+  if (!s) {
+    strip.style.display = 'none';
+    strip.innerHTML = '';
+    return;
+  }
+  const engines = [
+    ['eD2k', Number(s.ed2kServer || 0)],
+    ['Kad', Number(s.ed2kKad || 0)],
+    ['DHT', Number(s.btDhtLocal || 0)],
+    ['BT', Number(s.btPublic || 0)],
+    ['Torznab', Number(s.torznab || 0)],
+  ];
+  strip.innerHTML = engines
+    .map(([name, val]) => `<span class="ag-engines-pill${val === 0 ? ' is-zero' : ''}">${escapeHtml(name)} <strong>${val}</strong></span>`)
     .join('');
+  strip.style.display = 'flex';
 }
 
 function renderAutoGrabDrawer() {
@@ -179,24 +226,35 @@ function renderAutoGrabDrawer() {
   if (!drawer || !body || !drawer.classList.contains('open')) return;
 
   const st = window.__agLiveState;
+  if (!st.userSelectedTab) {
+    st.drawerTab = st.captures.length > 0 ? 'captured' : 'activity';
+  }
+  if (st.drawerTab !== 'activity' && st.drawerTab !== 'captured') {
+    st.drawerTab = 'activity';
+  }
+
   const titleEl = document.getElementById('ag-drawer-title');
   const subEl = document.getElementById('ag-drawer-subtitle');
   if (titleEl) titleEl.textContent = `⚡ ${st.title || 'Auto-Grab'}`;
   if (subEl) {
-    subEl.textContent = st.summary || `${st.captures.length} captura(s) · ${st.diagnostics.length} evento(s)`;
+    subEl.textContent = st.summary || `${st.diagnostics.length} paso(s) · ${st.captures.length} captura(s)`;
   }
 
-  ['captured', 'engines', 'diag'].forEach((tab) => {
+  renderAutoGrabEnginesStrip();
+
+  ['activity', 'captured'].forEach((tab) => {
     const btn = document.getElementById(`ag-tab-${tab}`);
     if (btn) btn.classList.toggle('active', st.drawerTab === tab);
   });
 
+  const actTab = document.getElementById('ag-tab-activity');
+  if (actTab) actTab.textContent = `Actividad (${st.diagnostics.length})`;
   const capTab = document.getElementById('ag-tab-captured');
   if (capTab) capTab.textContent = `Capturados (${st.captures.length})`;
 
   if (st.drawerTab === 'captured') {
     if (st.captures.length === 0) {
-      body.innerHTML = '<div class="ag-diag-item">Aún no hay capturas en esta pasada.</div>';
+      body.innerHTML = '<div class="ag-diag-item">Aún no hay capturas en esta pasada. Revisa la pestaña <strong>Actividad</strong> para ver el progreso en directo.</div>';
       return;
     }
     body.innerHTML = st.captures
@@ -225,46 +283,28 @@ function renderAutoGrabDrawer() {
     return;
   }
 
-  if (st.drawerTab === 'engines') {
-    const s = st.sources || {};
-    const engines = [
-      ['eD2k Servidor', Number(s.ed2kServer || 0)],
-      ['Kad DHT', Number(s.ed2kKad || 0)],
-      ['DHT Local', Number(s.btDhtLocal || 0)],
-      ['BitTorrent Público', Number(s.btPublic || 0)],
-      ['Indexadores Torznab', Number(s.torznab || 0)],
-    ];
-    const maxVal = Math.max(1, ...engines.map(([, v]) => v));
-    body.innerHTML = engines
-      .map(([name, val]) => {
-        const pct = Math.round((val / maxVal) * 100);
-        return `
-          <div class="ag-engine-row${val === 0 ? ' is-zero' : ''}">
-            <div style="display:flex;justify-content:space-between;font-size:0.78rem;color:#e2e8f0;">
-              <span>${escapeHtml(name)}</span>
-              <strong style="font-family:var(--font-mono);">${val}</strong>
-            </div>
-            <div class="ag-engine-track">
-              <div class="ag-engine-fill" style="width:${pct}%;"></div>
-            </div>
-          </div>`;
-      })
-      .join('');
-    return;
-  }
-
   if (st.diagnostics.length === 0) {
-    body.innerHTML = '<div class="ag-diag-item">Sin descartes ni avisos registrados todavía.</div>';
+    body.innerHTML = '<div class="ag-diag-item">Esperando eventos de búsqueda del daemon…</div>';
     return;
   }
+  const baseTs = st.startedAt || (st.diagnostics[st.diagnostics.length - 1]?.timestampMs || Date.now());
   body.innerHTML = st.diagnostics
-    .map(
-      (d) => `
-      <div class="ag-diag-item">
-        <div style="font-weight:600;color:#f8fafc;">${d.icon} ${escapeHtml(d.title)}</div>
-        <div style="color:#94a3b8;">${escapeHtml(d.detail)}</div>
-      </div>`
-    )
+    .map((d, idx) => {
+      const relSec = ((Math.max(0, (d.timestampMs || baseTs) - baseTs)) / 1000).toFixed(1);
+      const isLatestRunning = idx === 0 && !st.finished && d.tone === 'query';
+      const stateChar = isLatestRunning ? '●' : (d.tone === 'error' ? '⚠' : '✓');
+      const rowStateCls = isLatestRunning ? 'is-active' : 'is-done';
+      return `
+        <div class="releases-live-log-row ${rowStateCls}">
+          <span class="releases-log-time">+${relSec}s</span>
+          <span class="releases-log-badge tone-${escapeHtml(d.tone || 'prepare')}">${escapeHtml(d.badge || 'INFO')}</span>
+          <div class="releases-log-msg">
+            <div class="releases-log-msg-title">${escapeHtml(d.title)}</div>
+            ${d.detail ? `<div class="releases-log-msg-detail">${escapeHtml(d.detail)}</div>` : ''}
+          </div>
+          <span class="releases-log-state">${stateChar}</span>
+        </div>`;
+    })
     .join('');
 }
 
@@ -285,6 +325,7 @@ function closeAutoGrabDrawer() {
 
 function setAutoGrabDrawerTab(tab) {
   window.__agLiveState.drawerTab = tab;
+  window.__agLiveState.userSelectedTab = true;
   renderAutoGrabDrawer();
 }
 
@@ -316,25 +357,38 @@ window.handleAutoGrabProgressEvent = (params) => {
     renderAutoGrabSourceChips();
   }
 
+  const pushActivity = (tone, badge) => {
+    window.__agLiveState.diagnostics.unshift({
+      tone,
+      badge,
+      title: cleanTitle,
+      detail: cleanDetail,
+      timestampMs: Number(params.timestampMs || Date.now()),
+    });
+    if (window.__agLiveState.diagnostics.length > MAX_AG_DIAGNOSTICS) {
+      window.__agLiveState.diagnostics.length = MAX_AG_DIAGNOSTICS;
+    }
+  };
+
   if (stage === 'grabbed') {
     const cap = parseAutoGrabCapture(cleanTitle, cleanDetail, metrics);
     window.__agLiveState.captures.unshift(cap);
     if (window.__agLiveState.captures.length > MAX_AG_CAPTURES) {
       window.__agLiveState.captures.length = MAX_AG_CAPTURES;
     }
-  } else if (stage === 'evaluated' || stage === 'no_match' || stage === 'searching') {
-    const icon = stage === 'searching' ? '🔎' : stage === 'no_match' ? '⚠️' : '📊';
-    window.__agLiveState.diagnostics.unshift({
-      icon,
-      title: cleanTitle,
-      detail: cleanDetail,
-    });
-    if (window.__agLiveState.diagnostics.length > MAX_AG_DIAGNOSTICS) {
-      window.__agLiveState.diagnostics.length = MAX_AG_DIAGNOSTICS;
-    }
+    pushActivity('done', 'CAPTURA');
+  } else if (stage === 'searching') {
+    pushActivity('query', 'BUSCAR');
+  } else if (stage === 'evaluated') {
+    pushActivity('query_done', 'EVAL');
+  } else if (stage === 'no_match') {
+    pushActivity('filter', 'DESCARTE');
+  } else if (stage === 'error') {
+    pushActivity('error', 'ERROR');
   }
 
   if (stage === 'finished') {
+    pushActivity('done', 'LISTO');
     const st = window.__agLiveState;
     const summaryDesc = cleanDetail || `${st.captures.length} elemento(s) capturados`;
     finishMediaOperation(true, cleanTitle, summaryDesc, '⚡');
@@ -354,6 +408,7 @@ window.handleAutoGrabProgressEvent = (params) => {
 };
 
 function dismissMediaOpBanner() {
+  stopMediaOpElapsedTimer();
   const banner = document.getElementById('media-op-banner');
   if (banner) banner.style.display = 'none';
 }
@@ -858,33 +913,161 @@ async function autoGrabRecommendedCastilianFromModal() {
 }
 window.autoGrabRecommendedCastilianFromModal = autoGrabRecommendedCastilianFromModal;
 
+let currentReleasesSearchId = null;
+let currentReleasesSearchStartedAt = 0;
+let currentReleasesTimerInterval = null;
+let currentReleasesTraceExpanded = false;
+
+function formatReleasesElapsed(ms) {
+  return `${(Math.max(0, ms) / 1000).toFixed(1)} s`;
+}
+
+function stopReleasesSearchTimer() {
+  if (currentReleasesTimerInterval) {
+    clearInterval(currentReleasesTimerInterval);
+    currentReleasesTimerInterval = null;
+  }
+}
+
+function renderReleasesLogSkeleton(loadingEl, customQuery) {
+  if (!loadingEl) return;
+  const scopeLabel = currentSearchingStrictCastilian ? 'solo audio verificado' : 'todos los idiomas';
+  const queryNote = customQuery ? ` · «${escapeHtml(customQuery)}»` : '';
+  loadingEl.style.padding = '0';
+  loadingEl.style.textAlign = 'left';
+  loadingEl.innerHTML = `
+    <div class="releases-live-log" id="releases-live-log">
+      <div class="releases-live-log-head">
+        <span class="releases-live-log-title">
+          <span class="releases-live-dot"></span>
+          <span id="releases-live-log-heading">Iniciando búsqueda en enjambres eD2k y trackers (${scopeLabel}${queryNote})…</span>
+        </span>
+        <span class="releases-live-log-meta">
+          <span id="releases-live-log-stats">0 candidatos</span>
+          <span id="releases-live-log-timer">0.0 s</span>
+        </span>
+      </div>
+      <div class="releases-live-log-bar">
+        <div class="releases-live-log-bar-fill" id="releases-live-log-fill" style="width: 5%;"></div>
+      </div>
+      <div class="releases-live-log-body" id="releases-live-log-body">
+        <div class="releases-live-log-row is-active">
+          <span class="releases-log-time">+0.0s</span>
+          <span class="releases-log-badge tone-prepare">INICIO</span>
+          <div class="releases-log-msg">
+            <div class="releases-log-msg-title">Preparando consultas de búsqueda</div>
+            <div class="releases-log-msg-detail">Conectando con Kad DHT, servidor eD2k e indexadores Torznab…</div>
+          </div>
+          <span class="releases-log-state">●</span>
+        </div>
+      </div>
+    </div>
+  `;
+  loadingEl.style.display = 'block';
+}
+
+function handleReleasesProgressEvent(ev) {
+  if (!ev || !currentReleasesSearchId || ev.searchId !== currentReleasesSearchId) return;
+  const bodyEl = document.getElementById('releases-live-log-body');
+  const headingEl = document.getElementById('releases-live-log-heading');
+  const statsEl = document.getElementById('releases-live-log-stats');
+  const fillEl = document.getElementById('releases-live-log-fill');
+  const rootEl = document.getElementById('releases-live-log');
+  if (!bodyEl) return;
+
+  bodyEl.querySelectorAll('.releases-live-log-row.is-active').forEach(row => {
+    row.classList.remove('is-active');
+    row.classList.add('is-done');
+    const st = row.querySelector('.releases-log-state');
+    if (st) st.textContent = '✓';
+  });
+
+  const elapsedMs = currentReleasesSearchStartedAt ? (Date.now() - currentReleasesSearchStartedAt) : 0;
+  const stage = String(ev.stage || 'query');
+  const badge = String(ev.badge || 'INFO');
+  const isDoneStage = stage === 'done' || stage === 'early_stop';
+  const row = document.createElement('div');
+  row.className = `releases-live-log-row ${isDoneStage ? 'is-done' : 'is-active'}`;
+  row.innerHTML = `
+    <span class="releases-log-time">+${(Math.max(0, elapsedMs) / 1000).toFixed(1)}s</span>
+    <span class="releases-log-badge tone-${escapeHtml(stage)}">${escapeHtml(badge)}</span>
+    <div class="releases-log-msg">
+      <div class="releases-log-msg-title">${escapeHtml(ev.title || '')}</div>
+      ${ev.detail ? `<div class="releases-log-msg-detail">${escapeHtml(ev.detail)}</div>` : ''}
+    </div>
+    <span class="releases-log-state">${isDoneStage ? '✓' : '●'}</span>
+  `;
+  bodyEl.appendChild(row);
+  bodyEl.scrollTop = bodyEl.scrollHeight;
+
+  if (headingEl && ev.title) {
+    headingEl.textContent = ev.title;
+  }
+  if (fillEl && typeof ev.percent === 'number') {
+    fillEl.style.width = `${Math.max(5, Math.min(100, ev.percent))}%`;
+  }
+  if (statsEl && ev.metrics) {
+    const m = ev.metrics;
+    if (typeof m.total === 'number') {
+      statsEl.textContent = `${m.valid ?? 0} válidos · ${m.total} total`;
+    } else if (typeof m.totalSoFar === 'number') {
+      statsEl.textContent = `${m.validSoFar ?? 0} válidos · ${m.totalSoFar} cand.`;
+    }
+  }
+  if (rootEl && stage === 'done') {
+    rootEl.classList.add('is-done');
+  }
+}
+window.handleReleasesProgressEvent = handleReleasesProgressEvent;
+
+function toggleReleasesTraceLog() {
+  const loadingEl = document.getElementById('releases-loading-msg');
+  const btn = document.getElementById('btn-toggle-releases-trace');
+  if (!loadingEl) return;
+  currentReleasesTraceExpanded = !currentReleasesTraceExpanded;
+  loadingEl.style.display = currentReleasesTraceExpanded ? 'block' : 'none';
+  if (btn) {
+    const elapsedText = btn.getAttribute('data-elapsed') || '';
+    btn.textContent = currentReleasesTraceExpanded
+      ? `Ocultar traza (${elapsedText})`
+      : `Ver traza (${elapsedText})`;
+  }
+}
+window.toggleReleasesTraceLog = toggleReleasesTraceLog;
+
 async function executeReleasesSearch() {
   if (!currentSearchingMediaId) return;
   const loadingEl = document.getElementById('releases-loading-msg');
+  const summaryEl = document.getElementById('releases-summary-bar');
   const tableEl = document.getElementById('releases-table');
   const tbody = document.getElementById('releases-table-body');
   const queryInput = document.getElementById('releases-custom-query');
   const strictCb = document.getElementById('releases-strict-castilian');
   const customQuery = queryInput ? queryInput.value.trim() : '';
   currentSearchingStrictCastilian = !!(strictCb && strictCb.checked);
+  if (summaryEl) summaryEl.style.display = 'none';
 
-  if (loadingEl) {
-    loadingEl.innerHTML = `
-      <div class="skeleton-stack">
-        <div class="skeleton-row"><div class="skeleton-lines"><div class="skeleton-line w-80"></div><div class="skeleton-line w-40"></div></div></div>
-        <div class="skeleton-row"><div class="skeleton-lines"><div class="skeleton-line w-60"></div><div class="skeleton-line w-40"></div></div></div>
-        <div class="skeleton-row"><div class="skeleton-lines"><div class="skeleton-line w-80"></div><div class="skeleton-line w-60"></div></div></div>
-        <div class="skeleton-caption">Buscando en enjambres eD2k y trackers${currentSearchingStrictCastilian ? ' (solo audio verificado)' : ''}${customQuery ? ' (' + escapeHtml(customQuery) + ')' : ''}...</div>
-      </div>
-    `;
-    loadingEl.style.display = 'block';
-  }
+  stopReleasesSearchTimer();
+  const searchId = `rel_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  currentReleasesSearchId = searchId;
+  currentReleasesSearchStartedAt = Date.now();
+  currentReleasesTraceExpanded = false;
+
+  renderReleasesLogSkeleton(loadingEl, customQuery);
+  currentReleasesTimerInterval = setInterval(() => {
+    const timerEl = document.getElementById('releases-live-log-timer');
+    if (timerEl) {
+      timerEl.textContent = formatReleasesElapsed(Date.now() - currentReleasesSearchStartedAt);
+    }
+  }, 100);
+
   if (tableEl) tableEl.style.display = 'none';
   if (tbody) tbody.innerHTML = '';
 
   try {
     const payload = {
       mediaId: currentSearchingMediaId,
+      searchId,
       isMovie: currentSearchingIsMovie,
       strictCastilian: currentSearchingStrictCastilian
     };
@@ -895,18 +1078,48 @@ async function executeReleasesSearch() {
       payload.query = customQuery;
     }
     const releases = await client.call('media.searchReleases', payload);
-    if (loadingEl) loadingEl.style.display = 'none';
+    if (currentReleasesSearchId !== searchId) return;
+    stopReleasesSearchTimer();
+    const elapsedText = formatReleasesElapsed(Date.now() - currentReleasesSearchStartedAt);
+    const timerEl = document.getElementById('releases-live-log-timer');
+    if (timerEl) timerEl.textContent = elapsedText;
 
     if (!releases || releases.length === 0) {
+      const rootEl = document.getElementById('releases-live-log');
+      if (rootEl) rootEl.classList.add('is-done');
+      if (loadingEl) loadingEl.style.display = 'block';
       if (tbody) tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 30px; color: var(--text-muted);">No se encontraron lanzamientos en Kad ni en trackers. Prueba con otro término arriba.</td></tr>`;
       if (tableEl) tableEl.style.display = 'table';
       return;
     }
 
+    if (loadingEl) loadingEl.style.display = 'none';
+
     const firstValidIdx = releases.findIndex(r => !r.isRejected && !r.isBlacklisted);
+    const validCount = releases.filter(r => !r.isRejected && !r.isBlacklisted).length;
+    const rejectedCount = releases.length - validCount;
+    const ed2kCount = releases.filter(r => r.protocol !== 'torrent').length;
+    const torrentCount = releases.filter(r => r.protocol === 'torrent').length;
+    const hideRejectedByDefault = validCount > 0 && rejectedCount > 0;
+    window.__releasesShowRejected = !hideRejectedByDefault;
+
+    if (summaryEl) {
+      const toggleBtn = rejectedCount > 0
+        ? `<button type="button" class="btn btn-sm" id="btn-toggle-rejected-releases" onclick="toggleRejectedReleasesVisibility()">${hideRejectedByDefault ? `Mostrar ${rejectedCount} descartados` : `Ocultar ${rejectedCount} descartados`}</button>`
+        : '';
+      const traceBtn = `<button type="button" class="btn btn-sm" id="btn-toggle-releases-trace" data-elapsed="${escapeHtml(elapsedText)}" onclick="toggleReleasesTraceLog()">Ver traza (${escapeHtml(elapsedText)})</button>`;
+      summaryEl.innerHTML = `
+        <span>Válidos: <strong style="color: ${validCount > 0 ? '#22c55e' : '#f85149'};">${validCount}</strong> · Descartados: <strong>${rejectedCount}</strong> · eD2k/Kad: <strong>${ed2kCount}</strong> · Torznab/Torrent: <strong>${torrentCount}</strong></span>
+        <span style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">${traceBtn}${toggleBtn}</span>
+      `;
+      summaryEl.style.display = 'flex';
+    }
 
     if (tbody) {
       tbody.innerHTML = releases.map((r, idx) => {
+        const isRejectedOrBlacklisted = !!(r.isRejected || r.isBlacklisted);
+        const rowClass = isRejectedOrBlacklisted ? 'release-table-row release-row-rejected' : 'release-table-row';
+        const hiddenStyle = (hideRejectedByDefault && isRejectedOrBlacklisted) ? 'display: none;' : '';
         const protoBadge = r.protocol === 'torrent' ? '<span class="proto-badge proto-torrent">⚡ Torrent</span>' : '<span class="proto-badge proto-ed2k">🫏 eD2k</span>';
         const sizeMb = (r.sizeBytes / (1024 * 1024)).toFixed(1) + ' MB';
         const scoreClass = r.score >= 50 ? 'color: #22c55e;' : (r.score > 0 ? 'color: #eab308;' : 'color: #f85149;');
@@ -925,7 +1138,7 @@ async function executeReleasesSearch() {
         const rowHighlight = idx === firstValidIdx ? 'background: rgba(34,197,94,0.06);' : '';
 
         return `
-          <tr class="release-table-row" style="${r.isRejected ? 'opacity: 0.6;' : rowHighlight}">
+          <tr class="${rowClass}" style="${r.isRejected ? 'opacity: 0.6;' : rowHighlight} ${hiddenStyle}">
             <td>
               <div style="font-weight: 600; font-size: 0.84rem; word-break: break-all;">${recommendedBadge}${escapeHtml(r.title)}</div>
               ${rejectedNote}
@@ -954,9 +1167,38 @@ async function executeReleasesSearch() {
     window.__currentReleases = releases;
     if (tableEl) tableEl.style.display = 'table';
   } catch (e) {
-    if (loadingEl) loadingEl.innerHTML = `<div style="color: #f85149; text-align:center; padding: 40px;">Error buscando lanzamientos: ${escapeHtml(e.message)}</div>`;
+    if (currentReleasesSearchId !== searchId) return;
+    stopReleasesSearchTimer();
+    const rootEl = document.getElementById('releases-live-log');
+    if (rootEl) {
+      rootEl.classList.add('is-error');
+      handleReleasesProgressEvent({
+        searchId,
+        stage: 'error',
+        badge: 'ERROR',
+        title: 'Error buscando lanzamientos',
+        detail: e && e.message ? e.message : String(e),
+        percent: 100
+      });
+    } else if (loadingEl) {
+      loadingEl.innerHTML = `<div style="color: #f85149; text-align:center; padding: 40px;">Error buscando lanzamientos: ${escapeHtml(e && e.message ? e.message : String(e))}</div>`;
+    }
   }
 }
+
+function toggleRejectedReleasesVisibility() {
+  window.__releasesShowRejected = !window.__releasesShowRejected;
+  const show = !!window.__releasesShowRejected;
+  const rows = document.querySelectorAll('#releases-table-body .release-row-rejected');
+  rows.forEach(row => {
+    row.style.display = show ? '' : 'none';
+  });
+  const btn = document.getElementById('btn-toggle-rejected-releases');
+  if (btn) {
+    btn.textContent = show ? `Ocultar ${rows.length} descartados` : `Mostrar ${rows.length} descartados`;
+  }
+}
+window.toggleRejectedReleasesVisibility = toggleRejectedReleasesVisibility;
 
 async function grabSpecificRelease(idx) {
   const release = (window.__currentReleases || [])[idx];
@@ -1195,6 +1437,63 @@ function renderPersonCardHtml(person, highlightClass = '') {
 }
 
 // Modal Detalle de Película o Serie (Vista Panorámica 1080p)
+function computeNextReleaseCheckLabel(item) {
+  const updatedAt = Number(item.updatedAt || 0);
+  if (!updatedAt) return '';
+  const targetStr = item.digitalReleaseDate || item.releaseDate || '';
+  let intervalMs = 15 * 24 * 60 * 60 * 1000;
+  if (targetStr) {
+    const m = String(targetStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) {
+      const targetUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      const now = new Date();
+      const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      const daysUntil = Math.round((targetUtc - todayUtc) / 86400000);
+      if (daysUntil <= 7) intervalMs = 6 * 60 * 60 * 1000;
+      else if (daysUntil <= 30) intervalMs = 3 * 24 * 60 * 60 * 1000;
+    }
+  }
+  const nextMs = updatedAt + intervalMs;
+  if (nextMs <= Date.now()) return 'en la próxima ronda';
+  return new Date(nextMs).toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+async function refreshUnreleasedMediaItem(mediaId, btnEl) {
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ Comprobando...';
+  }
+  try {
+    const res = await rpcCall('media.refreshUnreleased', { id: mediaId });
+    if (typeof loadMediaLibrary === 'function') {
+      await loadMediaLibrary();
+    }
+    if (typeof showToast === 'function') {
+      const promoted = Number(res?.promoted || 0);
+      const rel = res?.item?.digitalReleaseDate || res?.item?.releaseDate || '';
+      if (promoted > 0) {
+        showToast('¡Estreno disponible! Título pasado a Buscada.', 'success');
+      } else if (rel) {
+        showToast(`Metadatos actualizados · Estreno: ${rel}`, 'info');
+      } else {
+        showToast('Comprobado: sigue sin fecha de estreno confirmada.', 'info');
+      }
+    }
+    if (typeof openMediaDetail === 'function') {
+      await openMediaDetail(mediaId);
+    }
+  } catch (err) {
+    console.error('[Videodrome] refreshUnreleasedMediaItem:', err);
+    if (typeof showToast === 'function') {
+      showToast('Error al comprobar la fecha de estreno.', 'error');
+    }
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = '🔄 Comprobar estreno ahora';
+    }
+  }
+}
+
 async function openMediaDetail(mediaId) {
   const m = document.getElementById('modal-media-detail');
   if (m) m.classList.add('active');
@@ -1347,7 +1646,26 @@ async function openMediaDetail(mediaId) {
           badges.push(`<span class="media-meta-chip">💿 Disponible: ${escapeHtml(digDate)}</span>`);
         }
       } else {
+        if (item.status === 'unreleased') {
+          badges.push('<span class="badge badge-ed2k" style="font-size:0.78rem; padding:4px 10px;">🗓 Por estrenar</span>');
+          const relDate = item.releaseDate || details.releaseDate;
+          if (relDate) {
+            badges.push(`<span class="media-meta-chip">🎬 Estreno: ${escapeHtml(relDate)}</span>`);
+          } else {
+            badges.push('<span class="media-meta-chip">🗓 Fecha por determinar</span>');
+          }
+        }
         badges.push(`<span class="media-meta-chip">${item.monitored ? '🔔 Monitoreada' : '🔕 No monitoreada'}</span>`);
+      }
+
+      const relStatusLower = String(item.releaseStatus || details.showStatus || '').toLowerCase();
+      const isContinuingShow = !isMovie && (relStatusLower === 'continuing' || relStatusLower === 'running');
+      if (item.status === 'unreleased' || isContinuingShow) {
+        const nextCheckLabel = computeNextReleaseCheckLabel(item);
+        if (nextCheckLabel) {
+          badges.push(`<span class="media-meta-chip" title="Cadencia adaptativa según proximidad del estreno">🔄 Próx. revisión: ${escapeHtml(nextCheckLabel)}</span>`);
+        }
+        badges.push(`<button type="button" class="btn btn-sm" style="padding: 3px 10px; font-size: 0.74rem;" onclick="refreshUnreleasedMediaItem('${escapeHtml(item.id)}', this)">🔄 Comprobar estreno ahora</button>`);
       }
       topBadgesEl.innerHTML = badges.join('');
     }
@@ -1858,6 +2176,9 @@ function initSeriesSeasonsAndEpisodes() {
     }).join('');
   }
 
+  if (typeof window.syncSeriesSeasonRail === 'function') {
+    window.syncSeriesSeasonRail();
+  }
   renderCurrentSeriesSeason();
 }
 

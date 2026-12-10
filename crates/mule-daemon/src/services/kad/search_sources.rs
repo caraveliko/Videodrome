@@ -75,8 +75,12 @@ pub async fn search_sources_iterative(
         file_hash_hex
     );
 
+    /// Número mínimo deseado de contactos Kad dentro de `SEARCHTOLERANCE` antes de ampliar convergencia.
+    const MIN_CONTACTS_WITHIN_TOLERANCE: usize = 4;
     const MAX_CONVERGENCE_ROUNDS: usize = 6;
-    let candidates: Vec<KadContact> = super::lookup::converge_closest_contacts(
+    const MAX_CONVERGENCE_ROUNDS_EXTENDED: usize = 9;
+
+    let mut candidates: Vec<KadContact> = super::lookup::converge_closest_contacts(
         &target_kad_id,
         routing_table,
         policy_mgr,
@@ -85,6 +89,41 @@ pub async fn search_sources_iterative(
         MAX_CONVERGENCE_ROUNDS,
     )
     .await;
+
+    let initial_within_tol = candidates
+        .iter()
+        .take(32)
+        .filter(|c| c.kad_id.is_within_search_tolerance(&target_kad_id))
+        .count();
+
+    if initial_within_tol < MIN_CONTACTS_WITHIN_TOLERANCE && !candidates.is_empty() {
+        let has_no_sources = {
+            let dl_guard = downloads.lock().await;
+            dl_guard
+                .list_peer_sources(&target_kad_id.to_hash_hex())
+                .map(|s| s.is_empty())
+                .unwrap_or(true)
+        };
+        if has_no_sources {
+            tracing::info!(
+                "Kad search_sources for {}: solo {} contactos en SEARCHTOLERANCE y 0 fuentes; ampliando convergencia...",
+                file_hash_hex,
+                initial_within_tol
+            );
+            let extended = super::lookup::converge_closest_contacts(
+                &target_kad_id,
+                routing_table,
+                policy_mgr,
+                ip_filter,
+                udp,
+                MAX_CONVERGENCE_ROUNDS_EXTENDED,
+            )
+            .await;
+            if extended.len() >= candidates.len() && !extended.is_empty() {
+                candidates = extended;
+            }
+        }
+    }
 
     let search_targets: Vec<KadContact> = candidates.into_iter().take(32).collect();
     let within_tol = search_targets

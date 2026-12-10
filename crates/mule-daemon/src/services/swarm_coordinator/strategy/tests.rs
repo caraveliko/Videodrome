@@ -45,15 +45,20 @@ fn coordinator(state: crate::state::AppState) -> SwarmCoordinator {
         state,
         last_source_query_tcp: HashMap::new(),
         last_source_query_udp: HashMap::new(),
+        udp_server_cursor: HashMap::new(),
+        udp_server_file_last_queried: HashMap::new(),
         kad_source_search: HashMap::new(),
         last_kad_file_request: Instant::now(),
         last_heartbeat: Instant::now(),
         server_attempts: HashMap::new(),
         last_server_reconnect: None,
         last_connected_server: None,
+        last_connected_server_since: None,
         last_source_purge: HashMap::new(),
         last_a4af_full: Instant::now(),
         download_trackers: HashMap::new(),
+        last_part_heal: None,
+        part_heal_progress: HashMap::new(),
     }
 }
 
@@ -285,6 +290,7 @@ fn test_smart_queue_stalled_download_rotates_below_queued_downloads() {
         completion_stage: None,
         copy_progress: None,
         protocol: None,
+        missing_parts_count: None,
     };
 
     let queued_dl = DownloadSnapshot {
@@ -311,6 +317,7 @@ fn test_smart_queue_stalled_download_rotates_below_queued_downloads() {
         completion_stage: None,
         copy_progress: None,
         protocol: None,
+        missing_parts_count: None,
     };
 
     let active_score = super::calculate_smart_download_score(&stalled_dl, 1, 4, false, None);

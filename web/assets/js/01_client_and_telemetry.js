@@ -539,7 +539,30 @@ async function refreshStorage() {
 
   // Actualizar telemetría profunda del NAS en segundo plano
   refreshNasTelemetry();
+  if (typeof window.applyNasUiVisibility === 'function') {
+    window.applyNasUiVisibility();
+  }
 }
+
+window.isNasConfiguredOrActive = () => {
+  if (lastNasTelemetryInfo && lastNasTelemetryInfo.reachable) return true;
+  if (lastDiskSpaceInfo && lastDiskSpaceInfo.nas && lastDiskSpaceInfo.nas.nfs && lastDiskSpaceInfo.nas.nfs.isNetworkMount) return true;
+  const nasCard = document.getElementById('storage-mode-nas');
+  if (nasCard && nasCard.classList.contains('active')) return true;
+  const reqNfs = document.getElementById('pref-nas-require-nfs');
+  if (reqNfs && reqNfs.checked) return true;
+  return false;
+};
+
+window.getStorageDestinationLabel = () => (window.isNasConfiguredOrActive() ? 'NAS' : 'disco');
+
+window.applyNasUiVisibility = () => {
+  const active = window.isNasConfiguredOrActive();
+  document.documentElement.dataset.hasNas = active ? 'true' : 'false';
+  document.querySelectorAll('.nas-only-ui').forEach((el) => {
+    el.style.display = active ? (el.dataset.nasDisplay || 'inline-flex') : 'none';
+  });
+};
 
 async function refreshNasTelemetry(forceModalUpdate = false) {
   try {
@@ -670,6 +693,10 @@ async function refreshNasTelemetry(forceModalUpdate = false) {
     }
   } catch (e) {
     console.warn('Error consultando telemetría NAS:', e);
+  } finally {
+    if (typeof window.applyNasUiVisibility === 'function') {
+      window.applyNasUiVisibility();
+    }
   }
 }
 

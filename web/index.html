@@ -12,13 +12,13 @@
   <link rel="manifest" href="/manifest.webmanifest?v=2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
   <script>try{var _a=localStorage.getItem('pulsecore_atmosphere');if(_a)document.documentElement.dataset.atmosphere=_a;var _fx=localStorage.getItem('pulsecore_dynamic_fx');document.documentElement.dataset.dynamicFx=(_fx==='off')?'off':'on';var _um=localStorage.getItem('pulsecore_ui_mode');document.documentElement.dataset.uiMode=(_um==='advanced')?'advanced':'simple';}catch(_){document.documentElement.dataset.uiMode='simple';}</script>
 
   <script src="/session-config.js"></script>
-  <link rel="stylesheet" href="/assets/base.css?v=2">
-  <link rel="stylesheet" href="/assets/theme.css?v=22">
-  <link rel="stylesheet" href="/assets/responsive_shell.css?v=1">
+  <link rel="stylesheet" href="/assets/base.css?v=3">
+  <link rel="stylesheet" href="/assets/theme.css?v=23">
+  <link rel="stylesheet" href="/assets/responsive_shell.css?v=4">
   <link rel="stylesheet" href="/assets/pulse-icons.css?v=1">
   <link rel="stylesheet" href="/assets/video_player.css?v=1">
 </head>
@@ -228,6 +228,9 @@
             <img src="/assets/pulse-core-mark.png?v=3" alt="Videodrome">
           </div>
           <div class="topbar-view-meta" id="topbar-view-meta">
+            <div id="topbar-view-emblem" class="topbar-view-emblem" aria-hidden="true">
+              <svg class="pc-ico pc-ico--md" aria-hidden="true"><use id="topbar-view-emblem-use" href="/assets/pulse-icons.svg?v=1#pc-cinema"></use></svg>
+            </div>
             <div class="topbar-view-copy">
               <div class="topbar-title-row">
                 <div id="topbar-view-title" class="topbar-view-title">Filmoteca</div>
@@ -356,12 +359,14 @@
                 </div>
               </div>
               <div class="notif-popover-footer">
-                <label style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer;">
+                <label class="notif-toggle-pill">
                   <input type="checkbox" id="notif-quick-browser" onchange="toggleQuickBrowserNotifications(this.checked)">
+                  <span class="notif-switch-track" aria-hidden="true"></span>
                   <span>Avisos navegador</span>
                 </label>
-                <label style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer;">
+                <label class="notif-toggle-pill">
                   <input type="checkbox" id="notif-quick-sound" onchange="toggleQuickSoundNotifications(this.checked)">
+                  <span class="notif-switch-track" aria-hidden="true"></span>
                   <span>Sonido discreto</span>
                 </label>
               </div>
@@ -391,13 +396,85 @@
             </div>
           </div>
 
+          <!-- Centro de Sistema (acciones operativas en 1 clic) -->
+          <div style="position: relative; display: inline-flex;" id="system-ops-container">
+            <button type="button" class="btn btn-sm header-icon-btn" id="btn-system-ops" onclick="toggleSystemOpsPopover(event)" aria-label="Centro de Sistema" aria-expanded="false" title="Centro de Sistema y acciones rápidas">
+              <svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg>
+              <span class="system-boost-dot" id="system-boost-dot" style="display: none;"></span>
+            </button>
+            <div class="system-ops-popover" id="system-ops-popover" role="dialog" aria-label="Centro de Sistema">
+              <div class="system-ops-section-label">Red P2P</div>
+              <div class="system-ops-list">
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.flushSourcesAndReask', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-amber" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg>
+                  <span class="system-cmd-label">Re-sondear fuentes</span>
+                  <span class="system-cmd-hint">Limpia cooldowns</span>
+                </button>
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.reconnectP2p', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-sky" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg>
+                  <span class="system-cmd-label">Reconectar red P2P</span>
+                  <span class="system-cmd-hint">eD2K · Kad · UPnP</span>
+                </button>
+              </div>
+
+              <div class="system-ops-section-label">Mantenimiento</div>
+              <div class="system-ops-list">
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.optimizeDb', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-violet" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-database"></use></svg>
+                  <span class="system-cmd-label">Optimizar base de datos</span>
+                  <span class="system-cmd-hint">VACUUM</span>
+                </button>
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.runMediaMaintenance', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-emerald" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-cinema"></use></svg>
+                  <span class="system-cmd-label">Sincronizar Filmoteca</span>
+                  <span class="system-cmd-hint">NAS · Subtítulos</span>
+                </button>
+                <button type="button" class="system-cmd-item" onclick="runSystemOp('system.selfCheck', this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico is-sky" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pulse"></use></svg>
+                  <span class="system-cmd-label">Autodiagnóstico</span>
+                  <span class="system-cmd-hint">Salud del nodo</span>
+                </button>
+                <button type="button" class="system-cmd-item" onclick="exportDiagnosticBundle(this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-downloads"></use></svg>
+                  <span class="system-cmd-label">Exportar diagnóstico</span>
+                  <span class="system-cmd-hint">JSON</span>
+                </button>
+              </div>
+
+              <div class="system-check-list" id="system-self-check-results" style="display: none;"></div>
+
+              <div class="system-boost-row">
+                <div class="system-boost-info">
+                  <strong>Ancho de banda libre</strong>
+                  <small id="system-boost-status">Sin límite temporal</small>
+                </div>
+                <div class="system-boost-seg">
+                  <button type="button" class="system-seg-btn" onclick="setSystemBandwidthBoost(30)">30m</button>
+                  <button type="button" class="system-seg-btn" onclick="setSystemBandwidthBoost(60)">60m</button>
+                  <button type="button" class="system-seg-btn is-reset" id="btn-boost-cancel" style="display: none;" onclick="setSystemBandwidthBoost(0)">Off</button>
+                </div>
+              </div>
+
+              <div class="system-ops-footer">
+                <button type="button" class="system-cmd-item is-danger" onclick="confirmRestartDaemon(this)">
+                  <svg class="pc-ico pc-ico--sm system-cmd-ico" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-refresh"></use></svg>
+                  <span class="system-cmd-label">Reiniciar daemon</span>
+                  <span class="system-cmd-hint">systemd</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div class="topbar-cta-divider" aria-hidden="true"></div>
 
-          <!-- Split Button Hero «+ Añadir» alineado a la derecha -->
+          <!-- Split Button buscador sin texto alineado a la derecha -->
           <div class="topbar-add-split" id="topbar-add-split">
-            <button type="button" class="topbar-add-main" id="btn-topbar-quick-add" onclick="openPrimaryAddAction()" title="Buscar y añadir contenido">
-              <svg class="pc-ico pc-ico--sm topbar-add-plus" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-plus"></use></svg>
-              <span>Añadir</span>
+            <button type="button" class="topbar-add-main" id="btn-topbar-quick-add" onclick="openPrimaryAddAction()" aria-label="Buscar en catálogo" title="Buscar en catálogo">
+              <svg class="topbar-add-plus" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5"></circle>
+                <line x1="15.5" y1="15.5" x2="21" y2="21"></line>
+                <path d="M19 3.5l.65 1.85L21.5 6l-1.85.65L19 8.5l-.65-1.85L16.5 6l1.85-.65z" fill="currentColor" stroke="none"></path>
+              </svg>
             </button>
             <button type="button" class="topbar-add-caret" id="btn-topbar-add-menu" onclick="toggleTopbarAddMenu(event)" aria-label="Más formas de añadir" aria-expanded="false" title="Más opciones para añadir">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
@@ -424,11 +501,54 @@
                   <small>Descarga directa manual</small>
                 </span>
               </button>
-              <button type="button" class="topbar-add-menu-item tmdb-only-item" onclick="closeTopbarAddMenu(); if(typeof triggerScanDisk==='function') triggerScanDisk();">
+              <button type="button" id="btn-media-scan" class="topbar-add-menu-item tmdb-only-item" onclick="closeTopbarAddMenu(); if(typeof triggerScanDisk==='function') triggerScanDisk();">
                 <span class="topbar-add-menu-ico"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg></span>
                 <span class="topbar-add-menu-copy">
                   <strong>Escanear disco</strong>
                   <small>Detectar vídeos en /Peliculas y /Series</small>
+                </span>
+              </button>
+              <button type="button" id="btn-media-autograb" class="topbar-add-menu-item tmdb-only-item" onclick="closeTopbarAddMenu(); if(typeof triggerAutoGrab==='function') triggerAutoGrab();">
+                <span class="topbar-add-menu-ico"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg></span>
+                <span class="topbar-add-menu-copy">
+                  <strong>Auto-Grab</strong>
+                  <small>Buscar y capturar pendientes automáticamente</small>
+                </span>
+              </button>
+              <div class="topbar-add-menu-divider tmdb-only-item" role="separator"></div>
+              <button type="button" id="btn-media-metadata" class="topbar-add-menu-item tmdb-only-item" onclick="closeTopbarAddMenu(); if(typeof triggerRefreshMetadata==='function') triggerRefreshMetadata();">
+                <span class="topbar-add-menu-ico"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-refresh"></use></svg></span>
+                <span class="topbar-add-menu-copy">
+                  <strong>Actualizar metadatos</strong>
+                  <small>Refrescar fichas desde TMDB / TV</small>
+                </span>
+              </button>
+              <button type="button" id="btn-media-organize" class="topbar-add-menu-item tmdb-only-item" onclick="closeTopbarAddMenu(); if(typeof triggerOrganize==='function') triggerOrganize();">
+                <span class="topbar-add-menu-ico"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-shares"></use></svg></span>
+                <span class="topbar-add-menu-copy">
+                  <strong>Organizar biblioteca</strong>
+                  <small>Enlazar y estructurar carpetas multimedia</small>
+                </span>
+              </button>
+              <button type="button" id="btn-media-autosubs" class="topbar-add-menu-item tmdb-only-item" onclick="closeTopbarAddMenu(); if(typeof triggerAutoSubtitles==='function') triggerAutoSubtitles();">
+                <span class="topbar-add-menu-ico"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-copy"></use></svg></span>
+                <span class="topbar-add-menu-copy">
+                  <strong>Auto-Subtítulos</strong>
+                  <small>Buscar y sincronizar subtítulos en español</small>
+                </span>
+              </button>
+              <button type="button" id="btn-media-indexers" class="topbar-add-menu-item tmdb-only-item" onclick="closeTopbarAddMenu(); if(typeof openIndexersModal==='function') openIndexersModal();">
+                <span class="topbar-add-menu-ico"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg></span>
+                <span class="topbar-add-menu-copy">
+                  <strong>Indexadores Torznab…</strong>
+                  <small>Gestionar Prowlarr y rastreadores</small>
+                </span>
+              </button>
+              <button type="button" id="btn-media-clean" class="topbar-add-menu-item is-danger tmdb-only-item" onclick="closeTopbarAddMenu(); if(typeof triggerCleanLibrary==='function') triggerCleanLibrary();">
+                <span class="topbar-add-menu-ico"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-trash"></use></svg></span>
+                <span class="topbar-add-menu-copy">
+                  <strong>Limpiar duplicados y basura</strong>
+                  <small>Purgar archivos huérfanos y redundantes</small>
                 </span>
               </button>
             </div>
@@ -518,19 +638,22 @@
       <div id="media-op-banner" class="media-op-pill">
         <div class="media-op-pill-row">
           <div class="media-op-pill-main">
-            <div id="media-op-icon" class="media-op-pill-icon">⏳</div>
+            <div id="media-op-icon" class="media-op-pill-icon" aria-hidden="true">
+              <svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg>
+            </div>
             <div class="media-op-pill-text">
               <div class="media-op-pill-head">
-                <span id="media-op-title" class="media-op-pill-title">Iniciando operación...</span>
-                <span id="media-op-badge" class="badge" style="background: rgba(59, 130, 246, 0.2); color: #60a5fa; font-size: 0.72rem; border: 1px solid rgba(59, 130, 246, 0.3);">En curso</span>
+                <span id="media-op-title" class="media-op-pill-title">Iniciando operación</span>
+                <span id="media-op-badge" class="badge media-op-badge">En curso</span>
+                <span id="media-op-timer" class="media-op-timer tabular-nums">0 s</span>
               </div>
-              <div id="media-op-desc" class="media-op-pill-desc">Comunicando con el daemon...</div>
+              <div id="media-op-desc" class="media-op-pill-desc">Comunicando con el daemon…</div>
             </div>
           </div>
           <div class="media-op-pill-actions">
             <div id="media-op-sources-chips" class="media-op-sources-chips"></div>
-            <button id="btn-media-op-details" type="button" class="btn btn-sm btn-primary" onclick="openAutoGrabDrawer()" style="display: none; padding: 4px 10px; font-size: 0.75rem;">Ver detalles</button>
-            <button type="button" class="btn btn-sm" onclick="dismissMediaOpBanner()" style="padding: 3px 8px; font-size: 0.8rem;" title="Ocultar">✕</button>
+            <button id="btn-media-op-details" type="button" class="btn btn-sm media-op-details-btn" onclick="openAutoGrabDrawer()" style="display: none;">Ver actividad</button>
+            <button type="button" class="btn btn-sm media-op-close-btn" onclick="dismissMediaOpBanner()" title="Ocultar" aria-label="Ocultar">✕</button>
           </div>
         </div>
         <div class="media-op-pill-track">
@@ -549,10 +672,10 @@
           <button type="button" class="btn btn-sm" onclick="closeAutoGrabDrawer()" style="padding: 4px 10px; font-size: 0.76rem;">Cerrar ✕</button>
         </div>
         <div class="ag-drawer-tabs" role="tablist">
-          <button type="button" id="ag-tab-captured" class="ag-drawer-tab active" onclick="setAutoGrabDrawerTab('captured')">Capturados</button>
-          <button type="button" id="ag-tab-engines" class="ag-drawer-tab" onclick="setAutoGrabDrawerTab('engines')">Motores</button>
-          <button type="button" id="ag-tab-diag" class="ag-drawer-tab" onclick="setAutoGrabDrawerTab('diag')">Descartes</button>
+          <button type="button" id="ag-tab-activity" class="ag-drawer-tab active" onclick="setAutoGrabDrawerTab('activity')">Actividad (0)</button>
+          <button type="button" id="ag-tab-captured" class="ag-drawer-tab" onclick="setAutoGrabDrawerTab('captured')">Capturados (0)</button>
         </div>
+        <div id="ag-drawer-engines-strip" class="ag-engines-strip" style="display: none;"></div>
         <div id="ag-drawer-body" class="ag-drawer-body"></div>
       </aside>
 
@@ -567,6 +690,8 @@
               <span id="live-dl-strip-summary" style="font-size: 0.74rem; color: var(--text-muted); font-family: var(--font-mono);"></span>
             </div>
             <div class="live-dl-strip-actions">
+              <button type="button" class="btn btn-sm live-dl-nav-btn" id="live-dl-prev" onclick="scrollLiveDownloadsRail(-296)" title="Descargas anteriores" aria-label="Descargas anteriores" style="display: none;">‹</button>
+              <button type="button" class="btn btn-sm live-dl-nav-btn" id="live-dl-next" onclick="scrollLiveDownloadsRail(296)" title="Siguientes descargas" aria-label="Siguientes descargas" style="display: none;">›</button>
               <button type="button" class="btn btn-sm" onclick="switchMediaSubView('queue')" style="font-size: 0.72rem; padding: 3px 9px;">Ver Cola →</button>
               <button type="button" class="btn btn-sm" id="btn-toggle-live-strip" onclick="toggleLiveDownloadsStrip()" title="Plegar o desplegar" style="font-size: 0.72rem; padding: 3px 7px;">▾</button>
             </div>
@@ -580,41 +705,25 @@
             <!-- Pestañas rápidas visibles de Filmoteca -->
             <div class="filter-group pill-dock pill-dock--quick" id="media-quick-filters" role="group" aria-label="Filtros rápidos de Filmoteca">
               <button type="button" class="filter-btn active" data-mquick="all" onclick="applyQuickMediaFilter('all')" aria-pressed="true">
+                <svg class="quick-tab-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
                 <span>Todos</span>
                 <span id="count-media-all" class="pill-dock-count">0</span>
               </button>
               <button type="button" class="filter-btn" data-mquick="movie" onclick="applyQuickMediaFilter('movie')" aria-pressed="false">
+                <svg class="quick-tab-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><line x1="7" y1="3" x2="7" y2="21"/><line x1="17" y1="3" x2="17" y2="21"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
                 <span>Películas</span>
                 <span id="count-media-movie" class="pill-dock-count">0</span>
               </button>
               <button type="button" class="filter-btn" data-mquick="tv" onclick="applyQuickMediaFilter('tv')" aria-pressed="false">
+                <svg class="quick-tab-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>
                 <span>Series</span>
                 <span id="count-media-tv" class="pill-dock-count">0</span>
               </button>
               <button type="button" class="filter-btn" data-mquick="downloading" onclick="applyQuickMediaFilter('downloading')" aria-pressed="false">
+                <span class="quick-dl-dot" aria-hidden="true"></span>
                 <span>Descargando</span>
                 <span id="count-media-quick-downloading" class="pill-dock-count">0</span>
               </button>
-            </div>
-
-            <!-- Divisor sutil -->
-            <div style="width: 1px; height: 18px; background: var(--border);"></div>
-
-            <!-- Selector desplegable secundario de estado -->
-            <div class="dl-status-dropdown" id="media-status-dropdown">
-              <button type="button" class="dl-status-trigger" id="media-status-trigger" onclick="toggleMediaStatusDropdown(event)" aria-haspopup="listbox" aria-expanded="false" title="Filtrar por estado específico">
-                <span class="dl-status-dot" id="media-status-dot"></span>
-                <span class="dl-status-label" id="media-status-label">Estado</span>
-                <span class="dl-status-count" id="media-status-count">0</span>
-                <svg class="dl-status-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-              </button>
-              <div class="filter-group dl-status-menu" id="media-status-filters" role="listbox">
-                <button type="button" class="filter-btn active" data-mstatus="all" onclick="filterMediaByStatus('all')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: var(--primary);"></span>Todos los estados</span></button>
-                <button type="button" class="filter-btn" data-mstatus="completed" onclick="filterMediaByStatus('completed')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: #34d399;"></span>En biblioteca</span> <span id="count-media-completed">(0)</span></button>
-                <button type="button" class="filter-btn" data-mstatus="downloading" onclick="filterMediaByStatus('downloading')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: #38bdf8;"></span>Descargando</span> <span id="count-media-downloading">(0)</span></button>
-                <button type="button" class="filter-btn" data-mstatus="wanted" onclick="filterMediaByStatus('wanted')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: #fbbf24;"></span>Buscadas</span> <span id="count-media-wanted">(0)</span></button>
-                <button type="button" class="filter-btn" data-mstatus="unreleased" onclick="filterMediaByStatus('unreleased')"><span class="dl-opt-main"><span class="dl-opt-dot" style="background: #a78bfa;"></span>Por estrenar</span> <span id="count-media-unreleased">(0)</span></button>
-              </div>
             </div>
           </div>
 
@@ -630,44 +739,6 @@
             </div>
             <div style="font-size: 0.78rem; color: var(--text-muted); display: none;" id="media-disk-space-indicator">
               <span id="media-disk-space-text"></span>
-            </div>
-
-            <!-- Menú desplegable compacto de Herramientas (solo icono engranaje) -->
-            <div class="dropdown" style="position: relative;" id="media-tools-dropdown-container">
-              <button type="button" class="btn media-tools-icon-btn" id="btn-media-tools-toggle" aria-label="Herramientas de Filmoteca" title="Herramientas de Filmoteca">
-                <svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-settings"></use></svg>
-              </button>
-              <div id="media-tools-dropdown-menu" style="display: none; position: absolute; top: calc(100% + 6px); right: 0; min-width: 240px; background: var(--glass-elevated); backdrop-filter: blur(22px); border: 1px solid var(--border-specular); border-radius: 12px; box-shadow: 0 16px 36px rgba(0,0,0,0.55); z-index: 55; padding: 6px;">
-                <button class="dropdown-item" id="btn-media-scan" onclick="triggerScanDisk()" style="width: 100%; text-align: left; padding: 8px 10px; background: transparent; border: none; color: var(--text); font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 8px; border-radius: 8px;">
-                  <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg>
-                  <span>Escanear Disco (/Peliculas, /Series)</span>
-                </button>
-                <button class="dropdown-item" id="btn-media-metadata" onclick="triggerRefreshMetadata()" style="width: 100%; text-align: left; padding: 8px 10px; background: transparent; border: none; color: var(--text); font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 8px; border-radius: 8px;">
-                  <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-refresh"></use></svg>
-                  <span>Actualizar Metadatos (TMDB/TV)</span>
-                </button>
-                <button class="dropdown-item" id="btn-media-organize" onclick="triggerOrganize()" style="width: 100%; text-align: left; padding: 8px 10px; background: transparent; border: none; color: var(--text); font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 8px; border-radius: 8px;">
-                  <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-shares"></use></svg>
-                  <span>Organizar Biblioteca</span>
-                </button>
-                <button class="dropdown-item" id="btn-media-clean" onclick="triggerCleanLibrary()" style="width: 100%; text-align: left; padding: 8px 10px; background: transparent; border: none; color: #ef4444; font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 8px; border-radius: 8px;">
-                  <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-trash"></use></svg>
-                  <span>Limpiar Duplicados y Basura</span>
-                </button>
-                <div style="height: 1px; background: var(--border); margin: 4px 0;"></div>
-                <button class="dropdown-item" id="btn-media-autograb" onclick="triggerAutoGrab()" style="width: 100%; text-align: left; padding: 8px 10px; background: transparent; border: none; color: var(--text); font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 8px; border-radius: 8px;">
-                  <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg>
-                  <span>Ejecutar Auto-Grab (Kad+Trackers)</span>
-                </button>
-                <button class="dropdown-item" id="btn-media-autosubs" onclick="triggerAutoSubtitles()" style="width: 100%; text-align: left; padding: 8px 10px; background: transparent; border: none; color: var(--text); font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 8px; border-radius: 8px;">
-                  <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-copy"></use></svg>
-                  <span>Auto-Subtítulos</span>
-                </button>
-                <button class="dropdown-item" id="btn-media-indexers" onclick="openIndexersModal()" style="width: 100%; text-align: left; padding: 8px 10px; background: transparent; border: none; color: var(--text); font-size: 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 8px; border-radius: 8px;">
-                  <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg>
-                  <span>Indexadores Torznab...</span>
-                </button>
-              </div>
             </div>
           </div>
         </div>
@@ -857,12 +928,17 @@
               <span>Tráfico</span>
             </button>
           </div>
-          <div style="display: flex; gap: 6px; align-items: center; flex-shrink: 0; flex-wrap: wrap;">
+          <div class="inspector-actions">
+            <button class="btn btn-sm" id="btn-insp-reask-sources" title="Buscar fuentes ahora en Kad DHT y servidores eD2k">🔍 Buscar fuentes</button>
             <button class="btn btn-sm" id="btn-insp-replace-castilian" title="Descartar esta descarga y buscar otra versión en español de España"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-swap"></use></svg> Otra versión <span class="pc-chip pc-chip--es">ES</span></button>
             <button class="btn btn-sm" id="btn-insp-toggle-pause" title="Pausar o reanudar descarga"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pause"></use></svg> Pausar</button>
             <button class="btn btn-sm" id="btn-insp-remove-list" title="Quitar de la lista de descargas (mantiene el archivo en el disco)"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-trash"></use></svg> Quitar</button>
             <button class="btn btn-sm btn-danger" id="btn-insp-delete-files" title="Eliminar descarga y borrar definitivamente los datos del disco"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-flame-trash"></use></svg> Borrar</button>
-            <button class="btn btn-sm" id="btn-close-inspector" title="Cerrar panel de detalles (Esc)"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-close"></use></svg></button>
+            <button type="button" class="inspector-close-btn" id="btn-close-inspector" title="Cerrar panel de detalles (Esc)" aria-label="Cerrar panel de detalles">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6 18 18M18 6 6 18" />
+              </svg>
+            </button>
           </div>
         </div>
         <div class="inspector-content">
@@ -1110,7 +1186,7 @@
         </div>
 
         <div class="srv-toolbar-right">
-          <button class="btn btn-primary btn-sm" id="btn-connect-fastest"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg> Conectar rápido</button>
+          <button class="btn btn-primary btn-sm" id="btn-connect-fastest" title="Conectar al servidor recomendado (más archivos compartidos y usuarios)"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg> Conectar al recomendado</button>
 
           <div class="filter-group pill-dock pill-dock--labeled" id="servers-view-toggle">
             <button type="button" class="filter-btn active" data-sview="table" onclick="setServersViewMode('table')" title="Vista tabla">Tabla</button>
@@ -1244,7 +1320,7 @@
         </div>
 
         <div class="shares-metrics-actions">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="importNasShares()" title="Importa sin lectura de disco los hashes de known.met del NAS Synology" style="display: inline-flex; align-items: center; gap: 6px;">
+          <button type="button" id="btn-sync-nas-shares" class="btn btn-secondary btn-sm nas-only-ui" data-nas-display="inline-flex" onclick="importNasShares()" title="Importa sin lectura de disco los hashes de known.met del NAS" style="display: none; align-items: center; gap: 6px;">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Sincronizar NAS</span>
           </button>
@@ -3447,6 +3523,7 @@
       </div>
 
       <div id="releases-list-container" style="overflow-y: auto; flex: 1; min-height: 250px;">
+        <div id="releases-summary-bar" style="display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 12px; border-radius: 6px; background: rgba(255,255,255,0.03); border: 1px solid var(--border); font-size: 0.78rem; color: var(--text-muted);"></div>
         <div style="text-align: center; padding: 40px; color: var(--text-muted);" id="releases-loading-msg">
           <div style="font-size: 1.5rem; margin-bottom: 8px;">⏳</div>
           Buscando en enjambres eD2k y trackers...
@@ -4354,12 +4431,13 @@
   <script src="/assets/js/04_actions_and_onboarding.js?v=3"></script>
   <script src="/assets/js/05_local_guide_and_settings.js?v=4"></script>
   <script src="/assets/js/06_updates_notifications_scheduler.js?v=2"></script>
-  <script src="/assets/js/07_media_core.js?v=7"></script>
+  <script src="/assets/js/07_media_core.js?v=8"></script>
   <script src="/assets/js/08_media_servarr_and_subtitles.js?v=3"></script>
   <script src="/assets/js/09_spotlight_and_mcp.js?v=3"></script>
-  <script src="/assets/js/11_shell_and_ux.js?v=1"></script>
+  <script src="/assets/js/11_shell_and_ux.js?v=2"></script>
   <script src="/assets/js/12_video_player_core.js?v=1"></script>
   <script src="/assets/js/13_video_player_ui.js?v=1"></script>
+  <script src="/assets/js/14_system_control.js?v=1"></script>
   <script src="/assets/atmosphere.js?v=5"></script>
 </body>
 </html>

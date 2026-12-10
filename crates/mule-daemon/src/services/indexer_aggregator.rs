@@ -184,7 +184,7 @@ impl IndexerAggregator {
 
     /// Consulta el servidor eD2K conectado (`OP_SEARCHREQUEST` con filtro de vídeo) con caché
     /// y serialización respetando el espaciado mínimo para no activar límites de tasa del servidor.
-    async fn search_ed2k_server(state: &AppState, query: &str) -> Vec<serde_json::Value> {
+    pub(crate) async fn search_ed2k_server(state: &AppState, query: &str) -> Vec<serde_json::Value> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Vec::new();
@@ -319,9 +319,16 @@ impl IndexerAggregator {
 
         let profile_owned = quality_profile.to_string();
 
-        // 2. Preparar la petición Kad DHT (con caché por palabra clave primaria Kad) y peticiones Torznab en paralelo
-        let (_, kad_id) = crate::services::kad::search_keywords::select_best_kad_keyword(query);
-        let kad_key = kad_id.to_hex();
+        // 2. Preparar la petición Kad DHT (con caché por firma de palabras clave Kad) y peticiones Torznab en paralelo
+        let ranked_kad = crate::services::kad::search_keywords::select_ranked_kad_keywords(
+            query,
+            crate::services::kad::search_keywords::MAX_KAD_FALLBACK_KEYWORDS,
+        );
+        let kad_key = ranked_kad
+            .iter()
+            .map(|(_, id)| id.to_hex())
+            .collect::<Vec<_>>()
+            .join("+");
         let cached_kad = {
             let guard = shared_kad_keyword_cache().lock().await;
             guard.get(&kad_key).and_then(|entry| {

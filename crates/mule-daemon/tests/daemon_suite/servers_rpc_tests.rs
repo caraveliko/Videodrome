@@ -245,3 +245,168 @@ async fn test_servers_rpc_workflow() {
         .unwrap();
     assert_eq!(resp.result.unwrap()["total"], 1);
 }
+
+#[tokio::test]
+async fn test_servers_update_from_url_prunes_obsolete_servers() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (state, dir) = rpc_state("servers_prune_token_123");
+    state
+        .network_policy
+        .set_profile(mule_network_policy::NetworkProfile::LocalLab);
+    let mut authenticated = true;
+
+    // 1. Sembrar un servidor antiguo/muerto y otro que seguirá vigente
+    let obsolete = ServerEntry {
+        ip: Ipv4Addr::new(127, 0, 0, 10),
+        port: 4242,
+        name: "Dead Security".to_string(),
+        description: "Old dead server".to_string(),
+        ping: 80,
+        preference: 0,
+        failed_count: 5,
+        dyn_ip: None,
+        version: None,
+        tags: vec![Tag::new_id(
+            mule_format::SN_NAME,
+            mule_format::MetTagValue::String("Dead Security".to_string()),
+        )],
+    };
+    let alive = ServerEntry {
+        ip: Ipv4Addr::new(127, 0, 0, 11),
+        port: 4325,
+        name: "Alive Devils".to_string(),
+        description: "Active server".to_string(),
+        ping: 15,
+        preference: 1,
+        failed_count: 0,
+        dyn_ip: None,
+        version: None,
+        tags: vec![Tag::new_id(
+            mule_format::SN_NAME,
+            mule_format::MetTagValue::String("Alive Devils".to_string()),
+        )],
+    };
+
+    let initial_met = dir.path().join("initial.met");
+    let mut f = File::create(&initial_met).unwrap();
+    ServerMetFile {
+        version: 0xE0,
+        servers: vec![obsolete, alive.clone()],
+    }
+    .write_to(&mut f)
+    .unwrap();
+
+    let import_req = make_req(
+        1,
+        "servers.importMet",
+        Some(json!({ "filePath": initial_met.to_str().unwrap() })),
+    );
+    let resp = handle_request(&state, import_req, &mut authenticated)
+        .await
+        .unwrap();
+    assert!(resp.error.is_none());
+
+    // 2. Servir por loopback un server.met actualizado que solo contiene `Alive Devils`
+    let mut updated_bytes = Vec::new();
+    ServerMetFile {
+        version: 0xE0,
+        servers: vec![alive],
+    }
+    .write_to(&mut updated_bytes)
+    .unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_task = tokio::spawn(async move {
+        if let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                updated_bytes.len()
+            );
+            let _ = sock.write_all(header.as_bytes()).await;
+            let _ = sock.write_all(&updated_bytes).await;
+        }
+    });
+
+    let update_req = make_req(
+        2,
+        "servers.updateFromUrl",
+        Some(json!({ "url": format!("http://127.0.0.1:{}/server.met", addr.port()) })),
+    );
+    let resp = handle_request(&state, update_req, &mut authenticated)
+        .await
+        .unwrap();
+    let _ = server_task.await;
+    assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
+    let result = resp.result.unwrap();
+    assert_eq!(result["prunedCount"], 1);
+
+    let list_req = make_req(3, "servers.list", None);
+    let list_resp = handle_request(&state, list_req, &mut authenticated)
+        .await
+        .unwrap();
+    let servers = list_resp.result.unwrap()["servers"].as_array().unwrap().clone();
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0]["address"], "127.0.0.11:4325");
+}
+
+#[tokio::test]
+async fn test_servers_list_recommends_most_shared_files_and_users() {
+    let (state, _dir) = rpc_state("servers_recommend_token_123");
+    let mut authenticated = true;
+
+    let fast_empty = mule_core::model::Ed2kServer {
+        address: "127.0.0.1:4242".to_string(),
+        ip: "127.0.0.1".to_string(),
+        port: 4242,
+        name: "Fast Empty".to_string(),
+        description: String::new(),
+        ping: 5,
+        preference: 10,
+        failed_count: 0,
+        users: 20,
+        files: 1_000,
+        dyn_ip: None,
+        version: None,
+        filter_status: mule_core::model::ServerFilterStatus::Allowed,
+        last_seen_unix_ms: None,
+        created_at_unix_ms: 0,
+        updated_at_unix_ms: 0,
+    };
+    let big_alive = mule_core::model::Ed2kServer {
+        address: "127.0.0.2:4325".to_string(),
+        ip: "127.0.0.2".to_string(),
+        port: 4325,
+        name: "Big Alive".to_string(),
+        description: String::new(),
+        ping: 45,
+        preference: 0,
+        failed_count: 0,
+        users: 1_800,
+        files: 1_050_000,
+        dyn_ip: None,
+        version: None,
+        filter_status: mule_core::model::ServerFilterStatus::Allowed,
+        last_seen_unix_ms: None,
+        created_at_unix_ms: 0,
+        updated_at_unix_ms: 0,
+    };
+
+    state
+        .downloads
+        .lock()
+        .await
+        .upsert_servers(&[fast_empty, big_alive])
+        .unwrap();
+
+    let list_req = make_req(1, "servers.list", None);
+    let resp = handle_request(&state, list_req, &mut authenticated)
+        .await
+        .unwrap();
+    assert!(resp.error.is_none());
+    let res = resp.result.unwrap();
+    assert_eq!(res["recommendedAddress"], "127.0.0.2:4325");
+}

@@ -58,6 +58,7 @@
       title: 'Filmoteca',
       sub: 'Películas, series y cartelera personal',
       emblem: 'emblem-cinema',
+      icon: 'pc-cinema',
       accent: '#a855f7',
     },
     'media-queue': {
@@ -65,6 +66,7 @@
       title: 'Descargas',
       sub: 'Cola activa eD2k y BitTorrent',
       emblem: 'emblem-downloads',
+      icon: 'pc-downloads',
       accent: '#38bdf8',
     },
     'media-calendar': {
@@ -72,6 +74,7 @@
       title: 'Calendario',
       sub: 'Estrenos y episodios programados',
       emblem: 'emblem-calendar',
+      icon: 'pc-calendar',
       accent: '#f59e0b',
     },
     'tab-settings': {
@@ -79,6 +82,7 @@
       title: 'Opciones',
       sub: 'Almacenamiento, calidad y preferencias',
       emblem: 'emblem-settings',
+      icon: 'pc-settings',
       accent: '#94a3b8',
     },
     'tab-servers': {
@@ -86,6 +90,7 @@
       title: 'Red P2P',
       sub: 'Servidores eD2k, Kademlia DHT y motor híbrido',
       emblem: 'emblem-network',
+      icon: 'pc-network',
       accent: '#34d399',
     },
     'tab-kad': {
@@ -93,6 +98,7 @@
       title: 'Red P2P · Kademlia',
       sub: 'Nodos DHT y estado de cortafuegos',
       emblem: 'emblem-network',
+      icon: 'pc-network',
       accent: '#34d399',
     },
     'tab-shares': {
@@ -100,6 +106,7 @@
       title: 'Compartidos',
       sub: 'Carpetas locales y ficheros publicados',
       emblem: 'emblem-shares',
+      icon: 'pc-shares',
       accent: '#38bdf8',
     },
     'tab-logs': {
@@ -107,6 +114,7 @@
       title: 'Registro del sistema',
       sub: 'Consola en vivo del daemon',
       emblem: 'emblem-logs',
+      icon: 'pc-terminal',
       accent: '#22d3ee',
     },
   };
@@ -177,6 +185,10 @@
     if (metaWrap && meta.accent) {
       metaWrap.style.setProperty('--section-accent', meta.accent);
     }
+    const emblemUseEl = document.getElementById('topbar-view-emblem-use');
+    if (emblemUseEl && meta.icon) {
+      emblemUseEl.setAttribute('href', `/assets/pulse-icons.svg?v=1#${meta.icon}`);
+    }
     if (titleEl) titleEl.textContent = meta.title;
     if (countEl) countEl.textContent = liveMeta.count;
     if (subEl) subEl.textContent = liveMeta.sub;
@@ -209,41 +221,62 @@
   }
   window.syncShellNavigationState = syncShellNavigationState;
 
+  let lastScrollTop = 0;
+  let lastScrollEl = null;
+
   /**
-   * Desplaza suavemente el contenido principal hasta arriba del todo.
+   * Desplaza suavemente el contenedor activo hasta arriba del todo.
    */
   window.scrollContentToTop = function() {
-    const contentEl = document.querySelector('.app-content');
-    if (contentEl) {
-      contentEl.scrollTo({ top: 0, behavior: 'smooth' });
+    const target = (lastScrollEl && lastScrollEl.isConnected && lastScrollEl.scrollTop > 0)
+      ? lastScrollEl
+      : document.querySelector('.app-content');
+    if (target) {
+      target.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
   /**
-   * Sincroniza el encogimiento del encabezado y el botón flotante de subir según el scroll.
+   * Sincroniza el botón flotante de subir arriba y su anillo de progreso durante el scroll.
    */
-  function syncScrollUi() {
+  function syncScrollUi(scrollerEl) {
     const contentEl = document.querySelector('.app-content');
-    const topbar = document.querySelector('.app-topbar');
     const scrollBtn = document.getElementById('btn-scroll-top');
     const ringFg = document.getElementById('scroll-top-ring-fg');
     if (!contentEl) return;
 
-    const top = contentEl.scrollTop || 0;
-    if (topbar) {
-      if (top > 72) {
-        topbar.classList.add('topbar-compact');
-      } else if (top < 24) {
-        topbar.classList.remove('topbar-compact');
+    const activeScroller = (scrollerEl && scrollerEl.isConnected && scrollerEl.scrollHeight > scrollerEl.clientHeight + 2)
+      ? scrollerEl
+      : contentEl;
+    const top = Math.max(0, activeScroller.scrollTop || 0);
+    const maxScroll = Math.max(0, activeScroller.scrollHeight - activeScroller.clientHeight);
+    if (lastScrollEl !== activeScroller) {
+      lastScrollEl = activeScroller;
+    }
+
+    const topbarEl = document.querySelector('.app-topbar');
+    if (topbarEl) {
+      const hasOpenMenu = Boolean(
+        document.querySelector('#topbar-add-split.open') ||
+        document.querySelector('#notif-popover.visible')
+      );
+      const delta = top - lastScrollTop;
+      if (top <= 16 || hasOpenMenu) {
+        topbarEl.classList.remove('topbar-hidden');
+      } else if (top > 72 && delta > 8) {
+        topbarEl.classList.add('topbar-hidden');
+      } else if (delta < -8) {
+        topbarEl.classList.remove('topbar-hidden');
       }
     }
+    lastScrollTop = top;
 
     if (scrollBtn) {
       scrollBtn.classList.toggle('visible', top > 260);
     }
     if (ringFg) {
-      const maxScroll = Math.max(1, contentEl.scrollHeight - contentEl.clientHeight);
-      const ratio = Math.min(1, Math.max(0, top / maxScroll));
+      const safeMax = Math.max(1, maxScroll);
+      const ratio = Math.min(1, Math.max(0, top / safeMax));
       const circ = 113.1;
       ringFg.style.strokeDashoffset = String((circ - circ * ratio).toFixed(2));
     }
@@ -257,8 +290,14 @@
     const contentEl = document.querySelector('.app-content');
     if (contentEl && contentEl.scrollTop > 0) {
       contentEl.scrollTop = 0;
-      syncScrollUi();
     }
+    if (lastScrollEl && lastScrollEl !== contentEl && lastScrollEl.isConnected && lastScrollEl.scrollTop > 0) {
+      lastScrollEl.scrollTop = 0;
+    }
+    lastScrollTop = 0;
+    lastScrollEl = contentEl;
+    document.querySelector('.app-topbar')?.classList.remove('topbar-hidden');
+    syncScrollUi(contentEl);
 
     if (window.isDirectUsageMode() && (target === 'media-library' || target === 'media-calendar')) {
       target = 'media-queue';
@@ -427,6 +466,9 @@
   };
 
   function closeAllShellSheets(except) {
+    if (except !== 'system-ops' && typeof window.closeSystemOpsPopover === 'function') {
+      window.closeSystemOpsPopover();
+    }
     if (except !== 'telemetry') {
       document.getElementById('telemetry-sheet')?.classList.remove('active');
       document.getElementById('telemetry-sheet-backdrop')?.classList.remove('active');
@@ -747,14 +789,19 @@
     const appContentEl = document.querySelector('.app-content');
     if (appContentEl) {
       let scrollRaf = 0;
-      appContentEl.addEventListener('scroll', () => {
+      let pendingTarget = appContentEl;
+      appContentEl.addEventListener('scroll', (ev) => {
+        const t = ev.target;
+        if (t && t.nodeType === 1 && !t.closest('.modal, .context-menu, .popover')) {
+          pendingTarget = t;
+        }
         if (scrollRaf) return;
         scrollRaf = requestAnimationFrame(() => {
           scrollRaf = 0;
-          syncScrollUi();
+          syncScrollUi(pendingTarget);
         });
-      }, { passive: true });
-      syncScrollUi();
+      }, { passive: true, capture: true });
+      syncScrollUi(appContentEl);
     }
 
     document.addEventListener('keydown', (ev) => {

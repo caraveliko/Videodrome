@@ -9,18 +9,37 @@ impl SwarmCoordinator {
     /// cualquier dirección intentada dentro de `SERVER_FAIL_COOLDOWN`) y se reconecta.
     /// Acotado por `SERVER_RECONNECT_INTERVAL` entre intentos.
     pub(super) async fn maybe_reconnect_server(&mut self) {
-        use super::super::types::{SERVER_FAIL_COOLDOWN, SERVER_RECONNECT_INTERVAL};
+        use super::super::types::{
+            SERVER_EARLY_DROP_THRESHOLD, SERVER_FAIL_COOLDOWN, SERVER_RECONNECT_INTERVAL,
+        };
 
         let snap = self.state.server_session.snapshot().await;
         match snap.status {
             ServerConnectionStatus::Connected => {
-                self.last_connected_server = snap.server_address;
+                if self.last_connected_server != snap.server_address {
+                    self.last_connected_server = snap.server_address;
+                    self.last_connected_server_since = Some(Instant::now());
+                }
                 return;
             }
             ServerConnectionStatus::Connecting | ServerConnectionStatus::Disconnecting => {
                 return;
             }
-            ServerConnectionStatus::Disconnected => {}
+            ServerConnectionStatus::Disconnected => {
+                if let (Some(prev_addr), Some(since)) = (
+                    self.last_connected_server.as_ref(),
+                    self.last_connected_server_since.take(),
+                ) {
+                    if since.elapsed() < SERVER_EARLY_DROP_THRESHOLD {
+                        tracing::info!(
+                            "Server failover: {prev_addr} cerró la conexión en {:.1}s (< 30s); aplicando enfriamiento para rotar a otro servidor",
+                            since.elapsed().as_secs_f64()
+                        );
+                        self.server_attempts
+                            .insert(prev_addr.clone(), Instant::now());
+                    }
+                }
+            }
         }
 
         if let Some(last) = self.last_server_reconnect {
@@ -29,9 +48,9 @@ impl SwarmCoordinator {
             }
         }
 
-        // Elegir un servidor habilitado y no bloqueado no intentado recientemente; preferir
-        // un servidor distinto al que acaba de caer.
-        let candidates = {
+        // Elegir un servidor habilitado y no bloqueado no intentado recientemente; priorizar
+        // servidores con menos fallos, vistos recientemente, mayor preferencia y menor ping.
+        let mut candidates = {
             let dl_guard = self.state.downloads.lock().await;
             dl_guard
                 .list_servers()
@@ -45,21 +64,35 @@ impl SwarmCoordinator {
                             .get(&s.address)
                             .is_none_or(|t| t.elapsed() >= SERVER_FAIL_COOLDOWN)
                 })
-                .map(|s| (s.address, s.name, s.preference))
                 .collect::<Vec<_>>()
         };
         if candidates.is_empty() {
             return;
         }
 
+        candidates.sort_by(|a, b| {
+            let a_ping = if a.ping == 0 { u32::MAX } else { a.ping };
+            let b_ping = if b.ping == 0 { u32::MAX } else { b.ping };
+            a.failed_count
+                .cmp(&b.failed_count)
+                .then_with(|| {
+                    b.last_seen_unix_ms
+                        .unwrap_or(0)
+                        .cmp(&a.last_seen_unix_ms.unwrap_or(0))
+                })
+                .then_with(|| b.preference.cmp(&a.preference))
+                .then_with(|| a_ping.cmp(&b_ping))
+        });
+
         let pick = candidates
             .iter()
-            .filter(|(addr, _, _)| Some(addr) != self.last_connected_server.as_ref())
-            .max_by_key(|(_, _, pref)| *pref)
-            .or_else(|| candidates.iter().max_by_key(|(_, _, pref)| *pref));
-        let Some((address, name, _)) = pick else {
+            .find(|s| Some(&s.address) != self.last_connected_server.as_ref())
+            .or_else(|| candidates.first());
+        let Some(chosen) = pick else {
             return;
         };
+        let address = chosen.address.clone();
+        let name = chosen.name.clone();
 
         let addr: SocketAddr = match address.parse() {
             Ok(a) => a,

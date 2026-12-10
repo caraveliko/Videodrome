@@ -213,6 +213,21 @@ impl ServerUdpService {
                                     tracing::info!(
                                         "Server UDP: GlobServStatRes from {server} (users={users}, files={files}, udp_flags=0x{udp_flags:08X}, obf_tcp={tcp_obfuscation_port}, obf_udp={udp_obfuscation_port})"
                                     , server = log_server_addr(peer_addr));
+                                    if let Some(tcp_port) = peer_addr.port().checked_sub(4) {
+                                        let dl_opt = downloads_arc
+                                            .read()
+                                            .unwrap_or_else(|p| p.into_inner())
+                                            .clone();
+                                        if let Some(dl_service) = dl_opt {
+                                            let tcp_addr = format!("{}:{tcp_port}", peer_addr.ip());
+                                            let dl_guard = dl_service.lock().await;
+                                            let _ = dl_guard.update_server_stats(
+                                                &tcp_addr,
+                                                u64::from(users),
+                                                u64::from(files),
+                                            );
+                                        }
+                                    }
                                     // eMule UDPSocket.cpp:418-437 — tras una
                                     // respuesta de estadísticas, solicitar la descripción
                                     // del servidor mientras el recuento < 2 (el
@@ -784,6 +799,8 @@ mod tests {
             ping: 0,
             preference: 0,
             failed_count: 0,
+            users: 0,
+            files: 0,
             dyn_ip: None,
             version: None,
             filter_status: mule_core::model::ServerFilterStatus::Allowed,

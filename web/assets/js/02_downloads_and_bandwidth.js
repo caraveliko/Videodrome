@@ -732,6 +732,7 @@ async function refreshDownloads() {
     const res = await client.call('downloads.list');
     const list = res.downloads || [];
     cachedDownloads = list;
+    window.cachedHybridReportsByHash = window.cachedHybridReportsByHash || {};
 
     // Conteo para los botones de filtro
     let countDownloading = 0, countQueued = 0, countPaused = 0, countCompleted = 0, countCompleting = 0;
@@ -835,8 +836,29 @@ async function refreshDownloads() {
     document.getElementById('global-down').textContent = formatSpeed(totalDown);
     document.getElementById('global-up').textContent = formatSpeed(totalUp);
     updateSparklines(totalDown, totalUp);
-    document.getElementById('downloads-summary').innerHTML =
-      `<span style="color:#38bdf8; font-weight:600;">${countDownloading} descargando</span> | <span style="color:#cbd5e1;">${countQueued} en cola</span> | <span style="color:#34d399;">${countCompleted} completadas</span> (${totalSources} fuentes)`;
+    const summaryEl = document.getElementById('downloads-summary');
+    if (summaryEl) {
+      if (list.length === 0) {
+        summaryEl.innerHTML = '<span class="dl-stat-chip is-empty">Sin descargas activas</span>';
+      } else if (totalSources > 0) {
+        summaryEl.innerHTML = `<span class="dl-stat-chip is-sources" title="Total de fuentes conectadas o conocidas">${totalSources} fuentes</span>`;
+      } else {
+        summaryEl.innerHTML = '';
+      }
+    }
+
+    if (countBt > 0) {
+      try {
+        const hRes = await client.call('downloads.hybridAlternatives');
+        const map = {};
+        (hRes && hRes.reports ? hRes.reports : []).forEach((rep) => {
+          if (rep && rep.infoHash) map[String(rep.infoHash).toLowerCase()] = rep;
+        });
+        window.cachedHybridReportsByHash = map;
+      } catch (err) {
+        console.debug('Error al consultar alternativas híbridas:', err);
+      }
+    }
 
     renderDownloadsTable();
     renderLiveDownloadsStrip(cachedDownloads);
@@ -965,7 +987,7 @@ function getDownloadCompletionStageMeta(dl) {
         stepIndex: 3,
         badgeHtml: '<span class="badge badge-completing">🕒 En cola de copia</span>',
         pipelineTitle: 'Paso 3/4 · En cola de copia',
-        pipelineSub: 'Esperando turno FIFO para escribir en destino / NAS',
+        pipelineSub: `Esperando turno FIFO para escribir en ${typeof window.getStorageDestinationLabel === 'function' ? window.getStorageDestinationLabel() : 'destino'}`,
         progressPct: 0
       };
     case 'copying': {
@@ -1005,23 +1027,28 @@ function getDownloadCompletionStageMeta(dl) {
   }
 }
 
-function renderDownloadStagePipeline(stageMeta) {
+/**
+ * Determina si una descarga corresponde a una serie o a una película para su distinción visual.
+ */
+function resolveDownloadMediaKind(category, matchedMedia, epInfo) {
+  if (epInfo && (epInfo.season || epInfo.episode)) return 'series';
+  const mediaType = String(matchedMedia?.mediaType || matchedMedia?.media_type || matchedMedia?.kind || '').toLowerCase();
+  if (mediaType === 'tv' || mediaType === 'series' || mediaType === 'episode') return 'series';
+  if (mediaType === 'movie' || mediaType === 'film') return 'movie';
+  const catLower = String(category || '').trim().toLowerCase();
+  if (catLower === 'tv' || catLower === 'series' || catLower === 'show') return 'series';
+  if (catLower === 'movies' || catLower === 'movie' || catLower === 'film' || catLower === 'peliculas') return 'movie';
+  return '';
+}
+
+/**
+ * Construye el texto informativo (tooltip) para la barra de post-procesado.
+ */
+function formatDownloadStageTooltip(stageMeta) {
   if (!stageMeta || !stageMeta.active) return '';
-  const stepNames = ['Verificar', 'Reconstruir', 'Copiar al NAS', 'Organizar'];
-  const currentIdx = Math.min(4, Math.max(1, Number(stageMeta.stepIndex) || 1));
-  const segs = stepNames.map((name, i) => {
-    const idx = i + 1;
-    const cls = idx < currentIdx ? 'is-done' : (idx === currentIdx ? 'is-current' : '');
-    return `<span class="dl-stage-seg ${cls}" title="${idx}. ${name}"></span>`;
-  }).join('');
-  const activeLabel = stepNames[currentIdx - 1] || 'Finalizando';
-  return `
-    <div class="dl-stage-pipeline dl-stage-mini" title="${escapeHtml(stageMeta.pipelineSub || activeLabel)}">
-      <div class="dl-stage-segs">${segs}</div>
-      <span class="dl-stage-mini-label">${activeLabel}…</span>
-      <span class="dl-stage-mini-step">${currentIdx}/4</span>
-    </div>
-  `;
+  return stageMeta.pipelineSub
+    ? `${stageMeta.pipelineTitle} — ${stageMeta.pipelineSub}`
+    : (stageMeta.pipelineTitle || 'Finalizando');
 }
 
 function getDownloadStatusBadge(statusLower, isComplete, isTransferringToNas, stageMeta) {
@@ -1217,7 +1244,7 @@ function renderDownloadsTable() {
       const cb = row.querySelector('.row-checkbox');
       if (cb && cb.checked !== isChecked) cb.checked = isChecked;
 
-      // Celda 1: Barra de progreso, cinta de partes y pipeline de etapas
+      // Celda 1: Barra de progreso y cinta de partes
       const nameCell = row.children[1];
       const pRibbon = row.querySelector('.part-ribbon');
       if (pRibbon) {
@@ -1234,35 +1261,31 @@ function renderDownloadsTable() {
         if (pBg) pBg.remove();
       } else if (isPostProcessing) {
         const barPct = stageMeta.key === 'copying' ? stageMeta.progressPct : 100;
+        const stageTitle = formatDownloadStageTooltip(stageMeta);
         if (!pFill && nameCell) {
           const bgDiv = document.createElement('div');
           bgDiv.className = 'progress-bar-bg completing-bg';
+          bgDiv.title = stageTitle;
           bgDiv.innerHTML = `<div class="progress-bar-fill completing" style="width: ${barPct}%"></div>`;
           nameCell.appendChild(bgDiv);
         } else if (pFill) {
           pFill.style.width = `${barPct}%`;
           if (!pFill.classList.contains('completing')) pFill.className = 'progress-bar-fill completing';
-          if (pFill.parentElement && !pFill.parentElement.classList.contains('completing-bg')) {
-            pFill.parentElement.classList.add('completing-bg');
+          if (pFill.parentElement) {
+            if (!pFill.parentElement.classList.contains('completing-bg')) {
+              pFill.parentElement.classList.add('completing-bg');
+            }
+            if (pFill.parentElement.title !== stageTitle) {
+              pFill.parentElement.title = stageTitle;
+            }
           }
         }
       } else if (pFill) {
         pFill.style.width = `${progress}%`;
         const fillClass = `progress-bar-fill ${statusLower === 'paused' ? 'paused' : ''}`;
         if (pFill.className !== fillClass) pFill.className = fillClass;
-      }
-
-      if (nameCell) {
-        const existingPipe = nameCell.querySelector('.dl-stage-pipeline');
-        if (isPostProcessing) {
-          const pipeHtml = renderDownloadStagePipeline(stageMeta);
-          if (existingPipe) {
-            existingPipe.outerHTML = pipeHtml;
-          } else {
-            nameCell.insertAdjacentHTML('beforeend', pipeHtml);
-          }
-        } else if (existingPipe) {
-          existingPipe.remove();
+        if (pFill.parentElement && pFill.parentElement.title) {
+          pFill.parentElement.removeAttribute('title');
         }
       }
 
@@ -1285,10 +1308,10 @@ function renderDownloadsTable() {
         if (row.children[4].textContent !== speedText) row.children[4].textContent = speedText;
       }
 
-      // Celda 5: Fuentes
+      // Celda 5: Fuentes + indicador de partes faltantes (disponibilidad 0)
       if (row.children[5]) {
-        const srcText = String(sourceCount);
-        if (row.children[5].textContent !== srcText) row.children[5].textContent = srcText;
+        const nextSrcHtml = formatSourcesCellHtml(sourceCount, dl, isComplete);
+        if (row.children[5].innerHTML !== nextSrcHtml) row.children[5].innerHTML = nextSrcHtml;
       }
 
       // Celda 6: Prioridad
@@ -1340,7 +1363,6 @@ function renderDownloadsTable() {
 
     // Categoría con estilo outline sutil
     const category = dl.categoryId || dl.category_id || item.categoryId;
-    const categoryBadge = category ? `<span class="badge-category-outline">${category}</span>` : '';
 
     const statusLower = (dl.status || '').toLowerCase();
     const isTransferringToNas = statusLower === 'completing' || isPostProcessing;
@@ -1351,11 +1373,11 @@ function renderDownloadsTable() {
     if (!isComplete) {
       if (isPostProcessing) {
         const barPct = stageMeta.key === 'copying' ? stageMeta.progressPct : 100;
+        const stageTitle = formatDownloadStageTooltip(stageMeta);
         progressBarHtml = `
-          <div class="progress-bar-bg completing-bg">
+          <div class="progress-bar-bg completing-bg" title="${escapeHtml(stageTitle)}">
             <div class="progress-bar-fill completing" style="width: ${barPct}%"></div>
           </div>
-          ${renderDownloadStagePipeline(stageMeta)}
         `;
       } else if (dl.parts && dl.parts.length > 0) {
         progressBarHtml = `<div class="part-ribbon" title="${progress}% completado">${buildPartRibbonSegments(dl.parts)}</div>`;
@@ -1379,6 +1401,12 @@ function renderDownloadsTable() {
       : { season: null, episode: null, label: '' };
     const epTag = epInfo.label ? ` · ${epInfo.label}` : '';
     const humanTitle = matchedMedia ? `${matchedMedia.title || displayName}${epTag}` : displayName;
+    const mediaKind = resolveDownloadMediaKind(category, matchedMedia, epInfo);
+    const kindClass = mediaKind ? ` is-${mediaKind}` : '';
+    const categoryBadge = category ? `<span class="badge-category-outline${kindClass}">${category}</span>` : '';
+    const kindWatermarkHtml = mediaKind
+      ? `<span class="dl-row-kind-watermark${kindClass}" aria-hidden="true"><svg class="pc-ico" width="50" height="50"><use href="/assets/pulse-icons.svg?v=1#${mediaKind === 'series' ? 'pc-tv' : 'pc-cinema'}"></use></svg></span>`
+      : '';
     const posterSrc = typeof window.resolveDownloadPosterUrl === 'function'
       ? window.resolveDownloadPosterUrl(matchedMedia, epInfo.season)
       : (matchedMedia ? (matchedMedia.posterPath || matchedMedia.posterUrl || '/assets/poster-fallback.svg') : '/assets/poster-fallback.svg');
@@ -1395,13 +1423,22 @@ function renderDownloadsTable() {
       partMapHtml += '</div>';
     }
 
+    const hybridReport = isTorrent ? (window.cachedHybridReportsByHash || {})[(hash || '').toLowerCase()] : null;
+    const hybridAlt = (!isComplete && hybridReport && Array.isArray(hybridReport.alternatives) && !hybridReport.promotedDownloadId)
+      ? hybridReport.alternatives[0]
+      : null;
+    const hybridBtnHtml = hybridAlt
+      ? `<button type="button" class="btn btn-sm" onclick="event.stopPropagation(); promoteHybridAlternative(${JSON.stringify(hash)}, ${JSON.stringify(hybridAlt.ed2kLink)})" title="Alternativa en ${hybridAlt.origin}: ${hybridAlt.fileName} (${hybridAlt.sourceCount} fuentes)">⚡ eD2K (${hybridAlt.sourceCount})</button>`
+      : '';
+
     html += `
       <tr data-id="${id}" class="clickable-row ${isSelected ? 'selected-row' : ''}" onclick="selectDownload('${id}')" ${isComplete ? `ondblclick="window.openPulseVideoPlayer && window.openPulseVideoPlayer({ source: 'download', id: '${id}', title: ${JSON.stringify(humanTitle)}, subtitle: ${JSON.stringify(displayName)} })"` : ''} oncontextmenu="handleRowContextMenu(event, '${id}')">
         <td class="dl-cell-select" style="text-align: center;" onclick="event.stopPropagation();">
           <input type="checkbox" class="row-checkbox" data-id="${id}" ${isChecked ? 'checked' : ''} onchange="toggleRowSelection('${id}', this.checked)">
         </td>
-        <td class="dl-cell-name hover-tip-cell" data-tip-type="name" data-id="${id}" data-label="Archivo">
+        <td class="dl-cell-name" data-id="${id}" data-label="Archivo">
           <div class="dl-row-main-wrap">
+            ${kindWatermarkHtml}
             <div class="dl-poster-wrap">
               <img class="dl-row-poster" src="${posterSrc}" ${mediaIdAttr} ${seasonAttr} alt="" width="36" height="54" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/assets/poster-fallback.svg';">
               ${posterStatusIcon}
@@ -1411,8 +1448,8 @@ function renderDownloadsTable() {
                 ${protocolIcon}
                 ${categoryBadge}
                 <div class="dl-row-title" style="font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${humanTitle}</div>
+                ${hybridBtnHtml}
                 ${(isComplete && typeof window.isDirectUsageMode === 'function' && window.isDirectUsageMode()) ? `<button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); window.openPulseVideoPlayer && window.openPulseVideoPlayer({ source: 'download', id: '${id}', title: ${JSON.stringify(humanTitle)}, subtitle: ${JSON.stringify(displayName)} })" title="Reproducir vídeo">▶ Reproducir</button>` : ''}
-                <button type="button" class="btn btn-sm dl-row-menu-btn" onclick="event.stopPropagation(); handleRowContextMenu(event, '${id}')" aria-label="Acciones de descarga" title="Más acciones">⋮</button>
               </div>
               ${matchedMedia ? `<div class="dl-row-subtitle">${displayName}</div>` : ''}
               <div class="dl-hash-muted" style="font-size: 0.72rem; color: var(--text-muted); font-family: monospace;">${hash}</div>
@@ -1421,16 +1458,16 @@ function renderDownloadsTable() {
             </div>
           </div>
         </td>
-        <td class="dl-cell-size hover-tip-cell tabular-nums" data-tip-type="progress" data-id="${id}" data-label="Tamaño">
+        <td class="dl-cell-size tabular-nums" data-id="${id}" data-label="Tamaño">
           <div><strong>${formatBytes(transferred)}</strong></div>
           <div style="font-size: 0.75rem; color: var(--text-muted);">${formatBytes(total)}</div>
         </td>
-        <td class="dl-cell-progress hover-tip-cell tabular-nums" data-tip-type="progress" data-id="${id}" data-label="Progreso">
+        <td class="dl-cell-progress tabular-nums" data-id="${id}" data-label="Progreso">
           <strong style="color: ${isComplete ? '#34d399' : '#fff'};">${progress}%</strong>
         </td>
-        <td class="dl-cell-speed speed-down hover-tip-cell tabular-nums" data-tip-type="speed" data-id="${id}" data-label="Velocidad">${speed > 0 ? formatSpeed(speed) : '-'}</td>
-        <td class="dl-cell-sources hover-tip-cell tabular-nums" data-tip-type="sources" data-id="${id}" data-label="Fuentes">${sourceCount}</td>
-        <td class="dl-cell-priority hover-tip-cell" data-tip-type="priority" data-id="${id}" data-label="Prioridad"><span style="font-size: 0.8rem; text-transform: capitalize;">${dl.priority || 'Auto'}</span></td>
+        <td class="dl-cell-speed speed-down tabular-nums" data-id="${id}" data-label="Velocidad">${speed > 0 ? formatSpeed(speed) : '-'}</td>
+        <td class="dl-cell-sources tabular-nums" data-id="${id}" data-label="Fuentes">${formatSourcesCellHtml(sourceCount, dl, isComplete)}</td>
+        <td class="dl-cell-priority" data-id="${id}" data-label="Prioridad"><span style="font-size: 0.8rem; text-transform: capitalize;">${dl.priority || 'Auto'}</span></td>
       </tr>
     `;
   });
@@ -1441,29 +1478,20 @@ function renderDownloadsTable() {
   }
 }
 
+function formatSourcesCellHtml(sourceCount, dl, isComplete) {
+  const missing = Number(dl.missingPartsCount ?? dl.missing_parts_count ?? 0);
+  if (!isComplete && sourceCount > 0 && missing > 0 && dl.protocol !== 'torrent') {
+    return `${sourceCount} <span class="badge badge-tone-warn" style="margin-left:4px; font-size:0.68rem;" title="Enjambre incompleto: faltan ${missing} parte(s) con disponibilidad 0 entre las fuentes conocidas">⚠️ -${missing}p</span>`;
+  }
+  return String(sourceCount);
+}
+
 // === SISTEMA DE TOOLTIPS INTELIGENTES (HOVER CARDS) ===
 let hoverTipTimer = null;
 const tooltipCard = document.getElementById('smart-tooltip-card');
-
-function formatEtaDetail(seconds, speed, remaining) {
-  if (seconds && seconds > 0) {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = seconds % 60;
-    return h > 0 ? `${h}h ${m}m ${s}s` : `${m}m ${s}s`;
-  }
-  if (speed > 0 && remaining > 0) {
-    const s = Math.floor(remaining / speed);
-    const h = Math.floor(s / 3600);
-    const m = Math.floor((s % 3600) / 60);
-    return h > 0 ? `${h}h ${m}m` : `${m}m`;
-  }
-  return 'Calculando...';
-}
-
 let activeTooltipTarget = null;
 
-function showSmartTooltip(targetEl, type, id) {
+function showSmartTooltip(targetEl, type) {
   if (!tooltipCard || !targetEl || !targetEl.isConnected) return;
   activeTooltipTarget = targetEl;
 
@@ -1533,253 +1561,8 @@ function showSmartTooltip(targetEl, type, id) {
       </div>
     `;
   } else {
-    const item = cachedDownloads.find(d => {
-      const dl = d.snapshot || d;
-      return (dl.id || d.id) === id;
-    });
-    if (!item) return;
-
-    const dl = item.snapshot || item;
-    const rawName = dl.fileName || dl.file_name || 'Archivo';
-    const hash = dl.ed2kHash || dl.ed2k_hash || '';
-    const total = dl.totalBytes || dl.total_bytes || 0;
-    const transferred = dl.receivedBytes || dl.received_bytes || 0;
-    const remaining = Math.max(0, total - transferred);
-    const progress = total > 0 ? ((transferred / total) * 100).toFixed(1) : (dl.progress ? (dl.progress * 100).toFixed(1) : '0.0');
-    const stageMeta = getDownloadCompletionStageMeta(dl);
-    const isComplete = !stageMeta.active && (parseFloat(progress) >= 100.0 || (dl.status || '').toLowerCase() === 'completed');
-    const speed = dl.downloadRateBps || dl.download_rate_bps || 0;
-    const sourceCount = dl.sourceCount || dl.source_count || 0;
-    const statusLower = (dl.status || '').toLowerCase();
-    const isTransferringToNas = statusLower === 'completing' || stageMeta.active;
-    const isQueuedForNas = stageMeta.key === 'queued_copy' || (isTransferringToNas && (dl.nasCopyActive === false || dl.nas_copy_active === false));
-    const isTorrent = rawName.startsWith('⚡ [Torrent]') || (hash.length === 40 && !item.ed2kHash);
-    const displayName = fixMojibake(isTorrent ? rawName.replace(/^⚡ \[Torrent\]\s*/, '') : rawName);
-    const category = dl.categoryId || dl.category_id || 'Sin categoría';
-
-    switch (type) {
-      case 'status':
-        if (stageMeta.active) {
-          if (stageMeta.key === 'verifying_hashes') {
-            html = `
-              <div class="stt-header" style="color: #c084fc;">🔍 ${escapeHtml(stageMeta.pipelineTitle)}</div>
-              <div class="stt-desc">${escapeHtml(stageMeta.pipelineSub)}. Si alguna parte estuviera corrupta, se reintentará automáticamente antes de reconstruir.</div>
-            `;
-          } else if (stageMeta.key === 'reconstructing') {
-            html = `
-              <div class="stt-header" style="color: #38bdf8;">⚙️ ${escapeHtml(stageMeta.pipelineTitle)}</div>
-              <div class="stt-desc">${escapeHtml(stageMeta.pipelineSub)} antes de iniciar la copia al almacenamiento definitivo.</div>
-            `;
-          } else if (stageMeta.key === 'organizing') {
-            html = `
-              <div class="stt-header" style="color: #34d399;">🎬 ${escapeHtml(stageMeta.pipelineTitle)}</div>
-              <div class="stt-desc">${escapeHtml(stageMeta.pipelineSub)}.</div>
-            `;
-          } else if (isQueuedForNas) {
-            html = `
-              <div class="stt-header" style="color: #fbbf24;">🕒 En Cola de Guardado NAS (Esperando Turno)</div>
-              <div class="stt-desc">Descarga completada y verificada al 100%. Para no saturar los discos ni la CPU del Synology DS212j, el gestor transfiere los archivos al NAS de uno en uno en cola FIFO secuencial.</div>
-              <div class="stt-grid">
-                <span class="stt-lbl">Ubicación actual:</span><span class="stt-val">SSD Local rápido (/tmp/staging)</span>
-                <span class="stt-lbl">Destino NAS:</span><span class="stt-val">Carpeta de destino configurada</span>
-                <span class="stt-lbl">Política I/O:</span><span class="stt-val">FIFO secuencial (1 copia a la vez)</span>
-                <span class="stt-lbl">Turno:</span><span class="stt-val" style="color: #38bdf8;">Iniciará al terminar la transferencia actual</span>
-              </div>
-            `;
-          } else {
-            html = `
-              <div class="stt-header" style="color: #f59e0b;">⏳ Copiando a NAS (Transferencia NFS Activa)</div>
-              <div class="stt-desc">Descarga completada y verificada al 100%. Transfiriendo archivo final al volumen del Synology DS212j a velocidad segura de ~8 MB/s.</div>
-              <div class="stt-grid">
-                <span class="stt-lbl">Destino NFS:</span><span class="stt-val">Carpeta de destino configurada</span>
-                <span class="stt-lbl">Protocolo:</span><span class="stt-val">NFSv3 secuencial (seguro)</span>
-                <span class="stt-lbl">Protección:</span><span class="stt-val">~8 MB/s (CPU Marvell Kirkwood)</span>
-                <span class="stt-lbl">Estado slot:</span><span class="stt-val" style="color: #22c55e;">Ocupando slot exclusivo de escritura NAS</span>
-              </div>
-            `;
-          }
-        } else if (statusLower === 'completed' || isComplete) {
-        html = `
-          <div class="stt-header" style="color: #22c55e;">🟢 Guardado en NAS (Completado)</div>
-          <div class="stt-desc">Archivo completamente transferido, verificado y listo en el almacenamiento del NAS.</div>
-          <div class="stt-grid">
-            <span class="stt-lbl">Tamaño final:</span><span class="stt-val">${formatBytes(total)} (${total.toLocaleString()} B)</span>
-            <span class="stt-lbl">Ubicación:</span><span class="stt-val">/volume1/incoming</span>
-            <span class="stt-lbl">Hash eD2K:</span><span class="stt-val">${hash || '-'}</span>
-            <span class="stt-lbl">Disponibilidad:</span><span class="stt-val" style="color: #22c55e;">Compartiendo en red local</span>
-          </div>
-        `;
-      } else if (statusLower === 'downloading') {
-        html = `
-          <div class="stt-header" style="color: #38bdf8;">⚡ Descarga Activa (Ranura Inteligente)</div>
-          <div class="stt-desc">Esta descarga ocupa una de las 4 ranuras activas permitidas. Transfiriendo bloques a alta velocidad.</div>
-          <div class="stt-grid">
-            <span class="stt-lbl">Velocidad:</span><span class="stt-val" style="color: #38bdf8; font-weight:700;">${formatSpeed(speed)}</span>
-            <span class="stt-lbl">Fuentes activas:</span><span class="stt-val">${sourceCount} conectadas</span>
-            <span class="stt-lbl">Progreso:</span><span class="stt-val">${progress}% (${formatBytes(transferred)})</span>
-            <span class="stt-lbl">Tiempo restante:</span><span class="stt-val">${formatEtaDetail(dl.etaSeconds, speed, remaining)}</span>
-            <span class="stt-lbl">Prioridad:</span><span class="stt-val">${dl.priority || 'Normal'}</span>
-          </div>
-        `;
-      } else if (statusLower === 'queued') {
-        html = `
-          <div class="stt-header" style="color: #94a3b8;">🕒 En Cola Inteligente (Esperando Ranura)</div>
-          <div class="stt-desc">En espera activa. Para no saturar el ancho de banda ni la CPU del Synology DS212j, el gestor inteligente limita a 4 descargas activas simultáneas.</div>
-          <div class="stt-grid">
-            <span class="stt-lbl">Prioridad:</span><span class="stt-val" style="color: #f1f5f9;">${dl.priority || 'Normal'}</span>
-            <span class="stt-lbl">Fuentes en DB:</span><span class="stt-val">${sourceCount} fuentes descubiertas</span>
-            <span class="stt-lbl">Progreso actual:</span><span class="stt-val">${progress}%</span>
-            <span class="stt-lbl">Activación:</span><span class="stt-val" style="color: #38bdf8;">Automática al liberar ranura</span>
-          </div>
-        `;
-      } else if (statusLower === 'waiting_for_sources' || statusLower === 'waitingforsources') {
-        html = `
-          <div class="stt-header" style="color: #7dd3fc;">🔍 Buscando Fuentes</div>
-          <div class="stt-desc">Ranura activa asignada. Consultando servidores eD2K y nodos Kademlia para conectar pares viables.</div>
-          <div class="stt-grid">
-            <span class="stt-lbl">Fuentes conocidas:</span><span class="stt-val">${sourceCount}</span>
-            <span class="stt-lbl">Canales de búsqueda:</span><span class="stt-val">eD2K TCP/UDP + Kad DHT</span>
-            <span class="stt-lbl">Prioridad:</span><span class="stt-val">${dl.priority || 'Auto'}</span>
-          </div>
-        `;
-      } else if (statusLower === 'verifying') {
-        html = `
-          <div class="stt-header" style="color: #c084fc;">🔍 Verificando Integridad (MD4/AICH)</div>
-          <div class="stt-desc">Comprobando árbol de hashes y sumas de verificación de todas las partes antes de la copia al NAS.</div>
-        `;
-      } else if (statusLower === 'paused') {
-        html = `
-          <div class="stt-header" style="color: #d29922;">⏸ En Pausa</div>
-          <div class="stt-desc">La descarga ha sido pausada manualmente por el usuario. No consume ranuras de la cola ni ancho de banda.</div>
-        `;
-      }
-      break;
-
-    case 'name': {
-      const matched = typeof window.findMatchingMediaForDownload === 'function'
-        ? window.findMatchingMediaForDownload(displayName, dl.targetPath || dl.target_path || '')
-        : null;
-      const epInfo = typeof window.extractSeasonEpisodeInfo === 'function'
-        ? window.extractSeasonEpisodeInfo(displayName)
-        : { season: null, episode: null, label: '' };
-      const posterUrl = typeof window.resolveDownloadPosterUrl === 'function'
-        ? window.resolveDownloadPosterUrl(matched, epInfo.season)
-        : (matched ? (matched.posterPath || matched.posterUrl || '/assets/poster-fallback.svg') : '/assets/poster-fallback.svg');
-      const cardTitle = matched
-        ? `${matched.title || displayName}${epInfo.label ? ` · ${epInfo.label}` : ''}`
-        : displayName;
-
-      const pills = [`<span class="pc-chip pc-chip--proto">${isTorrent ? 'BitTorrent' : 'eD2k'}</span>`];
-      const qualMatch = displayName.match(/\b(2160p|4K|1080p|720p)\b/i);
-      if (qualMatch) {
-        const q = qualMatch[1].toUpperCase();
-        const qCls = (q === '2160P' || q === '4K') ? 'pc-chip--4k' : 'pc-chip--hd';
-        pills.push(`<span class="pc-chip ${qCls}">${q}</span>`);
-      }
-      const codecMatch = displayName.match(/\b(H\.?265|HEVC|x265|H\.?264|x264|AV1)\b/i);
-      if (codecMatch) pills.push(`<span class="pc-chip">${codecMatch[1].toUpperCase()}</span>`);
-      if (/\b(castellano|spa|esp|es)\b/i.test(displayName)) pills.push('<span class="pc-chip pc-chip--es">ES</span>');
-
-      const shortHash = hash ? (hash.length > 16 ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : hash) : '—';
-      const pctNum = Math.min(100, Math.max(0, Number.parseFloat(progress) || 0));
-
-      html = `
-        <div class="stt-media-head">
-          <img class="stt-media-poster" src="${posterUrl}" alt="">
-          <div class="stt-media-info">
-            <div class="stt-media-title">${escapeHtml(cardTitle)}</div>
-            <div class="stt-pills-row">${pills.join('')}</div>
-          </div>
-        </div>
-        <div class="stt-progress-box">
-          <div class="stt-progress-meta">
-            <span class="stt-progress-pct">${progress}%</span>
-            <span class="stt-progress-bytes">${formatBytes(transferred)} / ${formatBytes(total)}</span>
-          </div>
-          <div class="stt-progress-track">
-            <div class="stt-progress-fill" style="width: ${pctNum}%;"></div>
-          </div>
-        </div>
-        <div class="stt-kpi-row">
-          <div class="stt-kpi">
-            <span class="stt-kpi-lbl">Velocidad</span>
-            <span class="stt-kpi-val" style="color: var(--download-color);">${speed > 0 ? formatSpeed(speed) : '—'}</span>
-          </div>
-          <div class="stt-kpi">
-            <span class="stt-kpi-lbl">Restante</span>
-            <span class="stt-kpi-val">${formatEtaDetail(dl.etaSeconds, speed, remaining)}</span>
-          </div>
-          <div class="stt-kpi">
-            <span class="stt-kpi-lbl">Fuentes</span>
-            <span class="stt-kpi-val">${sourceCount}</span>
-          </div>
-        </div>
-        <div class="stt-file-foot">
-          <span class="stt-file-foot-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</span>
-          <span>${shortHash}</span>
-        </div>
-      `;
-      break;
-    }
-
-    case 'progress':
-      const parts = dl.parts || [];
-      const verifiedParts = parts.filter(p => p.state === 'completed' || p.state === 'verified').length;
-      html = `
-        <div class="stt-header" style="color: #38bdf8;">📊 Progreso: ${progress}%</div>
-        <div class="stt-desc">Estado de bloques y segmentos en disco</div>
-        <div class="stt-grid">
-          <span class="stt-lbl">Descargado:</span><span class="stt-val">${formatBytes(transferred)}</span>
-          <span class="stt-lbl">Tamaño total:</span><span class="stt-val">${formatBytes(total)}</span>
-          <span class="stt-lbl">Restante:</span><span class="stt-val">${formatBytes(remaining)}</span>
-          <span class="stt-lbl">Partes completas:</span><span class="stt-val">${parts.length > 0 ? `${verifiedParts} / ${parts.length} partes (~9.28 MB)` : 'Calculando...'}</span>
-          <span class="stt-lbl">Estado final:</span><span class="stt-val">${isComplete ? 'Completado' : 'En transferencia'}</span>
-        </div>
-      `;
-      break;
-
-    case 'sources':
-      html = `
-        <div class="stt-header" style="color: #38bdf8;">👥 Fuentes y Pares P2P</div>
-        <div class="stt-desc">Información del enjambre y conexiones simultáneas</div>
-        <div class="stt-grid">
-          <span class="stt-lbl">Fuentes detectadas:</span><span class="stt-val">${sourceCount}</span>
-          <span class="stt-lbl">Límite por archivo:</span><span class="stt-val">${dl.maxSources || 300} fuentes máx.</span>
-          <span class="stt-lbl">Redes de búsqueda:</span><span class="stt-val">Servidores eD2K + Kademlia DHT</span>
-          <span class="stt-lbl">Intercambio SX:</span><span class="stt-val">Activo con clientes eMule</span>
-        </div>
-      `;
-      break;
-
-    case 'speed':
-      html = `
-        <div class="stt-header" style="color: #38bdf8;">⚡ Telemetría de Velocidad</div>
-        <div class="stt-desc">Rendimiento en tiempo real y estimación de tiempo</div>
-        <div class="stt-grid">
-          <span class="stt-lbl">Velocidad bajada:</span><span class="stt-val" style="color: #38bdf8; font-weight:700;">${formatSpeed(speed)}</span>
-          <span class="stt-lbl">Subido al enjambre:</span><span class="stt-val">${formatBytes(dl.uploadedBytes || 0)}</span>
-          <span class="stt-lbl">Tiempo restante (ETA):</span><span class="stt-val">${formatEtaDetail(dl.etaSeconds, speed, remaining)}</span>
-          <span class="stt-lbl">Faltan transferir:</span><span class="stt-val">${formatBytes(remaining)}</span>
-        </div>
-      `;
-      break;
-
-    case 'priority':
-      html = `
-        <div class="stt-header" style="color: #f59e0b;">⭐ Prioridad y Cola Inteligente</div>
-        <div class="stt-desc">Determina el acceso prioritario a las 4 ranuras activas simultáneas.</div>
-        <div class="stt-grid">
-          <span class="stt-lbl">Prioridad asignada:</span><span class="stt-val" style="text-transform: capitalize; font-weight: 700;">${dl.priority || 'Normal'}</span>
-          <span class="stt-lbl">Progreso:</span><span class="stt-val">${progress}% (mayor progreso = mayor prioridad)</span>
-          <span class="stt-lbl">Criterio:</span><span class="stt-val">Heurística: Prioridad + Progreso + Fuentes</span>
-        </div>
-      `;
-      break;
-
-    default:
-      return;
+    return;
   }
-}
 
   const rect = targetEl.getBoundingClientRect();
   const card = tooltipCard;
@@ -1828,12 +1611,11 @@ document.addEventListener('mouseover', (e) => {
     return;
   }
   const type = cell.dataset.tipType;
-  const id = cell.dataset.id;
   if (!type) return;
 
   clearTimeout(hoverTipTimer);
   hoverTipTimer = setTimeout(() => {
-    showSmartTooltip(cell, type, id);
+    showSmartTooltip(cell, type);
   }, 100);
 });
 
@@ -1852,4 +1634,27 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') hideSmartTooltip();
 });
 window.addEventListener('blur', hideSmartTooltip);
+
+// Promueve una alternativa eD2K/Kad sugerida para un torrent estancado desde la WebUI.
+window.promoteHybridAlternative = async function (infoHash, ed2kLink) {
+  if (typeof client === 'undefined' || !client.ws || client.ws.readyState !== WebSocket.OPEN) {
+    return;
+  }
+  try {
+    await client.call('downloads.promoteHybrid', {
+      infoHash,
+      ed2kLink,
+      removeTorrent: true,
+    });
+    if (typeof showToast === 'function') {
+      showToast('Descarga migrada a eD2K/Kad', 'success');
+    }
+    await refreshDownloads();
+  } catch (err) {
+    console.error('No se pudo promover la alternativa eD2K/Kad:', err);
+    if (typeof showToast === 'function') {
+      showToast(`Error al cambiar a eD2K/Kad: ${err.message || err}`, 'error');
+    }
+  }
+};
 
