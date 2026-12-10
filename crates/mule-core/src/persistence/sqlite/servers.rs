@@ -12,8 +12,8 @@ pub fn upsert_servers(conn: &mut Connection, servers: &[Ed2kServer]) -> Result<u
     {
         let mut stmt = tx.prepare_cached("INSERT INTO ed2k_servers (
                 address, ip, port, name, description, ping, preference, failed_count,
-                dyn_ip, version, filter_status, last_seen_unix_ms, created_at_unix_ms, updated_at_unix_ms
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                users, files, dyn_ip, version, filter_status, last_seen_unix_ms, created_at_unix_ms, updated_at_unix_ms
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
             ON CONFLICT(address) DO UPDATE SET
                 ip = excluded.ip,
                 port = excluded.port,
@@ -22,6 +22,14 @@ pub fn upsert_servers(conn: &mut Connection, servers: &[Ed2kServer]) -> Result<u
                 ping = excluded.ping,
                 preference = excluded.preference,
                 failed_count = excluded.failed_count,
+                users = CASE
+                    WHEN excluded.users > 0 THEN excluded.users
+                    ELSE ed2k_servers.users
+                END,
+                files = CASE
+                    WHEN excluded.files > 0 THEN excluded.files
+                    ELSE ed2k_servers.files
+                END,
                 dyn_ip = excluded.dyn_ip,
                 version = excluded.version,
                 filter_status = CASE
@@ -41,6 +49,8 @@ pub fn upsert_servers(conn: &mut Connection, servers: &[Ed2kServer]) -> Result<u
                 s.ping,
                 s.preference,
                 s.failed_count,
+                s.users as i64,
+                s.files as i64,
                 s.dyn_ip,
                 s.version,
                 s.filter_status.as_str(),
@@ -57,13 +67,13 @@ pub fn upsert_servers(conn: &mut Connection, servers: &[Ed2kServer]) -> Result<u
 
 pub fn list_servers(conn: &Connection) -> Result<Vec<Ed2kServer>, CoreError> {
     let mut stmt = conn.prepare_cached("SELECT address, ip, port, name, description, ping, preference, failed_count,
-                dyn_ip, version, filter_status, last_seen_unix_ms, created_at_unix_ms, updated_at_unix_ms
+                users, files, dyn_ip, version, filter_status, last_seen_unix_ms, created_at_unix_ms, updated_at_unix_ms
          FROM ed2k_servers
          ORDER BY preference DESC, name ASC"
     )?;
 
     let rows = stmt.query_map([], |row| {
-        let filter_status_str: String = row.get(10)?;
+        let filter_status_str: String = row.get(12)?;
         let filter_status: ServerFilterStatus = filter_status_str
             .parse()
             .unwrap_or(ServerFilterStatus::Allowed);
@@ -77,12 +87,14 @@ pub fn list_servers(conn: &Connection) -> Result<Vec<Ed2kServer>, CoreError> {
             ping: row.get(5)?,
             preference: row.get(6)?,
             failed_count: row.get(7)?,
-            dyn_ip: row.get(8)?,
-            version: row.get(9)?,
+            users: row.get::<_, i64>(8)?.max(0) as u64,
+            files: row.get::<_, i64>(9)?.max(0) as u64,
+            dyn_ip: row.get(10)?,
+            version: row.get(11)?,
             filter_status,
-            last_seen_unix_ms: row.get(11)?,
-            created_at_unix_ms: row.get(12)?,
-            updated_at_unix_ms: row.get(13)?,
+            last_seen_unix_ms: row.get(13)?,
+            created_at_unix_ms: row.get(14)?,
+            updated_at_unix_ms: row.get(15)?,
         })
     })?;
 
@@ -111,6 +123,26 @@ pub fn set_server_enabled(
     let rows = conn.execute(
         "UPDATE ed2k_servers SET filter_status = ?1, updated_at_unix_ms = ?2 WHERE address = ?3",
         params![new_status, now, address],
+    )?;
+    Ok(rows > 0)
+}
+
+/// Actualiza las estadísticas de usuarios y archivos compartidos de un servidor en SQLite.
+pub fn update_server_stats(
+    conn: &Connection,
+    address: &str,
+    users: u64,
+    files: u64,
+) -> Result<bool, CoreError> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let rows = conn.execute(
+        "UPDATE ed2k_servers
+         SET users = ?1, files = ?2, last_seen_unix_ms = ?3, updated_at_unix_ms = ?3
+         WHERE address = ?4",
+        params![users as i64, files as i64, now, address],
     )?;
     Ok(rows > 0)
 }

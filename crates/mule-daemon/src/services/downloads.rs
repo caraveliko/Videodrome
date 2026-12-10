@@ -1081,6 +1081,15 @@ impl DownloadService {
         peers_servers::clear_servers(&mut self.db)
     }
 
+    pub fn update_server_stats(
+        &self,
+        address: &str,
+        users: u64,
+        files: u64,
+    ) -> Result<bool, DaemonError> {
+        peers_servers::update_server_stats(&self.db, address, users, files)
+    }
+
     pub fn get_peer_credit(
         &self,
         pubkey_hash: &str,

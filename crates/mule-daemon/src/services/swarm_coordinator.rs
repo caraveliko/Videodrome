@@ -17,7 +17,8 @@ use std::collections::HashMap;
 use std::time::Instant;
 pub use types::{
     SwarmCoordinator, SwarmLimits, COORDINATOR_TICK_INTERVAL, HEARTBEAT_INTERVAL,
-    MAX_CONNECT_PER_TICK,
+    MANUAL_REASK_KAD_UDP_COOLDOWN, MANUAL_REASK_TCP_COOLDOWN, MAX_CONNECT_PER_TICK,
+    UDP_SERVER_BATCH_SIZE,
 };
 
 use crate::state::AppState;
@@ -30,15 +31,20 @@ impl SwarmCoordinator {
                 state,
                 last_source_query_tcp: HashMap::new(),
                 last_source_query_udp: HashMap::new(),
+                udp_server_cursor: HashMap::new(),
+                udp_server_file_last_queried: HashMap::new(),
                 kad_source_search: HashMap::new(),
                 last_kad_file_request: Instant::now(),
                 last_heartbeat: Instant::now(),
                 server_attempts: HashMap::new(),
                 last_server_reconnect: None,
                 last_connected_server: None,
+                last_connected_server_since: None,
                 last_source_purge: HashMap::new(),
                 last_a4af_full: Instant::now(),
                 download_trackers: HashMap::new(),
+                last_part_heal: None,
+                part_heal_progress: HashMap::new(),
             };
             coordinator.run_loop().await;
         })

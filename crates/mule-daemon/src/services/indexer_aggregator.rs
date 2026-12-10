@@ -319,9 +319,16 @@ impl IndexerAggregator {
 
         let profile_owned = quality_profile.to_string();
 
-        // 2. Preparar la petición Kad DHT (con caché por palabra clave primaria Kad) y peticiones Torznab en paralelo
-        let (_, kad_id) = crate::services::kad::search_keywords::select_best_kad_keyword(query);
-        let kad_key = kad_id.to_hex();
+        // 2. Preparar la petición Kad DHT (con caché por firma de palabras clave Kad) y peticiones Torznab en paralelo
+        let ranked_kad = crate::services::kad::search_keywords::select_ranked_kad_keywords(
+            query,
+            crate::services::kad::search_keywords::MAX_KAD_FALLBACK_KEYWORDS,
+        );
+        let kad_key = ranked_kad
+            .iter()
+            .map(|(_, id)| id.to_hex())
+            .collect::<Vec<_>>()
+            .join("+");
         let cached_kad = {
             let guard = shared_kad_keyword_cache().lock().await;
             guard.get(&kad_key).and_then(|entry| {

@@ -275,7 +275,7 @@ function renderLiveDownloadsStrip(allDownloads) {
       const stageMeta = typeof getDownloadCompletionStageMeta === 'function' ? getDownloadCompletionStageMeta(dl) : { active: false };
       const leftStatusText = stageMeta.active
         ? stageMeta.pipelineTitle.replace(/^Paso \d\/\d · /, '')
-        : (speed > 0 ? formatSpeed(speed) : (st === 'paused' ? 'En pausa' : 'Esperando fuentes'));
+        : (speed > 0 ? formatSpeed(speed) : (st === 'paused' ? 'En pausa' : 'Esperando'));
 
       card.classList.toggle('is-paused', st === 'paused');
       const pctEl = card.querySelector('.live-dl-pct');
@@ -291,6 +291,9 @@ function renderLiveDownloadsStrip(allDownloads) {
       const sourcesEl = card.querySelector('.live-dl-sources-text');
       if (sourcesEl) sourcesEl.textContent = `${sources} ${sources === 1 ? 'fuente' : 'fuentes'}`;
     });
+    if (typeof window.syncLiveDownloadsRail === 'function') {
+      window.syncLiveDownloadsRail();
+    }
     return;
   }
 
@@ -298,7 +301,22 @@ function renderLiveDownloadsStrip(allDownloads) {
     const dl = item.snapshot || item;
     const id = dl.id || item.id || '';
     const rawName = dl.fileName || dl.file_name || 'Archivo';
-    const displayName = fixMojibake(rawName.replace(/^⚡ \[Torrent\]\s*/i, '').replace(/^\[Torrent\]\s*/i, ''));
+    const rawClean = rawName.replace(/^⚡ \[Torrent\]\s*/i, '').replace(/^\[Torrent\]\s*/i, '');
+    const displayName = fixMojibake(rawClean);
+    const matchedMedia = typeof window.findMatchingMediaForDownload === 'function'
+      ? window.findMatchingMediaForDownload(rawClean, dl.targetPath || dl.target_path || '')
+      : null;
+    const epInfo = typeof window.extractSeasonEpisodeInfo === 'function'
+      ? window.extractSeasonEpisodeInfo(rawClean)
+      : { season: null, episode: null, label: '' };
+    const titleOnly = matchedMedia && matchedMedia.title ? matchedMedia.title : displayName;
+    const coordChip = epInfo.label
+      ? `<span class="live-dl-ep-chip">${escapeHtml(epInfo.label)}</span>`
+      : (matchedMedia && matchedMedia.year ? `<span class="live-dl-ep-chip">${escapeHtml(String(matchedMedia.year))}</span>` : '');
+    const posterSrc = typeof window.resolveDownloadPosterUrl === 'function'
+      ? window.resolveDownloadPosterUrl(matchedMedia, epInfo.season)
+      : (matchedMedia ? (matchedMedia.posterPath || matchedMedia.posterUrl || '/assets/poster-fallback.svg') : '/assets/poster-fallback.svg');
+
     const total = dl.totalBytes || dl.total_bytes || 0;
     const received = dl.receivedBytes || dl.received_bytes || 0;
     const pct = total > 0 ? Math.min(100, (received / total) * 100) : (dl.progress ? Math.min(100, dl.progress * 100) : 0);
@@ -310,24 +328,134 @@ function renderLiveDownloadsStrip(allDownloads) {
     const protoTag = isTorrent ? 'BT' : 'eD2k';
     const leftStatusText = stageMeta.active
       ? stageMeta.pipelineTitle.replace(/^Paso \d\/\d · /, '')
-      : (speed > 0 ? formatSpeed(speed) : (st === 'paused' ? 'En pausa' : 'Esperando fuentes'));
+      : (speed > 0 ? formatSpeed(speed) : (st === 'paused' ? 'En pausa' : 'Esperando'));
 
     return `
       <button type="button" class="live-dl-card ${st === 'paused' ? 'is-paused' : ''}" data-media-action="open-download" data-download-id="${escapeHtml(id)}" title="${escapeHtml(displayName)}">
-        <div class="live-dl-card-top">
-          <span class="live-dl-proto ${isTorrent ? 'is-bt' : 'is-ed2k'}">${protoTag}</span>
-          <span class="live-dl-name">${escapeHtml(displayName)}</span>
-          <span class="live-dl-pct tabular-nums">${pct.toFixed(1)}%</span>
+        <img class="live-dl-poster" src="${posterSrc}" alt="" width="32" height="46" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='/assets/poster-fallback.svg';">
+        <div class="live-dl-body">
+          <div class="live-dl-card-top">
+            <span class="live-dl-name">${escapeHtml(titleOnly)}</span>
+            <span class="live-dl-pct tabular-nums">${pct.toFixed(1)}%</span>
+          </div>
+          <div class="live-dl-card-meta tabular-nums">
+            <span class="live-dl-meta-left">
+              ${coordChip}
+              <span class="live-dl-proto-dot ${isTorrent ? 'is-bt' : 'is-ed2k'}">● ${protoTag}</span>
+              <span class="live-dl-status-text">${escapeHtml(leftStatusText)}</span>
+            </span>
+            <span class="live-dl-sources-text">${sources} ${sources === 1 ? 'fuente' : 'fuentes'}</span>
+          </div>
         </div>
         <div class="live-dl-bar"><div class="live-dl-bar-fill ${stageMeta.active || st === 'completing' ? 'completing' : (st === 'paused' ? 'paused' : '')}" style="width: ${pct.toFixed(1)}%"></div></div>
-        <div class="live-dl-card-meta tabular-nums">
-          <span class="live-dl-status-text">${escapeHtml(leftStatusText)}</span>
-          <span class="live-dl-sources-text">${sources} ${sources === 1 ? 'fuente' : 'fuentes'}</span>
-        </div>
       </button>
     `;
   }).join('');
+  if (typeof window.syncLiveDownloadsRail === 'function') {
+    window.syncLiveDownloadsRail();
+  }
 }
+
+function attachHorizontalRail(railEl, prevBtn, nextBtn, wrapEl) {
+  if (!railEl) return () => {};
+  const sync = () => {
+    const maxScroll = Math.max(0, railEl.scrollWidth - railEl.clientWidth);
+    const hasOverflow = maxScroll > 4;
+    if (wrapEl) {
+      wrapEl.classList.toggle('is-scrollable', hasOverflow);
+    }
+    if (prevBtn) {
+      if (!wrapEl) prevBtn.style.display = hasOverflow ? 'inline-flex' : 'none';
+      prevBtn.disabled = railEl.scrollLeft <= 2;
+    }
+    if (nextBtn) {
+      if (!wrapEl) nextBtn.style.display = hasOverflow ? 'inline-flex' : 'none';
+      nextBtn.disabled = railEl.scrollLeft >= maxScroll - 2;
+    }
+  };
+
+  if (!railEl.dataset.railBound) {
+    railEl.dataset.railBound = '1';
+    railEl.addEventListener('scroll', sync, { passive: true });
+    railEl.addEventListener('wheel', (e) => {
+      if (railEl.scrollWidth <= railEl.clientWidth + 2) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        railEl.scrollBy({ left: e.deltaY, behavior: 'auto' });
+      }
+    }, { passive: false });
+
+    let isDown = false;
+    let startX = 0;
+    let startLeft = 0;
+    let moved = false;
+
+    railEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || railEl.scrollWidth <= railEl.clientWidth + 2) return;
+      isDown = true;
+      moved = false;
+      startX = e.pageX;
+      startLeft = railEl.scrollLeft;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!isDown) return;
+      const dx = e.pageX - startX;
+      if (Math.abs(dx) > 5) {
+        moved = true;
+        railEl.classList.add('is-dragging');
+        railEl.scrollLeft = startLeft - dx;
+      }
+    });
+    window.addEventListener('mouseup', () => {
+      if (!isDown) return;
+      isDown = false;
+      railEl.classList.remove('is-dragging');
+      if (moved) {
+        railEl.dataset.suppressClickUntil = String(Date.now() + 120);
+      }
+    });
+    railEl.addEventListener('click', (e) => {
+      const until = Number(railEl.dataset.suppressClickUntil || 0);
+      if (Date.now() < until) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+    window.addEventListener('resize', sync, { passive: true });
+  }
+  requestAnimationFrame(sync);
+  return sync;
+}
+
+window.syncLiveDownloadsRail = () => {
+  return attachHorizontalRail(
+    document.getElementById('media-live-downloads-grid'),
+    document.getElementById('live-dl-prev'),
+    document.getElementById('live-dl-next'),
+    null
+  )();
+};
+
+window.scrollLiveDownloadsRail = (delta) => {
+  const rail = document.getElementById('media-live-downloads-grid');
+  if (rail) rail.scrollBy({ left: Number(delta || 0), behavior: 'smooth' });
+};
+
+window.syncSeriesSeasonRail = () => {
+  const tabsEl = document.getElementById('series-season-tabs');
+  const wrapEl = tabsEl ? tabsEl.closest('.season-rail-wrap') : null;
+  return attachHorizontalRail(
+    tabsEl,
+    document.getElementById('season-rail-prev'),
+    document.getElementById('season-rail-next'),
+    wrapEl
+  )();
+};
+
+window.scrollSeasonRail = (delta) => {
+  const tabsEl = document.getElementById('series-season-tabs');
+  if (tabsEl) tabsEl.scrollBy({ left: Number(delta || 0), behavior: 'smooth' });
+};
 
 function changeCalendarMonth(delta) {
   calendarDate.setMonth(calendarDate.getMonth() + delta);
@@ -413,22 +541,36 @@ function renderCalendarEvents(list, year, month) {
       const itemsHtml = dayItems.map((calItem) => {
         const ep = calItem.episode;
         const epCode = `S${String(ep.seasonNumber).padStart(2, '0')}E${String(ep.episodeNumber).padStart(2, '0')}`;
+        const posterSrc = calItem.seriesPosterPath || '';
+        const posterHtml = posterSrc
+          ? `<img class="calendar-grid-chip-poster" src="${escapeHtml(posterSrc)}" alt="" loading="lazy">`
+          : `<span class="calendar-grid-chip-poster is-fallback" aria-hidden="true">TV</span>`;
         let statusClass = 'is-upcoming';
         let statusText = 'Próximamente';
+        let shortStatus = 'Próx.';
         if (ep.status === 'completed') {
           statusClass = 'is-completed';
           statusText = 'En disco';
+          shortStatus = 'En disco';
         } else if (ep.status === 'downloading') {
           statusClass = 'is-downloading';
           statusText = 'Descargando';
+          shortStatus = 'Bajando';
         } else if (isPast || isToday) {
           statusClass = 'is-wanted';
           statusText = 'Emitido · Buscando';
+          shortStatus = 'Buscando';
         }
         return `
           <button type="button" class="calendar-grid-chip ${statusClass}" data-media-action="episode-releases" data-media-id="${escapeHtml(ep.mediaId)}" data-title="${escapeHtml(calItem.seriesTitle)}" data-season="${ep.seasonNumber}" data-episode="${ep.episodeNumber}" title="${escapeHtml(calItem.seriesTitle)} ${epCode} · ${escapeHtml(ep.title)} (${statusText})">
-            <span class="calendar-grid-chip-code">${epCode}</span>
-            <span class="calendar-grid-chip-title">${escapeHtml(calItem.seriesTitle)}</span>
+            ${posterHtml}
+            <span class="calendar-grid-chip-body">
+              <span class="calendar-grid-chip-title">${escapeHtml(calItem.seriesTitle)}</span>
+              <span class="calendar-grid-chip-meta">
+                <span class="calendar-grid-chip-code">${epCode}</span>
+                <span class="calendar-grid-chip-status">${shortStatus}</span>
+              </span>
+            </span>
           </button>
         `;
       }).join('');
@@ -819,8 +961,8 @@ function renderCardQualityLogo(item) {
         ? `Esperando emisión del próximo capítulo (${countdown || item.nextAirDate})`
         : 'Serie en emisión esperando el próximo capítulo';
       statusBadge = `<span class="badge badge-on-air media-exception-badge" title="${escapeHtml(tipText)}">📡 En emisión</span>`;
-      backStatusLabel = countdown ? `📡 En emisión (${countdown})` : '📡 En emisión';
-      backStatusClass = 'is-on-air';
+      backStatusLabel = '';
+      backStatusClass = '';
       cardStatusClass = ' media-card-on-air';
     } else if (isEffectivelyWanted) {
       const noSourcesFound = item.lastAutoGrabStatus === 'no_results' || item.lastAutoGrabStatus === 'rejected_all';
@@ -838,10 +980,8 @@ function renderCardQualityLogo(item) {
         <div class="media-unreleased-ribbon" aria-label="On release">ON RELEASE</div>
         <div class="media-unreleased-footer">${footerLabel}</div>
       `;
-      backStatusLabel = countdown
-        ? `🗓 ${countdown}`
-        : '🗓 Por determinar';
-      backStatusClass = 'is-wait';
+      backStatusLabel = '';
+      backStatusClass = '';
       cardStatusClass = ' media-card-unreleased';
     }
 
@@ -915,7 +1055,7 @@ function renderCardQualityLogo(item) {
               <div class="media-flip-header">
                 <div class="media-flip-top-row">
                   <span class="media-flip-type">${isMovie ? '🎬' : '📺'} ${yearStr || '—'}</span>
-                  <span class="media-flip-status ${backStatusClass}">${backStatusLabel}</span>
+                  ${backStatusLabel ? `<span class="media-flip-status ${backStatusClass}">${backStatusLabel}</span>` : ''}
                 </div>
                 <div class="media-flip-back-title">${escapeHtml(item.title)}</div>
                 ${origHtml}

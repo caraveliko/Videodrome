@@ -133,6 +133,8 @@ mod tests {
             ping: 0,
             preference: 0,
             failed_count: 0,
+            users: 0,
+            files: 0,
             dyn_ip: None,
             version: None,
             filter_status: ServerFilterStatus::Allowed,

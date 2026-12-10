@@ -294,39 +294,49 @@ impl AutoGrabber {
                 .iter()
                 .find(|t| t.info_hash.eq_ignore_ascii_case(&dl_id));
 
-            let (received_bytes, sources, created_at_ms, hash, release_title, is_ed2k, bt_id) =
-                if let Some(d) = ed2k_match {
-                    if d.snapshot.status == "completed" {
-                        continue;
-                    }
-                    (
-                        d.snapshot.received_bytes,
-                        d.snapshot.source_count as u64,
-                        d.snapshot.created_at_unix_ms,
-                        d.ed2k_hash.clone(),
-                        d.snapshot.file_name.clone(),
-                        true,
-                        None,
-                    )
-                } else if let Some(t) = bt_match {
-                    if t.status == "completed" {
-                        continue;
-                    }
-                    let started = ag_state
-                        .active_grabs
-                        .get(&dl_id)
-                        .map(|g| g.started_at_ms)
-                        .unwrap_or(now);
-                    (
-                        t.downloaded_bytes,
-                        t.peer_count as u64,
-                        started,
-                        t.info_hash.clone(),
-                        t.name.clone(),
-                        false,
-                        Some(t.id),
-                    )
-                } else {
+            let (
+                received_bytes,
+                sources,
+                created_at_ms,
+                hash,
+                release_title,
+                is_ed2k,
+                bt_id,
+                missing_parts_count,
+            ) = if let Some(d) = ed2k_match {
+                if d.snapshot.status == "completed" {
+                    continue;
+                }
+                (
+                    d.snapshot.received_bytes,
+                    d.snapshot.source_count as u64,
+                    d.snapshot.created_at_unix_ms,
+                    d.ed2k_hash.clone(),
+                    d.snapshot.file_name.clone(),
+                    true,
+                    None,
+                    d.snapshot.missing_parts_count.unwrap_or(0),
+                )
+            } else if let Some(t) = bt_match {
+                if t.status == "completed" {
+                    continue;
+                }
+                let started = ag_state
+                    .active_grabs
+                    .get(&dl_id)
+                    .map(|g| g.started_at_ms)
+                    .unwrap_or(now);
+                (
+                    t.downloaded_bytes,
+                    t.peer_count as u64,
+                    started,
+                    t.info_hash.clone(),
+                    t.name.clone(),
+                    false,
+                    Some(t.id),
+                    0,
+                )
+            } else {
                     // Descarga no encontrada (eliminada manualmente) -> volver a poner el elemento en 'wanted' o 'completed'
                     let fallback_status = if has_existing_file {
                         "completed"
@@ -460,6 +470,37 @@ impl AutoGrabber {
                 && elapsed_since_progress >= STALL_PARTIAL_NO_PROGRESS_MS
             {
                 Some("Abandonada (sin avance ni fuentes durante >12 horas)")
+            } else if received_bytes > 0
+                && is_ed2k
+                && missing_parts_count > 0
+                && elapsed_since_progress >= STALL_PARTIAL_NO_PROGRESS_MS
+            {
+                // Shadow Failover: verificar primero si existe alternativa válida antes de descartar progreso parcial
+                if Self::has_shadow_alternative_available(
+                    state,
+                    ag_state,
+                    &media_items,
+                    &tv_episodes_by_media,
+                    &media_id,
+                    &target_id,
+                    is_episode,
+                    &hash,
+                )
+                .await
+                {
+                    Some("Enjambre incompleto (>12 h sin avance; alternativa disponible)")
+                } else {
+                    if let Some(tr) = ag_state.active_grabs.get_mut(&dl_id) {
+                        // Diferir la siguiente comprobación sombra 6 horas para no rebuscar en cada ciclo
+                        tr.last_progress_at_ms = now.saturating_sub(STALL_PARTIAL_NO_PROGRESS_MS / 2);
+                    }
+                    let diag = ag_state.diagnostics.entry(target_id.clone()).or_default();
+                    diag.last_status = "incomplete_swarm".to_string();
+                    diag.summary_message = format!(
+                        "Enjambre incompleto ({missing_parts_count} partes sin fuentes): conservando progreso parcial por falta de alternativa"
+                    );
+                    None
+                }
             } else {
                 None
             };
@@ -534,6 +575,68 @@ impl AutoGrabber {
         }
 
         healed_events
+    }
+
+    /// Comprueba de forma no destructiva si existe al menos una release alternativa válida
+    /// (distinta de `current_hash` y no en lista negra) antes de sustituir una descarga parcial.
+    #[allow(clippy::too_many_arguments)]
+    async fn has_shadow_alternative_available(
+        state: &AppState,
+        ag_state: &AutoGrabberState,
+        media_items: &[MediaItem],
+        tv_episodes_by_media: &HashMap<String, Vec<mule_core::model::EpisodeItem>>,
+        media_id: &str,
+        target_id: &str,
+        is_episode: bool,
+        current_hash: &str,
+    ) -> bool {
+        let Some(item) = media_items.iter().find(|m| m.id == media_id) else {
+            return false;
+        };
+        let clean_title = crate::services::scorer::strip_trailing_year_suffix(&item.title);
+        let (query, ep_coords) = if is_episode {
+            let Some(ep) = tv_episodes_by_media
+                .get(media_id)
+                .and_then(|eps| eps.iter().find(|e| e.id == target_id))
+            else {
+                return false;
+            };
+            (
+                format!(
+                    "{} S{:02}E{:02}",
+                    clean_title, ep.season_number, ep.episode_number
+                ),
+                Some((ep.season_number, ep.episode_number)),
+            )
+        } else {
+            let q = match item.year {
+                Some(y) => format!("{clean_title} {y}"),
+                None => clean_title.to_string(),
+            };
+            (q, None)
+        };
+
+        let aggregator = crate::services::IndexerAggregator::new();
+        let mut releases = aggregator
+            .search_all(state, &query, !is_episode, &item.quality_profile)
+            .await;
+        crate::services::scorer::apply_strict_castilian_filter(&mut releases);
+
+        releases.into_iter().any(|r| {
+            !r.is_rejected
+                && r.score > 0
+                && !r.hash.eq_ignore_ascii_case(current_hash)
+                && !ag_state.is_release_blacklisted(target_id, &r.hash, &r.title)
+                && crate::services::scorer::matches_release_with_alts(
+                    &r.title,
+                    &item.title,
+                    item.original_title.as_deref(),
+                    &[],
+                    item.year,
+                    !is_episode,
+                    ep_coords,
+                )
+        })
     }
 
     /// Comprueba si una película ya descargada (`completed`) es elegible para una mejora automática

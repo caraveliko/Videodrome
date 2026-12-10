@@ -58,6 +58,7 @@
       title: 'Filmoteca',
       sub: 'Películas, series y cartelera personal',
       emblem: 'emblem-cinema',
+      icon: 'pc-cinema',
       accent: '#a855f7',
     },
     'media-queue': {
@@ -65,6 +66,7 @@
       title: 'Descargas',
       sub: 'Cola activa eD2k y BitTorrent',
       emblem: 'emblem-downloads',
+      icon: 'pc-downloads',
       accent: '#38bdf8',
     },
     'media-calendar': {
@@ -72,6 +74,7 @@
       title: 'Calendario',
       sub: 'Estrenos y episodios programados',
       emblem: 'emblem-calendar',
+      icon: 'pc-calendar',
       accent: '#f59e0b',
     },
     'tab-settings': {
@@ -79,6 +82,7 @@
       title: 'Opciones',
       sub: 'Almacenamiento, calidad y preferencias',
       emblem: 'emblem-settings',
+      icon: 'pc-settings',
       accent: '#94a3b8',
     },
     'tab-servers': {
@@ -86,6 +90,7 @@
       title: 'Red P2P',
       sub: 'Servidores eD2k, Kademlia DHT y motor híbrido',
       emblem: 'emblem-network',
+      icon: 'pc-network',
       accent: '#34d399',
     },
     'tab-kad': {
@@ -93,6 +98,7 @@
       title: 'Red P2P · Kademlia',
       sub: 'Nodos DHT y estado de cortafuegos',
       emblem: 'emblem-network',
+      icon: 'pc-network',
       accent: '#34d399',
     },
     'tab-shares': {
@@ -100,6 +106,7 @@
       title: 'Compartidos',
       sub: 'Carpetas locales y ficheros publicados',
       emblem: 'emblem-shares',
+      icon: 'pc-shares',
       accent: '#38bdf8',
     },
     'tab-logs': {
@@ -107,6 +114,7 @@
       title: 'Registro del sistema',
       sub: 'Consola en vivo del daemon',
       emblem: 'emblem-logs',
+      icon: 'pc-terminal',
       accent: '#22d3ee',
     },
   };
@@ -177,6 +185,10 @@
     if (metaWrap && meta.accent) {
       metaWrap.style.setProperty('--section-accent', meta.accent);
     }
+    const emblemUseEl = document.getElementById('topbar-view-emblem-use');
+    if (emblemUseEl && meta.icon) {
+      emblemUseEl.setAttribute('href', `/assets/pulse-icons.svg?v=1#${meta.icon}`);
+    }
     if (titleEl) titleEl.textContent = meta.title;
     if (countEl) countEl.textContent = liveMeta.count;
     if (subEl) subEl.textContent = liveMeta.sub;
@@ -225,11 +237,10 @@
   };
 
   /**
-   * Sincroniza el ocultamiento animado del encabezado al bajar, su encogimiento y el botón de subir.
+   * Sincroniza el botón flotante de subir arriba y su anillo de progreso durante el scroll.
    */
   function syncScrollUi(scrollerEl) {
     const contentEl = document.querySelector('.app-content');
-    const topbar = document.querySelector('.app-topbar');
     const scrollBtn = document.getElementById('btn-scroll-top');
     const ringFg = document.getElementById('scroll-top-ring-fg');
     if (!contentEl) return;
@@ -241,30 +252,24 @@
     const maxScroll = Math.max(0, activeScroller.scrollHeight - activeScroller.clientHeight);
     if (lastScrollEl !== activeScroller) {
       lastScrollEl = activeScroller;
-      lastScrollTop = top;
     }
-    const delta = top - lastScrollTop;
 
-    if (topbar) {
-      const hasOpenTopbarMenu = !!topbar.querySelector('#topbar-add-split.open');
-      if (top <= 24) {
-        topbar.classList.remove('topbar-compact', 'topbar-hidden');
-        lastScrollTop = top;
-      } else {
-        if (top > 72) {
-          topbar.classList.add('topbar-compact');
-        }
-        if (!hasOpenTopbarMenu && maxScroll > 140 && delta > 6 && top > 64) {
-          topbar.classList.add('topbar-hidden');
-          lastScrollTop = top;
-        } else if (delta < -6) {
-          topbar.classList.remove('topbar-hidden');
-          lastScrollTop = top;
-        } else if (Math.abs(delta) >= 6) {
-          lastScrollTop = top;
-        }
+    const topbarEl = document.querySelector('.app-topbar');
+    if (topbarEl) {
+      const hasOpenMenu = Boolean(
+        document.querySelector('#topbar-add-split.open') ||
+        document.querySelector('#notif-popover.visible')
+      );
+      const delta = top - lastScrollTop;
+      if (top <= 16 || hasOpenMenu) {
+        topbarEl.classList.remove('topbar-hidden');
+      } else if (top > 72 && delta > 8) {
+        topbarEl.classList.add('topbar-hidden');
+      } else if (delta < -8) {
+        topbarEl.classList.remove('topbar-hidden');
       }
     }
+    lastScrollTop = top;
 
     if (scrollBtn) {
       scrollBtn.classList.toggle('visible', top > 260);
@@ -291,6 +296,7 @@
     }
     lastScrollTop = 0;
     lastScrollEl = contentEl;
+    document.querySelector('.app-topbar')?.classList.remove('topbar-hidden');
     syncScrollUi(contentEl);
 
     if (window.isDirectUsageMode() && (target === 'media-library' || target === 'media-calendar')) {

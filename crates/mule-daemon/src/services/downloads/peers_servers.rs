@@ -35,6 +35,16 @@ pub fn clear_servers(db: &mut Database) -> Result<usize, DaemonError> {
     db.clear_servers().map_err(db_err("clearing servers"))
 }
 
+pub fn update_server_stats(
+    db: &Database,
+    address: &str,
+    users: u64,
+    files: u64,
+) -> Result<bool, DaemonError> {
+    db.update_server_stats(address, users, files)
+        .map_err(db_err("updating server stats"))
+}
+
 pub fn upsert_peer_sources(
     db: &mut Database,
     active: &mut HashMap<Uuid, ActiveDownload>,

@@ -89,6 +89,8 @@ pub fn init_schema(conn: &Connection) -> Result<(), CoreError> {
             ping INTEGER NOT NULL DEFAULT 0,
             preference INTEGER NOT NULL DEFAULT 0,
             failed_count INTEGER NOT NULL DEFAULT 0,
+            users INTEGER NOT NULL DEFAULT 0,
+            files INTEGER NOT NULL DEFAULT 0,
             dyn_ip TEXT,
             version TEXT,
             filter_status TEXT NOT NULL DEFAULT 'allowed',
@@ -616,6 +618,29 @@ pub fn init_schema(conn: &Connection) -> Result<(), CoreError> {
     // Restablece las fuentes de pares huérfanas en estado conectado al inicio (limpieza tras cierre abrupto o reinicio)
     let _ = conn
         .execute_batch("UPDATE peer_sources SET status = 'allowed' WHERE status = 'connected';");
+
+    let mut stmt_srv = conn.prepare("PRAGMA table_info(ed2k_servers)")?;
+    let mut rows_srv = stmt_srv.query([])?;
+    let mut has_srv_users = false;
+    let mut has_srv_files = false;
+    while let Some(row) = rows_srv.next()? {
+        let col_name: String = row.get(1)?;
+        if col_name == "users" {
+            has_srv_users = true;
+        } else if col_name == "files" {
+            has_srv_files = true;
+        }
+    }
+    drop(rows_srv);
+    drop(stmt_srv);
+    if !has_srv_users {
+        let _ = conn
+            .execute_batch("ALTER TABLE ed2k_servers ADD COLUMN users INTEGER NOT NULL DEFAULT 0;");
+    }
+    if !has_srv_files {
+        let _ = conn
+            .execute_batch("ALTER TABLE ed2k_servers ADD COLUMN files INTEGER NOT NULL DEFAULT 0;");
+    }
 
     Ok(())
 }

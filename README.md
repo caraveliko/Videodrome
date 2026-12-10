@@ -71,6 +71,14 @@
 > [!NOTE]
 > **Neutralidad tecnológica:** Videodrome es un motor de transporte descentralizado; **no incluye, no aloja ni indexa** archivos multimedia, enlaces ni listas de servidores de terceros. El uso final es responsabilidad exclusiva del usuario.
 
+### ✨ Novedades en v0.5.5
+
+- **Centro de Sistema**: nuevo panel operativo integrado en la WebUI para métricas, estado del servicio y tareas de mantenimiento.
+- **Calendario mensual con portadas**: vista en cuadrícula de 7 columnas con carátulas de cada serie, código de episodio y estado en tiempo real.
+- **Filmoteca y navegación más limpias**: emblemas contextuales por sección, barra superior que se oculta suavemente al hacer scroll hacia abajo, estado *En emisión* y desplazamiento fluido en temporadas y descargas activas.
+- **Auto-Grab y descargas más seguros**: log en vivo de operaciones, conservación de archivos previos en mejoras de calidad hasta confirmar fuentes y permanencia de descargas completadas en la lista hasta usar **Limpiar**.
+- **Servidores eD2K y motor P2P**: logos cacheados para servidores, servidor recomendado automático por archivos/usuarios, purga de servidores muertos al actualizar y mejoras en Kad expansivo y `swarm_coordinator`.
+
 ### 🔄 De eMule clásico (2002) a Videodrome
 
 | Aspecto | eMule clásico (2002) | Videodrome |

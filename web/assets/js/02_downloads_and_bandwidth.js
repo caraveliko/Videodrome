@@ -838,22 +838,13 @@ async function refreshDownloads() {
     updateSparklines(totalDown, totalUp);
     const summaryEl = document.getElementById('downloads-summary');
     if (summaryEl) {
-      const chips = [];
-      if (countDownloading > 0) {
-        chips.push(`<button type="button" class="dl-stat-chip is-dl" onclick="document.querySelector('#filter-status-group [data-filter=\\'downloading\\']')?.click()" title="Filtrar descargas activas"><span class="dl-stat-dot"></span>${countDownloading} bajando</button>`);
+      if (list.length === 0) {
+        summaryEl.innerHTML = '<span class="dl-stat-chip is-empty">Sin descargas activas</span>';
+      } else if (totalSources > 0) {
+        summaryEl.innerHTML = `<span class="dl-stat-chip is-sources" title="Total de fuentes conectadas o conocidas">${totalSources} fuentes</span>`;
+      } else {
+        summaryEl.innerHTML = '';
       }
-      if (countQueued > 0) {
-        chips.push(`<button type="button" class="dl-stat-chip is-queued" onclick="document.querySelector('#filter-status-group [data-filter=\\'queued\\']')?.click()" title="Filtrar en cola"><span class="dl-stat-dot"></span>${countQueued} en cola</button>`);
-      }
-      if (countCompleted > 0) {
-        chips.push(`<button type="button" class="dl-stat-chip is-done" onclick="document.querySelector('#filter-status-group [data-filter=\\'completed\\']')?.click()" title="Filtrar completadas"><span class="dl-stat-dot"></span>${countCompleted} listas</button>`);
-      }
-      if (totalSources > 0) {
-        chips.push(`<span class="dl-stat-chip is-sources" title="Total de fuentes conectadas o conocidas">${totalSources} fuentes</span>`);
-      }
-      summaryEl.innerHTML = chips.length > 0
-        ? chips.join('')
-        : '<span class="dl-stat-chip is-empty">Sin descargas activas</span>';
     }
 
     if (countBt > 0) {
@@ -996,7 +987,7 @@ function getDownloadCompletionStageMeta(dl) {
         stepIndex: 3,
         badgeHtml: '<span class="badge badge-completing">🕒 En cola de copia</span>',
         pipelineTitle: 'Paso 3/4 · En cola de copia',
-        pipelineSub: 'Esperando turno FIFO para escribir en destino / NAS',
+        pipelineSub: `Esperando turno FIFO para escribir en ${typeof window.getStorageDestinationLabel === 'function' ? window.getStorageDestinationLabel() : 'destino'}`,
         progressPct: 0
       };
     case 'copying': {
@@ -1317,10 +1308,10 @@ function renderDownloadsTable() {
         if (row.children[4].textContent !== speedText) row.children[4].textContent = speedText;
       }
 
-      // Celda 5: Fuentes
+      // Celda 5: Fuentes + indicador de partes faltantes (disponibilidad 0)
       if (row.children[5]) {
-        const srcText = String(sourceCount);
-        if (row.children[5].textContent !== srcText) row.children[5].textContent = srcText;
+        const nextSrcHtml = formatSourcesCellHtml(sourceCount, dl, isComplete);
+        if (row.children[5].innerHTML !== nextSrcHtml) row.children[5].innerHTML = nextSrcHtml;
       }
 
       // Celda 6: Prioridad
@@ -1475,7 +1466,7 @@ function renderDownloadsTable() {
           <strong style="color: ${isComplete ? '#34d399' : '#fff'};">${progress}%</strong>
         </td>
         <td class="dl-cell-speed speed-down tabular-nums" data-id="${id}" data-label="Velocidad">${speed > 0 ? formatSpeed(speed) : '-'}</td>
-        <td class="dl-cell-sources tabular-nums" data-id="${id}" data-label="Fuentes">${sourceCount}</td>
+        <td class="dl-cell-sources tabular-nums" data-id="${id}" data-label="Fuentes">${formatSourcesCellHtml(sourceCount, dl, isComplete)}</td>
         <td class="dl-cell-priority" data-id="${id}" data-label="Prioridad"><span style="font-size: 0.8rem; text-transform: capitalize;">${dl.priority || 'Auto'}</span></td>
       </tr>
     `;
@@ -1485,6 +1476,14 @@ function renderDownloadsTable() {
   if (activeTooltipTarget && !activeTooltipTarget.isConnected) {
     hideSmartTooltip();
   }
+}
+
+function formatSourcesCellHtml(sourceCount, dl, isComplete) {
+  const missing = Number(dl.missingPartsCount ?? dl.missing_parts_count ?? 0);
+  if (!isComplete && sourceCount > 0 && missing > 0 && dl.protocol !== 'torrent') {
+    return `${sourceCount} <span class="badge badge-tone-warn" style="margin-left:4px; font-size:0.68rem;" title="Enjambre incompleto: faltan ${missing} parte(s) con disponibilidad 0 entre las fuentes conocidas">⚠️ -${missing}p</span>`;
+  }
+  return String(sourceCount);
 }
 
 // === SISTEMA DE TOOLTIPS INTELIGENTES (HOVER CARDS) ===

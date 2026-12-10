@@ -239,6 +239,10 @@ pub struct Ed2kServer {
     pub ping: u32,
     pub preference: u32,
     pub failed_count: u32,
+    #[serde(default)]
+    pub users: u64,
+    #[serde(default)]
+    pub files: u64,
     pub dyn_ip: Option<String>,
     pub version: Option<String>,
     pub filter_status: ServerFilterStatus,

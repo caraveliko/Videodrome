@@ -352,7 +352,8 @@ async function refreshInspector(resetView = false) {
     const hashLabelEl = document.getElementById('insp-hash-label');
     if (hashLabelEl) hashLabelEl.textContent = isTorrent ? 'InfoHash BT:' : 'Hash eD2k:';
     document.getElementById('insp-hash').textContent = currentHash || '-';
-    document.getElementById('insp-dest').textContent = detail.targetPath || detail.target_path || 'Carpeta Incoming NAS';
+    const destFallback = (typeof window.getStorageDestinationLabel === 'function' && window.getStorageDestinationLabel() === 'NAS') ? 'Carpeta Incoming NAS' : 'Carpeta de descargas';
+    document.getElementById('insp-dest').textContent = detail.targetPath || detail.target_path || destFallback;
     document.getElementById('insp-temp').textContent = detail.tempPath || detail.temp_path || '-';
 
     const transferred = snap.receivedBytes || snap.received_bytes || 0;
@@ -428,7 +429,10 @@ async function refreshInspector(resetView = false) {
         stageBox.style.borderColor = 'rgba(56, 189, 248, 0.3)';
         stageBox.style.background = 'rgba(56, 189, 248, 0.06)';
         if (stageDot) stageDot.style.background = '#38bdf8';
-        stageText.innerHTML = `<strong style="color:#38bdf8;">Descarga activa:</strong> Recibiendo fragmentos en unidad local rápida (SSD). Al 100% se moverá al NAS.`;
+        const destTarget = typeof window.getStorageDestinationLabel === 'function' ? window.getStorageDestinationLabel() : 'disco';
+        stageText.innerHTML = destTarget === 'NAS'
+          ? `<strong style="color:#38bdf8;">Descarga activa:</strong> Recibiendo fragmentos en unidad local rápida (SSD). Al 100% se moverá al NAS.`
+          : `<strong style="color:#38bdf8;">Descarga activa:</strong> Recibiendo fragmentos en disco local. Al 100% se organizará en tu carpeta de destino.`;
       }
     }
 
@@ -769,10 +773,108 @@ document.getElementById('btn-add-manual-peer').onclick = async () => {
   }
 };
 
+const btnInspReaskSources = document.getElementById('btn-insp-reask-sources');
+if (btnInspReaskSources) {
+  btnInspReaskSources.onclick = async () => {
+    if (!selectedDownloadId) return;
+    btnInspReaskSources.disabled = true;
+    try {
+      const res = await client.call('downloads.reaskSources', { id: selectedDownloadId });
+      if (res && res.ok) {
+        const parts = [];
+        if (res.kadTriggered) parts.push('Kad DHT');
+        if (res.udpServersQueried > 0) parts.push(`${res.udpServersQueried} servidores UDP`);
+        if (res.tcpTriggered) parts.push('servidor TCP');
+        const msg = parts.length > 0 ? `Buscando fuentes en ${parts.join(', ')}...` : 'Búsqueda de fuentes lanzada.';
+        appNotify(msg, 'success', '🔍');
+        addLog('info', msg);
+      } else {
+        appNotify((res && res.message) || 'Enfriamiento activo, espera unos segundos.', 'info', '⏳');
+      }
+    } catch (e) {
+      appNotify('Error buscando fuentes: ' + (e.message || JSON.stringify(e)), 'error', '❌');
+    } finally {
+      btnInspReaskSources.disabled = false;
+    }
+  };
+}
+
 // === SERVIDORES ED2K ===
 let cachedServers = [];
 let cachedServerStatus = null;
 let currentServerFilter = 'all';
+const SERVER_LOGO_PALETTE = [
+  { fg: '#7dd3fc', bg: 'rgba(56, 189, 248, 0.14)', border: 'rgba(56, 189, 248, 0.35)' },
+  { fg: '#c4b5fd', bg: 'rgba(167, 139, 250, 0.14)', border: 'rgba(167, 139, 250, 0.35)' },
+  { fg: '#5eead4', bg: 'rgba(45, 212, 191, 0.14)', border: 'rgba(45, 212, 191, 0.35)' },
+  { fg: '#fcd34d', bg: 'rgba(251, 191, 36, 0.14)', border: 'rgba(251, 191, 36, 0.35)' },
+  { fg: '#f9a8d4', bg: 'rgba(244, 114, 182, 0.14)', border: 'rgba(244, 114, 182, 0.35)' },
+];
+
+function computeServerMonogram(name) {
+  const cleaned = String(name || 'eD2k')
+    .replace(/[!¡\[\]().]+/g, ' ')
+    .replace(/\bNo\.?\s*\d+\b/gi, ' ')
+    .trim();
+  const parts = cleaned.split(/[\s\-_]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  const single = parts[0] || 'ED';
+  return single.slice(0, 2).toUpperCase();
+}
+
+function pickServerLogoPalette(key) {
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = ((hash * 31) + key.charCodeAt(i)) >>> 0;
+  }
+  return SERVER_LOGO_PALETTE[hash % SERVER_LOGO_PALETTE.length];
+}
+
+function resolveCachedServerLogoUrl(server) {
+  const hay = `${server?.name || ''} ${server?.description || ''}`.toLowerCase();
+  if (hay.includes('sharing-devils') || hay.includes('sharing devils')) {
+    return '/assets/server-logos/sharing-devils.ico';
+  }
+  if (hay.includes('emule-security') || hay.includes('emule security')) {
+    return '/assets/server-logos/emule-security.ico';
+  }
+  return null;
+}
+
+function renderServerLogoHtml(server, small = false) {
+  const name = server?.name || 'Servidor eD2k';
+  const initials = escapeHtml(computeServerMonogram(name));
+  const tone = pickServerLogoPalette(name.toLowerCase());
+  const logoUrl = resolveCachedServerLogoUrl(server);
+  const sizeCls = small ? ' is-sm' : '';
+  const fallbackSpan = `<span class="srv-logo-fallback" style="color:${tone.fg};${logoUrl ? 'display:none;' : ''}">${initials}</span>`;
+  const imgTag = logoUrl
+    ? `<img src="${logoUrl}" alt="" loading="lazy" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';">`
+    : '';
+  const boxStyle = logoUrl ? '' : `background:${tone.bg};border-color:${tone.border};`;
+  return `<span class="srv-logo-badge${sizeCls}" style="${boxStyle}" aria-hidden="true">${imgTag}${fallbackSpan}</span>`;
+}
+
+function formatServerCountCompact(n) {
+  const num = Number(n || 0);
+  if (!Number.isFinite(num) || num <= 0) return '0';
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2).replace('.', ',')} M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace('.', ',')} k`;
+  return String(num);
+}
+
+function formatServerStatsLine(s) {
+  const files = Number(s?.files || 0);
+  const users = Number(s?.users || 0);
+  if (files <= 0 && users <= 0) return '';
+  const parts = [];
+  if (files > 0) parts.push(`${formatServerCountCompact(files)} arch.`);
+  if (users > 0) parts.push(`${users.toLocaleString('es-ES')} usr.`);
+  return parts.join(' · ');
+}
+
 let currentServerViewMode = 'table';
 let currentServerSort = { key: 'ping', asc: true };
 
@@ -841,7 +943,12 @@ async function restoreServersFromUrl(btn, defaultLabel) {
   }
   try {
     const res = await client.call('servers.updateFromUrl', {});
-    appNotify(`Servidores restaurados con éxito: ${res.imported || res.totalCount || 0}`, 'success', '✅');
+    const count = res.imported || res.totalCount || 0;
+    const pruned = Number(res.prunedCount || 0);
+    const msg = pruned > 0
+      ? `Lista actualizada: ${count} servidores (${pruned} obsoletos eliminados)`
+      : `Servidores restaurados con éxito: ${count}`;
+    appNotify(msg, 'success', '✅');
     await refreshServers();
   } catch (e) {
     appNotify('Error actualizando lista: ' + (e.message || JSON.stringify(e)), 'error', '❌');
@@ -943,6 +1050,7 @@ function renderServersView() {
   if (currentServerViewMode === 'cards' && cardsGrid) {
     cardsGrid.innerHTML = filtered.map(s => {
       const isConnected = statusStr === 'connected' && sStatus.serverAddress === s.address;
+      const isRecommended = Boolean(window.cachedRecommendedServerAddress && window.cachedRecommendedServerAddress === s.address);
       const enabled = isServerEnabledFlag(s);
       const pingHtml = formatServerPingBadge(s.ping);
       const safeAddr = escapeHtml(s.address || '');
@@ -950,6 +1058,9 @@ function renderServersView() {
       const safeDesc = escapeHtml(s.description || 'Sin descripción');
       const isIpv6 = (s.address || '').includes('[') || (s.description || '').toLowerCase().includes('ipv6');
       const ipv6Chip = isIpv6 ? '<span class="srv-chip-ipv6">IPv6</span>' : '';
+      const recChip = isRecommended ? '<span class="badge badge-tone-success" style="margin-left:6px;font-size:0.65rem;padding:1px 6px;">★ Recomendado</span>' : '';
+      const statsLine = formatServerStatsLine(s);
+      const logoHtml = renderServerLogoHtml(s, false);
       const statusBadge = isConnected
         ? '<span class="badge badge-completed">🟢 Conectado</span>'
         : (enabled ? '<span class="badge badge-wait">⚪ Disponible</span>' : '<span class="badge" style="background: rgba(100,116,139,0.2); color: #94a3b8;">⏸ Deshabilitado</span>');
@@ -957,9 +1068,12 @@ function renderServersView() {
       return `
         <div class="srv-card-item ${isConnected ? 'is-connected' : ''} ${!enabled ? 'is-disabled' : ''}">
           <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
-            <div style="min-width: 0;">
-              <div style="font-weight: 700; color: #fff; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${safeName}${ipv6Chip}</div>
-              <code style="font-size: 0.76rem; color: var(--text-muted);">${safeAddr}</code>
+            <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+              ${logoHtml}
+              <div style="min-width: 0;">
+                <div style="font-weight: 700; color: #fff; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${safeName}${ipv6Chip}${recChip}</div>
+                <code style="font-size: 0.76rem; color: var(--text-muted);">${safeAddr}${statsLine ? ` · ${escapeHtml(statsLine)}` : ''}</code>
+              </div>
             </div>
             ${pingHtml}
           </div>
@@ -983,19 +1097,21 @@ function renderServersView() {
   let html = '';
   filtered.forEach(s => {
     const isConnected = statusStr === 'connected' && sStatus.serverAddress === s.address;
+    const isRecommended = Boolean(window.cachedRecommendedServerAddress && window.cachedRecommendedServerAddress === s.address);
     const enabled = isServerEnabledFlag(s);
     const safeAddr = escapeHtml(s.address || '');
     const safeName = escapeHtml(s.name || 'Servidor eD2k');
     const safeDesc = escapeHtml(s.description || '—');
     const isIpv6 = (s.address || '').includes('[') || (s.description || '').toLowerCase().includes('ipv6');
     const ipv6Chip = isIpv6 ? '<span class="srv-chip-ipv6">IPv6</span>' : '';
+    const recChip = isRecommended ? '<span class="badge badge-tone-success" style="margin-left:6px;font-size:0.65rem;padding:1px 6px;">★ Recomendado</span>' : '';
     const statusBadge = isConnected
       ? '<span class="badge badge-completed">🟢 Conectado</span>'
       : (enabled ? '<span class="badge badge-wait">⚪ Disponible</span>' : '<span class="badge" style="background: rgba(100,116,139,0.2); color: #94a3b8;">⏸ Deshabilitado</span>');
 
     html += `
       <tr class="${isConnected ? 'srv-row-connected' : ''} ${!enabled ? 'srv-row-disabled' : ''}">
-        <td><strong style="color: #fff;">${safeName}</strong>${ipv6Chip}</td>
+        <td><div style="display: inline-flex; align-items: center; gap: 8px;">${renderServerLogoHtml(s, true)}<strong style="color: #fff;">${safeName}</strong>${ipv6Chip}${recChip}</div></td>
         <td><code>${safeAddr}</code></td>
         <td style="color: var(--text-muted); font-size: 0.8rem; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${safeDesc}">${safeDesc}</td>
         <td>${formatServerPingBadge(s.ping)}</td>
@@ -1020,6 +1136,7 @@ async function refreshServers() {
     const res = await client.call('servers.list');
     const servers = res.servers || [];
     cachedServers = servers;
+    window.cachedRecommendedServerAddress = res.recommendedAddress || null;
     document.getElementById('servers-summary').textContent = `${servers.length} servidores configurados`;
 
     const sStatus = await client.call('servers.status');

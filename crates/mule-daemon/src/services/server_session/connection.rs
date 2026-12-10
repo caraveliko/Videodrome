@@ -420,6 +420,14 @@ pub fn spawn_connection_task(
                                                                     g.snapshot.current_users = Some(status.current_users);
                                                                     g.snapshot.current_files = Some(status.current_files);
                                                                     updated = true;
+                                                                    if let Some(ref dl_service) = downloads_clone {
+                                                                        let dl_guard = dl_service.lock().await;
+                                                                        let _ = dl_guard.update_server_stats(
+                                                                            &target_addr.to_string(),
+                                                                            u64::from(status.current_users),
+                                                                            u64::from(status.current_files),
+                                                                        );
+                                                                    }
                                                                 }
                                                                 ServerResponse::Ident(ident) => {
                                                                     info!("Server ident: ip={:08x}, port={}", ident.ip, ident.port);
@@ -714,6 +722,8 @@ pub fn spawn_connection_task(
                                         ping: 0,
                                         preference: 0,
                                         failed_count: 0,
+                                        users: 0,
+                                        files: 0,
                                         dyn_ip: None,
                                         version: None,
                                         filter_status: mule_core::model::ServerFilterStatus::Allowed,

@@ -72,6 +72,7 @@ pub async fn handle_request(
         "downloads.restart" | "downloads.retryConnection" | "downloads.retry" => {
             handle_retry_connection(state, req.params).await
         }
+        "downloads.reaskSources" => handle_downloads_reask_sources(state, req.params).await,
         "downloads.hybridAlternatives" => {
             handle_downloads_hybrid_alternatives(state, req.params).await
         }

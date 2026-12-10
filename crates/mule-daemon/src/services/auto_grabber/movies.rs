@@ -371,17 +371,12 @@ impl AutoGrabber {
                 continue;
             }
             if let Some((_, _, current_score)) = upgrade_ctx {
-                let is_better_lang = r.language == "Castellano" || r.language == "Dual";
-                let wants_4k = item.quality_profile.to_lowercase().contains("4k")
-                    || item.quality_profile.to_lowercase().contains("2160p");
-                let is_acceptable_hd = r.quality == "1080p" || (wants_4k && r.quality == "2160p");
-                if !is_better_lang
-                    || !is_acceptable_hd
-                    || r.score < current_score + MIN_UPGRADE_SCORE_DELTA
-                {
-                    *rejection_counts
-                        .entry("No supera la versión actual para Upgrade".to_string())
-                        .or_insert(0) += 1;
+                if let Some(reason) = movie_upgrade_rejection_reason(
+                    &r,
+                    &item.quality_profile,
+                    current_score,
+                ) {
+                    *rejection_counts.entry(reason.to_string()).or_insert(0) += 1;
                     continue;
                 }
             }
@@ -527,5 +522,66 @@ impl AutoGrabber {
             );
         }
         None
+    }
+}
+
+/// Evalúa si un candidato cumple los requisitos de idioma, calidad, puntuación y fuentes confirmadas
+/// para sustituir una película ya existente en disco (Upgrade).
+fn movie_upgrade_rejection_reason(
+    release: &ScoredRelease,
+    quality_profile: &str,
+    current_score: i32,
+) -> Option<&'static str> {
+    if release.sources < MIN_UPGRADE_CONFIRMED_SOURCES {
+        return Some("Sin fuentes confirmadas para Upgrade");
+    }
+    let is_better_lang = release.language == "Castellano" || release.language == "Dual";
+    let profile_lower = quality_profile.to_lowercase();
+    let wants_4k = profile_lower.contains("4k") || profile_lower.contains("2160p");
+    let is_acceptable_hd = release.quality == "1080p" || (wants_4k && release.quality == "2160p");
+    if !is_better_lang || !is_acceptable_hd || release.score < current_score + MIN_UPGRADE_SCORE_DELTA
+    {
+        return Some("No supera la versión actual para Upgrade");
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_release(score: i32, sources: u64) -> ScoredRelease {
+        ScoredRelease {
+            title: "Pelicula.2024.1080p.Castellano.mkv".to_string(),
+            link: "ed2k://|file|Pelicula.mkv|1024|0123456789ABCDEF0123456789ABCDEF|/".to_string(),
+            protocol: "ed2k".to_string(),
+            size_bytes: 1_500_000_000,
+            sources,
+            indexer_name: "Kad".to_string(),
+            score,
+            quality: "1080p".to_string(),
+            language: "Castellano".to_string(),
+            hash: "0123456789ABCDEF0123456789ABCDEF".to_string(),
+            is_rejected: false,
+            rejection_reason: None,
+        }
+    }
+
+    #[test]
+    fn upgrade_rejects_candidate_without_confirmed_sources() {
+        let candidate = sample_release(180, 0);
+        assert_eq!(
+            movie_upgrade_rejection_reason(&candidate, "1080p-es", 100),
+            Some("Sin fuentes confirmadas para Upgrade")
+        );
+    }
+
+    #[test]
+    fn upgrade_accepts_candidate_with_confirmed_sources_and_better_score() {
+        let candidate = sample_release(140, 3);
+        assert_eq!(
+            movie_upgrade_rejection_reason(&candidate, "1080p-es", 100),
+            None
+        );
     }
 }

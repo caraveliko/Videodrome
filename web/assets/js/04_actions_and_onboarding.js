@@ -170,21 +170,6 @@ if (btnDropdownClean && cleanMenu) {
   });
 }
 
-// === MENÚ DESPLEGABLE HERRAMIENTAS CINE & SERIES ===
-const btnMediaTools = document.getElementById('btn-media-tools-toggle');
-const mediaToolsMenu = document.getElementById('media-tools-dropdown-menu');
-if (btnMediaTools && mediaToolsMenu) {
-  btnMediaTools.onclick = (e) => {
-    e.stopPropagation();
-    mediaToolsMenu.style.display = mediaToolsMenu.style.display === 'block' ? 'none' : 'block';
-  };
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#media-tools-dropdown-container')) {
-      mediaToolsMenu.style.display = 'none';
-    }
-  });
-}
-
 let hideCompletedInUi = localStorage.getItem('mule_hide_completed') === 'true';
 function updateHideCompletedCheck() {
   const checkEl = document.getElementById('hide-completed-check');
@@ -316,14 +301,15 @@ async function clearCompletedFromList() {
     return;
   }
 
+  const destLabel = typeof window.getStorageDestinationLabel === 'function' ? window.getStorageDestinationLabel() : 'disco';
   const ok = await appConfirm({
     title: 'Limpiar descargas completadas',
-    message: `¿Deseas quitar de la lista las ${completed.length} descargas completadas?\n\n(Tus archivos descargados en el NAS o disco permanecerán intactos y a salvo; solo se quitan de la vista).`,
+    message: `¿Deseas quitar de la lista las ${completed.length} descargas completadas?\n\n(Tus archivos descargados en el ${destLabel} permanecerán intactos y a salvo; solo se quitan de la vista).`,
     confirmText: 'Limpiar vista'
   });
   if (!ok) return;
 
-  addLog('info', `Quitando ${completed.length} descargas completadas de la lista (archivos conservados en el NAS)...`);
+  addLog('info', `Quitando ${completed.length} descargas completadas de la lista (archivos conservados en el ${destLabel})...`);
   for (const item of completed) {
     const id = (item.snapshot || item).id || item.id;
     try {
@@ -332,7 +318,7 @@ async function clearCompletedFromList() {
       console.error('Error al limpiar descarga completada:', e);
     }
   }
-  showToast(`Se han retirado ${completed.length} descargas de la vista. Archivos a salvo en el NAS.`, 'success', '🧹');
+  showToast(`Se han retirado ${completed.length} descargas de la vista. Archivos a salvo en el ${destLabel}.`, 'success', '🧹');
   addLog('success', `${completed.length} descargas completadas limpiadas de la lista.`);
   if (selectedDownloadId && completed.some(c => ((c.snapshot || c).id || c.id) === selectedDownloadId)) {
     window.closeInspector();
@@ -371,9 +357,10 @@ document.getElementById('btn-insp-remove-list').onclick = async () => {
 
 document.getElementById('btn-insp-delete-files').onclick = async () => {
   if (!selectedDownloadId) return;
+  const destLabel = typeof window.getStorageDestinationLabel === 'function' ? window.getStorageDestinationLabel() : 'disco';
   if (!(await appConfirm({
     title: '⚠️ Borrar descarga y archivo',
-    message: '¿PELIGRO: Eliminar esta descarga Y BORRAR EL ARCHIVO del disco/NAS?\nEsta acción es irreversible.',
+    message: `¿PELIGRO: Eliminar esta descarga Y BORRAR EL ARCHIVO del ${destLabel}?\nEsta acción es irreversible.`,
     confirmText: 'Borrar archivo',
     danger: true
   }))) return;
@@ -753,10 +740,11 @@ document.querySelectorAll('#context-menu .context-item').forEach(item => {
           refreshDownloads();
         }
         break;
-      case 'delete-files':
+      case 'delete-files': {
+        const destLabelUpper = (typeof window.getStorageDestinationLabel === 'function' ? window.getStorageDestinationLabel() : 'disco').toUpperCase();
         if (await appConfirm({
           title: '⚠️ Borrar descarga y archivo',
-          message: `¿PELIGRO: Eliminar "${displayName}" Y BORRAR SU ARCHIVO DEL DISCO/NAS?\nAcción irreversible.`,
+          message: `¿PELIGRO: Eliminar "${displayName}" Y BORRAR SU ARCHIVO DEL ${destLabelUpper}?\nAcción irreversible.`,
           confirmText: 'Borrar archivo',
           danger: true
         })) {
@@ -766,6 +754,7 @@ document.querySelectorAll('#context-menu .context-item').forEach(item => {
           refreshDownloads();
         }
         break;
+      }
     }
   });
 });
@@ -838,8 +827,22 @@ window.disconnectServer = async () => {
 };
 document.getElementById('btn-connect-fastest').onclick = async () => {
   if (cachedServers.length === 0) return appNotify('No hay servidores en la lista.', 'warning', '⚠️');
-  const allowed = cachedServers.filter(s => s.filter_status === 'allowed' || !s.filter_status);
-  const sorted = (allowed.length > 0 ? allowed : cachedServers).slice().sort((a, b) => (a.ping || 9999) - (b.ping || 9999));
+  if (window.cachedRecommendedServerAddress) {
+    await connectServer(window.cachedRecommendedServerAddress);
+    return;
+  }
+  const allowed = cachedServers.filter(s => s.filterStatus === 'allowed' || s.filter_status === 'allowed' || (!s.filterStatus && !s.filter_status));
+  const pool = allowed.length > 0 ? allowed : cachedServers;
+  const sorted = pool.slice().sort((a, b) => {
+    const af = Number(a.failedCount || a.failed_count || 0) > 0 ? 1 : 0;
+    const bf = Number(b.failedCount || b.failed_count || 0) > 0 ? 1 : 0;
+    if (af !== bf) return af - bf;
+    const filesDiff = Number(b.files || 0) - Number(a.files || 0);
+    if (filesDiff !== 0) return filesDiff;
+    const usersDiff = Number(b.users || 0) - Number(a.users || 0);
+    if (usersDiff !== 0) return usersDiff;
+    return (a.ping || 9999) - (b.ping || 9999);
+  });
   if (sorted.length > 0) {
     await connectServer(sorted[0].address);
   }

@@ -414,6 +414,16 @@ impl Database {
         servers::clear_servers(&mut self.conn)
     }
 
+    /// Actualiza usuarios y archivos compartidos conocidos de un servidor eD2K.
+    pub fn update_server_stats(
+        &self,
+        address: &str,
+        users: u64,
+        files: u64,
+    ) -> Result<bool, CoreError> {
+        servers::update_server_stats(&self.conn, address, users, files)
+    }
+
     // ── Registro de fuentes de pares ───────────────────────────────────────────────
 
     /// Inserta o actualiza un lote de fuentes de pares para un hash de archivo dado.

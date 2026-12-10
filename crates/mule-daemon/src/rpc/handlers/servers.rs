@@ -39,6 +39,18 @@ async fn import_parsed_server_met(
             mule_core::model::ServerFilterStatus::Allowed
         };
 
+        let mut files = 0u64;
+        for tag in &s.tags {
+            if matches!(
+                tag.name_id,
+                mule_format::SN_HARDFILES | mule_format::SN_SOFTFILES
+            ) {
+                if let mule_format::MetTagValue::Uint64(v) = tag.value {
+                    files = files.max(v);
+                }
+            }
+        }
+
         to_upsert.push(mule_core::model::Ed2kServer {
             address: format!("{}:{}", s.ip, s.port),
             ip: s.ip.to_string(),
@@ -48,6 +60,8 @@ async fn import_parsed_server_met(
             ping: s.ping,
             preference: s.preference,
             failed_count: s.failed_count,
+            users: 0,
+            files,
             dyn_ip: s.dyn_ip,
             version: s.version,
             filter_status,
@@ -237,12 +251,53 @@ pub async fn handle_servers_import_met(
     }))
 }
 
+/// Selecciona la dirección del servidor eD2K recomendado priorizando el que más archivos comparte
+/// y más usuarios activos tiene, penalizando servidores con fallos recientes o latencia alta.
+fn select_recommended_server_address(servers: &[mule_core::model::Ed2kServer]) -> Option<String> {
+    servers
+        .iter()
+        .filter(|s| s.filter_status == mule_core::model::ServerFilterStatus::Allowed)
+        .min_by(|a, b| {
+            let a_dead = a.failed_count > 0;
+            let b_dead = b.failed_count > 0;
+            a_dead
+                .cmp(&b_dead)
+                .then_with(|| a.failed_count.cmp(&b.failed_count))
+                .then_with(|| b.files.cmp(&a.files))
+                .then_with(|| b.users.cmp(&a.users))
+                .then_with(|| {
+                    let pa = if a.ping > 0 { a.ping } else { u32::MAX };
+                    let pb = if b.ping > 0 { b.ping } else { u32::MAX };
+                    pa.cmp(&pb)
+                })
+                .then_with(|| b.preference.cmp(&a.preference))
+        })
+        .map(|s| s.address.clone())
+}
+
 pub async fn handle_servers_list(state: &AppState) -> Result<Value, JsonRpcError> {
-    let dl = state.downloads.lock().await;
-    let servers = dl.list_servers()?;
+    let mut servers = {
+        let dl = state.downloads.lock().await;
+        dl.list_servers()?
+    };
+    let snap = state.server_session.snapshot().await;
+    if let Some(ref conn_addr) = snap.server_address {
+        for srv in &mut servers {
+            if &srv.address == conn_addr {
+                if let Some(u) = snap.current_users {
+                    srv.users = srv.users.max(u64::from(u));
+                }
+                if let Some(f) = snap.current_files {
+                    srv.files = srv.files.max(u64::from(f));
+                }
+            }
+        }
+    }
+    let recommended_address = select_recommended_server_address(&servers);
     Ok(json!({
         "servers": servers,
         "total": servers.len(),
+        "recommendedAddress": recommended_address,
     }))
 }
 
@@ -521,6 +576,30 @@ pub async fn handle_servers_query_sources(
     Ok(json!({ "sent": true }))
 }
 
+/// Elimina de la base de datos los servidores que ya no figuran en el `server.met` descargado,
+/// conservando siempre el servidor actualmente conectado si existiera.
+pub(crate) async fn prune_absent_servers_after_update(
+    state: &AppState,
+    incoming_addrs: &std::collections::HashSet<String>,
+) -> Result<usize, JsonRpcError> {
+    if incoming_addrs.is_empty() {
+        return Ok(0);
+    }
+    let connected_addr = state.server_session.snapshot().await.server_address;
+    let mut dl = state.downloads.lock().await;
+    let existing = dl.list_servers()?;
+    let mut pruned = 0usize;
+    for srv in existing {
+        if !incoming_addrs.contains(&srv.address)
+            && connected_addr.as_deref() != Some(srv.address.as_str())
+            && dl.delete_server(&srv.address)?
+        {
+            pruned += 1;
+        }
+    }
+    Ok(pruned)
+}
+
 pub async fn handle_servers_update_from_url(
     state: &AppState,
     params: Option<Value>,
@@ -543,12 +622,21 @@ pub async fn handle_servers_update_from_url(
     let parsed = mule_format::ServerMetFile::read_from(&mut cursor)
         .map_err(|e| JsonRpcError::business(format!("Failed to parse server.met: {e}")))?;
 
+    let incoming_addrs: std::collections::HashSet<String> = parsed
+        .servers
+        .iter()
+        .map(|s| format!("{}:{}", s.ip, s.port))
+        .collect();
+
     let (total, imported, allowed_count, blocked_count) =
         import_parsed_server_met(state, parsed).await?;
 
-    if total > 0 {
+    let pruned_count = if total > 0 {
         save_server_met_backup_bytes(state, &bytes).await;
-    }
+        prune_absent_servers_after_update(state, &incoming_addrs).await?
+    } else {
+        0
+    };
 
     Ok(json!({
         "url": url,
@@ -556,6 +644,7 @@ pub async fn handle_servers_update_from_url(
         "imported": imported,
         "allowedCount": allowed_count,
         "blockedCount": blocked_count,
+        "prunedCount": pruned_count,
     }))
 }
 

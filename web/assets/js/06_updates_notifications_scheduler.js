@@ -1553,6 +1553,12 @@ client.on('autograb.progress', (params) => {
   }
 });
 
+client.on('media.releasesProgress', (params) => {
+  if (typeof window.handleReleasesProgressEvent === 'function') {
+    window.handleReleasesProgressEvent(params || {});
+  }
+});
+
 client.on('event.downloadCompleted', (d) => {
   const dl = d && d.download ? d.download : d;
   const name = fixMojibake((dl && (dl.fileName || dl.file_name)) || 'Archivo');

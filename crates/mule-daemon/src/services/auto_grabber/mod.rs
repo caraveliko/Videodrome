@@ -72,6 +72,8 @@ pub(super) const STALL_BLACKLIST_TTL_MS: i64 = 24 * 3600 * 1000;
 pub(super) const UPGRADE_CHECK_INTERVAL_MS: i64 = 12 * 3600 * 1000;
 /// Ganancia mínima de puntuación requerida para activar una mejora automática.
 pub(super) const MIN_UPGRADE_SCORE_DELTA: i32 = 35;
+/// Número mínimo de fuentes confirmadas requerido para iniciar una mejora automática de calidad.
+pub(super) const MIN_UPGRADE_CONFIRMED_SOURCES: u64 = 1;
 /// Número mínimo de episodios faltantes en una misma temporada para buscar primero un paquete de temporada.
 pub(super) const MIN_WANTED_EPS_FOR_SEASON_PACK: usize = 3;
 /// Puntuación mínima requerida para aceptar un paquete de temporada.

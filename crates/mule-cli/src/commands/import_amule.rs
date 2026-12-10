@@ -194,6 +194,8 @@ pub fn run_import_amule(
                             ping: s.ping,
                             preference: s.preference,
                             failed_count: s.failed_count,
+                            users: 0,
+                            files: 0,
                             dyn_ip: s.dyn_ip,
                             version: s.version,
                             filter_status: mule_core::model::ServerFilterStatus::Allowed,

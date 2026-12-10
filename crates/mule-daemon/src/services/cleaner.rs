@@ -927,6 +927,20 @@ impl MediaCleaner {
                     continue;
                 }
 
+                // No retirar de la lista las descargas ya completadas: permanecen visibles
+                // hasta que el usuario pulse explícitamente «Limpiar».
+                let is_download_completed = Uuid::parse_str(&dl_id_str)
+                    .ok()
+                    .and_then(|uuid| dl_svc.get_download(&uuid))
+                    .map(|snap| snap.status.eq_ignore_ascii_case("completed"))
+                    .unwrap_or(false);
+                if is_download_completed {
+                    if !dry_run {
+                        ag_state.active_grabs.remove(&dl_id_str);
+                    }
+                    continue;
+                }
+
                 // Comprobar si el episodio o película correspondiente ya está completado en disco
                 let already_completed =
                     if let Ok(Some(ep)) = db.find_episode_by_download_id(&dl_id_str) {

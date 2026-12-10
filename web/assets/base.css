@@ -467,8 +467,6 @@ tr:hover td { background: rgba(255, 255, 255, 0.025); }
   padding: 6px;
   border-radius: 4px;
   border: 1px solid var(--border);
-  max-height: 50px;
-  overflow-y: auto;
 }
 .part-block {
   width: 8px;
@@ -3535,6 +3533,8 @@ main {
 /* === AUTO-GRAB LIVE PILL & DRAWER LATERAL === */
 .media-op-pill {
   display: none;
+  flex: 0 0 auto;
+  flex-shrink: 0;
   background: rgba(15, 23, 42, 0.94);
   border: 1px solid rgba(59, 130, 246, 0.55);
   border-radius: 10px;
