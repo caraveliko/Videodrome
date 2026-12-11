@@ -38,10 +38,10 @@ impl DaemonSession {
     }
 
     pub fn generate_token() -> String {
-        use rand::rngs::OsRng;
-        use rand::TryRngCore;
+        use rand::rngs::SysRng;
+        use rand::TryRng;
         let mut bytes = [0u8; AUTH_TOKEN_BYTES];
-        OsRng
+        SysRng
             .try_fill_bytes(&mut bytes)
             .expect("OS CSPRNG must be available");
         hex::encode(bytes)

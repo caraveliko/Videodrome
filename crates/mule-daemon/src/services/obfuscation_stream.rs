@@ -10,7 +10,7 @@ use mule_protocol::ed2k::obfuscation::{
     generate_semi_random_marker, Dh768KeyPair, WireObfuscationCipher, ENM_OBFUSCATION,
     MAGICVALUE_SYNC,
 };
-use rand::Rng;
+use rand::RngExt;
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
