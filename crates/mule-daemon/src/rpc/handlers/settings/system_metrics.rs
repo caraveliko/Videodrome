@@ -7,6 +7,9 @@ use crate::error::JsonRpcError;
 use crate::rpc::methods::DAEMON_VERSION;
 use crate::state::AppState;
 
+/// Tiempo máximo de espera para inspeccionar el estado de montaje del NAS sin bloquear la telemetría.
+const NAS_INSPECT_TIMEOUT_MS: u64 = 2_000;
+
 fn query_disk_space(path: &std::path::Path) -> (Option<u64>, Option<u64>) {
     let check_path = if path.exists() {
         path
@@ -232,11 +235,15 @@ pub async fn handle_disk_space(state: &AppState) -> Result<Value, JsonRpcError> 
         .to_string();
 
     let nas_for_inspect = std::path::PathBuf::from(&nas_root_dir);
-    let nfs_status = tokio::task::spawn_blocking(move || {
-        crate::services::nfs_mount::inspect_directory_status(&nas_for_inspect, false)
-    })
+    let nfs_status = tokio::time::timeout(
+        std::time::Duration::from_millis(NAS_INSPECT_TIMEOUT_MS),
+        tokio::task::spawn_blocking(move || {
+            crate::services::nfs_mount::inspect_directory_status(&nas_for_inspect, false)
+        }),
+    )
     .await
-    .ok();
+    .ok()
+    .and_then(|res| res.ok());
 
     let (dl_free, dl_total) = query_disk_space(std::path::Path::new(&default_dl_dir));
     let (data_free, data_total) = query_disk_space(&state.config.data_dir);
@@ -419,11 +426,15 @@ fn parse_nas_telemetry(raw: &str, volume_label: &str) -> Value {
 pub async fn handle_nas_info(state: &AppState) -> Result<Value, JsonRpcError> {
     let effective_nas_root = state.effective_nas_root_dir().await;
     let nas_for_inspect = effective_nas_root.clone();
-    let nfs_status = tokio::task::spawn_blocking(move || {
-        crate::services::nfs_mount::inspect_directory_status(&nas_for_inspect, false)
-    })
+    let nfs_status = tokio::time::timeout(
+        std::time::Duration::from_millis(NAS_INSPECT_TIMEOUT_MS),
+        tokio::task::spawn_blocking(move || {
+            crate::services::nfs_mount::inspect_directory_status(&nas_for_inspect, false)
+        }),
+    )
     .await
-    .ok();
+    .ok()
+    .and_then(|res| res.ok());
 
     let attach_nfs = |mut v: Value| -> Value {
         if let (Some(obj), Some(ref status)) = (v.as_object_mut(), &nfs_status) {
