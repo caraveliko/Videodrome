@@ -16,7 +16,7 @@ impl KadId {
     }
 
     pub fn random() -> Self {
-        use rand::RngCore;
+        use rand::Rng;
         let mut bytes = [0u8; 16];
         rand::rng().fill_bytes(&mut bytes);
         Self(bytes)

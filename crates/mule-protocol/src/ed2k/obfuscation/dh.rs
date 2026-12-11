@@ -4,7 +4,7 @@
 //! Acuerdo de claves Diffie-Hellman MODP de 768 bits para la ofuscación con servidores eMule.
 
 use num_bigint::BigUint;
-use rand::RngCore;
+use rand::Rng;
 
 /// Módulo primo fijo de 768 bits (96 bytes) utilizado por eMule (`dh768_p`).
 pub const DH768_P: [u8; 96] = [
@@ -30,7 +30,7 @@ pub struct Dh768KeyPair {
 
 impl Dh768KeyPair {
     /// Genera un nuevo par de claves DH-768 utilizando el generador aleatorio proporcionado.
-    pub fn generate<R: RngCore>(rng: &mut R) -> Self {
+    pub fn generate<R: Rng>(rng: &mut R) -> Self {
         let mut priv_bytes = [0u8; 16];
         rng.fill_bytes(&mut priv_bytes);
         // Asegurar que la clave privada no sea cero

@@ -3,7 +3,7 @@
 
 //! Entramado y estructuras de paquetes para saludos (handshakes) de ofuscación del protocolo de eMule.
 
-use rand::RngCore;
+use rand::Rng;
 
 use crate::ed2k::{PR_ED2K, PR_EMULE, PR_EMULE_COMPRESSED};
 
@@ -31,7 +31,7 @@ pub fn is_standard_protocol_marker(byte: u8) -> bool {
 
 /// Genera un byte semialeatorio garantizando que NO colisione con los marcadores
 /// de protocolo estándar ni con el primer byte del prefijo oportunista `PC26`.
-pub fn generate_semi_random_marker<R: RngCore>(rng: &mut R) -> u8 {
+pub fn generate_semi_random_marker<R: Rng>(rng: &mut R) -> u8 {
     loop {
         let b = (rng.next_u32() & 0xFF) as u8;
         if !is_standard_protocol_marker(b) && b != PC26_OPPORTUNISTIC_MAGIC[0] {
@@ -59,7 +59,7 @@ pub struct ClientInitiatorPacket {
 
 impl ClientInitiatorPacket {
     /// Construye un nuevo paquete iniciador de cliente con relleno aleatorio de hasta `max_padding` bytes.
-    pub fn new<R: RngCore>(rng: &mut R, max_padding: u8) -> Self {
+    pub fn new<R: Rng>(rng: &mut R, max_padding: u8) -> Self {
         let marker = generate_semi_random_marker(rng);
         let random_key_part = rng.next_u32();
         let pad_len = if max_padding > 0 {
@@ -114,7 +114,7 @@ pub struct ClientResponderPacket {
 
 impl ClientResponderPacket {
     /// Construye un nuevo paquete respondedor de cliente con relleno aleatorio de hasta `max_padding` bytes.
-    pub fn new<R: RngCore>(rng: &mut R, max_padding: u8) -> Self {
+    pub fn new<R: Rng>(rng: &mut R, max_padding: u8) -> Self {
         let pad_len = if max_padding > 0 {
             (rng.next_u32() % (max_padding as u32 + 1)) as u8
         } else {
