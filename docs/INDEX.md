@@ -72,16 +72,34 @@
 
 | Archivo | Función |
 |---|---|
-| `src/main.rs` | Punto de entrada del binario CLI |
+| `src/main.rs` | Punto de entrada del binario CLI con flags globales (`--url`, `--token`, `--data-dir`, `--profile`, `--json`) |
 | `src/lib.rs` | Biblioteca del CLI |
-| `src/commands/mod.rs` | Módulo de subcomandos |
-| `src/commands/hash.rs` | Comando de cálculo de hash eD2K |
-| `src/commands/import_amule.rs` | Importación desde perfiles/configuración de aMule |
-| `src/commands/known_met.rs` | Inspección y volcado de archivos `known.met` |
-| `src/commands/link.rs` | Comando de generación de enlaces eD2K |
-| `src/commands/part_met.rs` | Comando de inspección de archivos `.part.met` |
-| `src/commands/update.rs` | Subcomando `update` (`status`, `check`, `upload`, `rollback`) para gestionar actualizaciones vía HTTP/RPC |
-| `tests/cli_suite/` | Suite consolidada: `main.rs`, `import_amule_tests.rs`, `make_link_tests.rs`, `update_command_tests.rs` |
+| `src/client.rs` | Cliente compartido HTTP (`POST /api/rpc`) y WebSocket (`WS /rpc` + `events.subscribe`), más gestión de perfiles |
+| `src/output.rs` | Formateo humano, barras de progreso Unicode, salida JSON y resolución de prefijos de ID |
+| `src/tui/mod.rs` | Bucle asíncrono del Cockpit TUI (`mule-cli ui` / `top`) con teclado, ratón y WebSocket |
+| `src/tui/state.rs` | Estado reactivo de la TUI, anillo de ancho de banda y caché de pósters |
+| `src/tui/render.rs` | Renderizado TrueColor (`ratatui`), gráficas `Sparkline`, mapa de partes e imágenes (`ratatui-image`) |
+| `src/commands/mod.rs` | Registro de subcomandos |
+| `src/commands/system.rs` | Subcomando `system` (`sys`): diagnóstico, logs, copias de seguridad y control del demonio |
+| `src/commands/downloads.rs` | Subcomando `downloads` (`dl`): ciclo de vida completo de descargas eD2K/Torrent |
+| `src/commands/search.rs` | Subcomando `search`: búsqueda en vivo en Kad y servidores vía WebSocket |
+| `src/commands/media.rs` | Subcomando `media`: gestión de biblioteca multimedia (Radarr/Sonarr nativo) |
+| `src/commands/subtitles.rs` | Subcomandos `subtitles` (`sub`), `indexer` (`idx`) y `play` (streaming externo) |
+| `src/commands/servers.rs` | Subcomando `servers` (`srv`): gestión y conexión de servidores eD2K |
+| `src/commands/kad.rs` | Subcomando `kad`: control y bootstrap de la red DHT Kademlia |
+| `src/commands/network.rs` | Subcomando `network` (`net`): política de red, *kill switch*, límites, filtro IP y UPnP |
+| `src/commands/shares.rs` | Subcomando `shares`: archivos compartidos, subidas y categorías |
+| `src/commands/settings.rs` | Subcomando `settings` (`cfg`): ajustes en caliente, historial y notificaciones |
+| `src/commands/identity.rs` | Subcomandos `identity` (`id`), `credits` y `friends` |
+| `src/commands/profile.rs` | Subcomando `profile`: perfiles de conexión locales y remotos (`cli_profiles.json`) |
+| `src/commands/rpc.rs` | Subcomando `rpc`: invocación directa de cualquier método JSON-RPC |
+| `src/commands/update.rs` | Subcomando `update` (`status`, `check`, `upload`, `rollback`) vía HTTP/RPC |
+| `src/commands/hash.rs` | Comando offline de cálculo de hash eD2K/AICH |
+| `src/commands/import_amule.rs` | Importación offline desde perfiles/configuración de aMule |
+| `src/commands/known_met.rs` | Inspección offline de archivos `known.met` |
+| `src/commands/link.rs` | Validación offline de enlaces `ed2k://` |
+| `src/commands/part_met.rs` | Inspección offline de archivos `.part.met` |
+| `tests/cli_suite/` | Suite consolidada: `main.rs`, `domain_commands_tests.rs`, `rpc_and_profile_tests.rs`, `tui_tests.rs`, `import_amule_tests.rs`, `make_link_tests.rs`, `update_command_tests.rs` |
 
 ### `mule-core` — Modelo de dominio y persistencia
 

@@ -303,14 +303,48 @@ El proyecto está estructurado en **12 crates modulares** en Rust con separació
 
 ```mermaid
 flowchart LR
-    U["WebUI (:4660) / Tray / CLI"] --> D["mule-daemon (Tokio + Axum)"]
-    AI["Agentes IA (mule-mcp / mule-assistant)"] --> D
-    P2P["Redes eD2K / Kad / Magnet"] --> POL["mule-network-policy (Anti-SSRF + Solo Vídeo)"]
-    POL --> D
-    D --> CORE["mule-core (SQLite + Disperso + Filmoteca)"]
-    D --> TOR["mule-torrent (Magnet sin seeding)"]
-    D --> PROTO["mule-protocol / mule-crypto (PC26 + MD4/AICH)"]
-    CORE --> OUT["Plex / Jellyfin / Kodi + Notificaciones"]
+    subgraph CLIENTS["🖥️ Clientes y Agentes (HTTP / WS JSON-RPC)"]
+        WEB["WebUI (:4660) & Tray"]
+        CLI["mule-cli (CLI + Cockpit TUI)"]
+        AI["mule-mcp / mule-assistant"]
+    end
+
+    subgraph CORE["⚙️ Núcleo Videodrome"]
+        DAEMON["mule-daemon\n(Tokio + Axum + Servarr)"]
+        MCORE["mule-core\n(SQLite WAL + Disperso + Filmoteca)"]
+        TOR["mule-torrent\n(Magnet sin seeding)"]
+    end
+
+    subgraph SEC["🛡️ Protocolo, Cripto y Seguridad"]
+        POL["mule-network-policy & mule-filter\n(Anti-SSRF + Solo Vídeo + ipfilter)"]
+        PROTO["mule-protocol / mule-crypto / mule-format\n(eD2K/Kad + PC26 + MD4/AICH + .met)"]
+    end
+
+    subgraph EXT["🌐 Redes y Salida"]
+        NET["Redes eD2K / Kad DHT / Magnet"]
+        SRV["Torznab / TMDB / OpenSubtitles"]
+        OUT["Plex / Jellyfin / Kodi + Notificaciones"]
+    end
+
+    WEB & CLI & AI --> DAEMON
+    DAEMON --> MCORE
+    DAEMON --> TOR
+    DAEMON & TOR -.-> POL
+    DAEMON --> PROTO
+    PROTO <--> NET
+    TOR <--> NET
+    DAEMON <--> SRV
+    MCORE --> OUT
+
+    classDef client fill:#1e3a5f,stroke:#60a5fa,color:#e2e8f0
+    classDef core fill:#14532d,stroke:#4ade80,color:#e2e8f0
+    classDef sec fill:#581c87,stroke:#c084fc,color:#e2e8f0
+    classDef ext fill:#334155,stroke:#94a3b8,color:#e2e8f0
+
+    class WEB,CLI,AI client
+    class DAEMON,MCORE,TOR core
+    class POL,PROTO sec
+    class NET,SRV,OUT ext
 ```
 
 <details>
@@ -328,7 +362,7 @@ flowchart LR
 | **`crates/mule-format`** | Decodificación y serialización acotada de formatos clásicos (`.met`, `.dat`, enlaces eD2K). |
 | **`crates/mule-mcp`** | Servidor MCP con 98 herramientas gobernadas por perfiles (`read`, `safe`, `full`) para asistentes y agentes de IA. |
 | **`crates/mule-assistant`** | Orquestador LLM local en loopback (Ollama/`llama.cpp`, REPL y servidor WebSocket) sobre las herramientas MCP. |
-| **`crates/mule-cli`** | CLI de control (`inspect-link`, `hash`, `make-link`, `inspect-part-met`, `inspect-known-met`, `import-amule` y `update`). |
+| **`crates/mule-cli`** | Plano de control completo en consola (`ui`/`top` Cockpit TUI con imágenes, `system`, `downloads`, `search`, `media`, `subtitles`, `indexer`, `servers`, `kad`, `network`, `shares`, `settings`, `identity`, `credits`, `friends`, `play`, `profile`, `rpc`, `update`, `completions` y utilidades offline). |
 | **`crates/mule-test-support`** | Utilidades y *fixtures* compartidos exclusivamente en pruebas de integración entre crates (100 % sin conexión). |
 
 </details>
