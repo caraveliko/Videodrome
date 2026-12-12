@@ -10,7 +10,7 @@
 //! `OP_EMULEPROT` (las tramas Kad `0xD5` vuelven a `OP_KADEMLIAHEADER`), por lo que
 //! las cargas útiles empaquetadas solo pueden transportar códigos de operación PR_EMULE en el canal entre pares.
 
-use std::io::Read;
+use std::cell::RefCell;
 
 /// Límite por defecto de `Packet::UnPackPacket` de eMule para paquetes entre **pares**
 /// (`uMaxDecompressedSize = 50000u`). Los paquetes de servidor usan 250 KB en origen;
@@ -31,32 +31,147 @@ pub const KAD_UDP_PACK_MIN_SIZE: usize = 200;
 /// (`ClientUDPSocket.cpp:93` — bucle de reintento acotado por `nNewSize < 250000`).
 pub const PACKED_KAD_UDP_MAX_DECOMPRESSED: usize = 250_000;
 
-/// Comprime `payload` con zlib en `Z_BEST_COMPRESSION` y devuelve el flujo
+/// Capacidad mínima del incremento de búfer al descomprimir tramas zlib.
+const UNPACK_GROW_STEP: usize = 4096;
+
+thread_local! {
+    /// Motor zlib reutilizable por hilo para evitar asignar ~256 KiB de estado por paquete.
+    static TLS_ZLIB_COMPRESS: RefCell<flate2::Compress> =
+        RefCell::new(flate2::Compress::new(flate2::Compression::default(), true));
+    /// Descompresor zlib reutilizable por hilo para evitar asignaciones repetidas del diccionario.
+    static TLS_ZLIB_DECOMPRESS: RefCell<flate2::Decompress> =
+        RefCell::new(flate2::Decompress::new(true));
+}
+
+/// Comprime `payload` escribiendo directamente tras `prefix` mediante `Compress::compress_vec`
+/// reutilizando el contexto `flate2::Compress` sin asignaciones de diccionario.
+fn compress_into_with_prefix(
+    comp: &mut flate2::Compress,
+    prefix: &[u8],
+    payload: &[u8],
+) -> Option<Vec<u8>> {
+    if payload.len() <= 1 {
+        return None;
+    }
+    comp.reset();
+    // Si la compresión supera o iguala `payload.len()`, descartamos inmediatamente (ahorro CPU/RAM).
+    let max_useful_out = prefix.len() + payload.len();
+    let mut out = Vec::with_capacity(max_useful_out);
+    out.extend_from_slice(prefix);
+
+    let mut in_offset = 0usize;
+    loop {
+        let before_in = comp.total_in();
+        let before_out = comp.total_out();
+        let status = comp
+            .compress_vec(
+                &payload[in_offset..],
+                &mut out,
+                flate2::FlushCompress::Finish,
+            )
+            .ok()?;
+        let consumed = (comp.total_in() - before_in) as usize;
+        let produced = (comp.total_out() - before_out) as usize;
+        in_offset += consumed;
+
+        if out.len() >= max_useful_out {
+            // Ya no puede quedar estrictamente menor que `payload.len()`.
+            return None;
+        }
+        match status {
+            flate2::Status::StreamEnd => {
+                let compressed_len = out.len().saturating_sub(prefix.len());
+                return (compressed_len < payload.len()).then_some(out);
+            }
+            flate2::Status::Ok | flate2::Status::BufError => {
+                if consumed == 0 && produced == 0 {
+                    if out.len() == out.capacity() {
+                        // La capacidad ya era `max_useful_out`: no puede ser más pequeño que `payload`.
+                        return None;
+                    }
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// Descomprime `payload` reutilizando `flate2::Decompress` con límite estricto `max_decompressed`.
+fn decompress_bounded_using(
+    decomp: &mut flate2::Decompress,
+    payload: &[u8],
+    max_decompressed: usize,
+) -> Option<Vec<u8>> {
+    decomp.reset(true);
+    let initial_cap = payload.len().saturating_mul(2).clamp(64, max_decompressed.max(64));
+    let mut out = Vec::with_capacity(initial_cap);
+    let mut in_offset = 0usize;
+    let hard_cap = max_decompressed.saturating_add(1);
+
+    loop {
+        if out.len() == out.capacity() {
+            if out.len() >= hard_cap {
+                return None;
+            }
+            let grow = out.capacity().max(UNPACK_GROW_STEP).min(hard_cap - out.len());
+            out.reserve_exact(grow);
+        }
+
+        let before_in = decomp.total_in();
+        let before_out = decomp.total_out();
+        let status = decomp
+            .decompress_vec(
+                &payload[in_offset..],
+                &mut out,
+                flate2::FlushDecompress::None,
+            )
+            .ok()?;
+        let consumed = (decomp.total_in() - before_in) as usize;
+        let produced = (decomp.total_out() - before_out) as usize;
+        in_offset += consumed;
+
+        if out.len() > max_decompressed {
+            return None;
+        }
+
+        match status {
+            flate2::Status::StreamEnd => return Some(out),
+            flate2::Status::Ok | flate2::Status::BufError => {
+                if consumed == 0 && produced == 0 && out.len() < out.capacity() {
+                    // Flujo truncado: el decodificador necesita más bytes de entrada que ya no existen.
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// Comprime `payload` con zlib (nivel equilibrado por defecto) y devuelve el flujo
 /// comprimido **únicamente cuando es estrictamente menor** que la entrada —
 /// en caso contrario, eMule envía el paquete sin comprimir (`Packets.cpp:204-211`).
 pub fn pack_payload(payload: &[u8]) -> Option<Vec<u8>> {
-    let compressed = {
-        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
-        use std::io::Write;
-        enc.write_all(payload).ok()?;
-        enc.finish().ok()?
-    };
-    (compressed.len() < payload.len()).then_some(compressed)
+    TLS_ZLIB_COMPRESS.with(|cell| {
+        if let Ok(mut comp) = cell.try_borrow_mut() {
+            compress_into_with_prefix(&mut comp, &[], payload)
+        } else {
+            let mut fallback = flate2::Compress::new(flate2::Compression::default(), true);
+            compress_into_with_prefix(&mut fallback, &[], payload)
+        }
+    })
 }
 
 /// Descomprime una carga útil empaquetada con un límite estricto de tamaño descomprimido, reflejando
 /// `Packet::UnPackPacket(uMaxDecompressedSize)`. Devuelve `None` en datos
 /// truncados, corruptos o de tamaño excesivo.
 pub fn unpack_payload(payload: &[u8], max_decompressed: usize) -> Option<Vec<u8>> {
-    let mut decoder = flate2::read::ZlibDecoder::new(payload).take(max_decompressed as u64 + 1);
-    let mut out = Vec::new();
-    decoder.read_to_end(&mut out).ok()?;
-    // eMule acepta un flujo zlib válido incluso cuando se descomprime a cero
-    // bytes (`size = unpackedsize` — el paquete se despacha vacío).
-    if out.len() > max_decompressed {
-        return None;
-    }
-    Some(out)
+    TLS_ZLIB_DECOMPRESS.with(|cell| {
+        if let Ok(mut decomp) = cell.try_borrow_mut() {
+            decompress_bounded_using(&mut decomp, payload, max_decompressed)
+        } else {
+            let mut fallback = flate2::Decompress::new(true);
+            decompress_bounded_using(&mut fallback, payload, max_decompressed)
+        }
+    })
 }
 
 /// Desempaqueta una trama `PR_EMULE_COMPRESSED` (`0xD4`) en el paquete que ven los
@@ -120,7 +235,7 @@ pub fn maybe_pack(
 /// Empaqueta un datagrama UDP de Kad `[proto][opcode][payload]` del mismo modo
 /// que lo hace `CKademliaUDPListener::SendPacket`: cuando la carga útil supera
 /// `KAD_UDP_PACK_MIN_SIZE` y zlib la reduce estrictamente, el datagrama se
-/// reemite como `[PR_KADEMLIA_PACKED (0xE5)][opcode][flujo zlib]`.
+/// reemite como `[PR_KADEMLIA_PACKED (0xE5)][opcode][flujo zlib]` en una sola asignación.
 /// Cualquier otra cosa — protocolo no Kad, carga útil pequeña, datos no comprimibles —
 /// se devuelve sin cambios (prestada, sin copia).
 pub fn pack_kad_datagram(datagram: &[u8]) -> std::borrow::Cow<'_, [u8]> {
@@ -129,11 +244,16 @@ pub fn pack_kad_datagram(datagram: &[u8]) -> std::borrow::Cow<'_, [u8]> {
         && datagram[0] == PR_KADEMLIA
         && datagram.len() - 2 > KAD_UDP_PACK_MIN_SIZE
     {
-        if let Some(compressed) = pack_payload(&datagram[2..]) {
-            let mut out = Vec::with_capacity(2 + compressed.len());
-            out.push(PR_KADEMLIA_PACKED);
-            out.push(datagram[1]);
-            out.extend_from_slice(&compressed);
+        let prefix = [PR_KADEMLIA_PACKED, datagram[1]];
+        let packed = TLS_ZLIB_COMPRESS.with(|cell| {
+            if let Ok(mut comp) = cell.try_borrow_mut() {
+                compress_into_with_prefix(&mut comp, &prefix, &datagram[2..])
+            } else {
+                let mut fallback = flate2::Compress::new(flate2::Compression::default(), true);
+                compress_into_with_prefix(&mut fallback, &prefix, &datagram[2..])
+            }
+        });
+        if let Some(out) = packed {
             return out.into();
         }
     }

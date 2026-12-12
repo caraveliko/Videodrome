@@ -8,6 +8,20 @@
 //! profunda de paquetes (DPI) en redes de pares eD2K y datagramas Kad. No constituye un cifrador
 //! de propósito general para la confidencialidad de datos.
 
+/// Número de bytes iniciales descartados por el estándar de ofuscación de eMule.
+const EMULE_DROP_BYTES: usize = 1024;
+
+/// Tabla de permutación identidad precalculada en tiempo de compilación (`0..=255`).
+const IDENTITY_SBOX: [u8; 256] = {
+    let mut s = [0u8; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        s[i] = i as u8;
+        i += 1;
+    }
+    s
+};
+
 /// Cifrador de flujo de ofuscación de cable de eMule con tabla de permutación de 256 bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WireObfuscationCipher {
@@ -26,20 +40,24 @@ impl WireObfuscationCipher {
             !key.is_empty(),
             "La clave de ofuscación no puede estar vacía"
         );
-        let mut state = [0u8; 256];
-        for (i, item) in state.iter_mut().enumerate() {
-            *item = i as u8;
-        }
+        let mut state = IDENTITY_SBOX;
         let mut j: u8 = 0;
-        let mut key_idx = 0;
+        let key_len = key.len();
+        let mut key_idx = 0usize;
         for i in 0..256 {
-            j = j.wrapping_add(state[i]).wrapping_add(key[key_idx]);
-            state.swap(i, j as usize);
-            key_idx = (key_idx + 1) % key.len();
+            let si = state[i];
+            j = j.wrapping_add(si).wrapping_add(key[key_idx]);
+            let sj = state[j as usize];
+            state[i] = sj;
+            state[j as usize] = si;
+            key_idx += 1;
+            if key_idx == key_len {
+                key_idx = 0;
+            }
         }
         let mut cipher = Self { state, x: 0, y: 0 };
         if !skip_discard {
-            cipher.drop_bytes(1024);
+            cipher.drop_bytes(EMULE_DROP_BYTES);
         }
         cipher
     }
@@ -51,23 +69,77 @@ impl WireObfuscationCipher {
 
     /// Descarta `count` bytes de flujo de permutación sin modificar la carga útil.
     pub fn drop_bytes(&mut self, count: usize) {
+        let s = &mut self.state;
+        let mut x = self.x;
+        let mut y = self.y;
         for _ in 0..count {
-            self.x = self.x.wrapping_add(1);
-            self.y = self.y.wrapping_add(self.state[self.x as usize]);
-            self.state.swap(self.x as usize, self.y as usize);
+            x = x.wrapping_add(1);
+            let sx = s[x as usize];
+            y = y.wrapping_add(sx);
+            let sy = s[y as usize];
+            s[x as usize] = sy;
+            s[y as usize] = sx;
         }
+        self.x = x;
+        self.y = y;
     }
 
     /// Ofusca o desofusca bytes in situ mediante la permutación de cable.
+    ///
+    /// Mantiene `x` e `y` en registros locales y desenrolla de 4 en 4 bytes para minimizar
+    /// accesos a memoria y permitir a LLVM eliminar las comprobaciones de límites sin `unsafe`.
     pub fn process(&mut self, data: &mut [u8]) {
-        for byte in data.iter_mut() {
-            self.x = self.x.wrapping_add(1);
-            self.y = self.y.wrapping_add(self.state[self.x as usize]);
-            self.state.swap(self.x as usize, self.y as usize);
-            let xor_index = self.state[self.x as usize].wrapping_add(self.state[self.y as usize]);
-            let k = self.state[xor_index as usize];
-            *byte ^= k;
+        let s = &mut self.state;
+        let mut x = self.x;
+        let mut y = self.y;
+
+        let (chunks, remainder) = data.as_chunks_mut::<4>();
+        for chunk in chunks {
+            x = x.wrapping_add(1);
+            let sx0 = s[x as usize];
+            y = y.wrapping_add(sx0);
+            let sy0 = s[y as usize];
+            s[x as usize] = sy0;
+            s[y as usize] = sx0;
+            chunk[0] ^= s[sx0.wrapping_add(sy0) as usize];
+
+            x = x.wrapping_add(1);
+            let sx1 = s[x as usize];
+            y = y.wrapping_add(sx1);
+            let sy1 = s[y as usize];
+            s[x as usize] = sy1;
+            s[y as usize] = sx1;
+            chunk[1] ^= s[sx1.wrapping_add(sy1) as usize];
+
+            x = x.wrapping_add(1);
+            let sx2 = s[x as usize];
+            y = y.wrapping_add(sx2);
+            let sy2 = s[y as usize];
+            s[x as usize] = sy2;
+            s[y as usize] = sx2;
+            chunk[2] ^= s[sx2.wrapping_add(sy2) as usize];
+
+            x = x.wrapping_add(1);
+            let sx3 = s[x as usize];
+            y = y.wrapping_add(sx3);
+            let sy3 = s[y as usize];
+            s[x as usize] = sy3;
+            s[y as usize] = sx3;
+            chunk[3] ^= s[sx3.wrapping_add(sy3) as usize];
         }
+
+        for byte in remainder {
+            x = x.wrapping_add(1);
+            let sx = s[x as usize];
+            y = y.wrapping_add(sx);
+            let sy = s[y as usize];
+            s[x as usize] = sy;
+            s[y as usize] = sx;
+            *byte ^= s[sx.wrapping_add(sy) as usize];
+        }
+
+        self.x = x;
+        self.y = y;
     }
 
     /// Devuelve los índices internos actuales `(x, y)` para depuración o inspección de estado.

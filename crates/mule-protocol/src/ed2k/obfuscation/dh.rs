@@ -5,6 +5,7 @@
 
 use num_bigint::BigUint;
 use rand::Rng;
+use std::sync::OnceLock;
 
 /// Módulo primo fijo de 768 bits (96 bytes) utilizado por eMule (`dh768_p`).
 pub const DH768_P: [u8; 96] = [
@@ -18,6 +19,18 @@ pub const DH768_P: [u8; 96] = [
 
 /// Generador $g = 2$.
 pub const DH768_G: u32 = 2;
+
+/// Caché global del módulo primo DH-768 para evitar reasignar el `BigUint` en cada saludo.
+fn dh768_prime() -> &'static BigUint {
+    static PRIME: OnceLock<BigUint> = OnceLock::new();
+    PRIME.get_or_init(|| BigUint::from_bytes_be(&DH768_P))
+}
+
+/// Caché global del generador DH-768 ($g = 2$).
+fn dh768_generator() -> &'static BigUint {
+    static GEN: OnceLock<BigUint> = OnceLock::new();
+    GEN.get_or_init(|| BigUint::from(DH768_G))
+}
 
 /// Par de claves Diffie-Hellman de 768 bits.
 #[derive(Clone, Debug)]
@@ -36,11 +49,8 @@ impl Dh768KeyPair {
         // Asegurar que la clave privada no sea cero
         priv_bytes[0] |= 1;
 
-        let p = BigUint::from_bytes_be(&DH768_P);
-        let g = BigUint::from(DH768_G);
         let a = BigUint::from_bytes_be(&priv_bytes);
-
-        let public_num = g.modpow(&a, &p);
+        let public_num = dh768_generator().modpow(&a, dh768_prime());
         let public_key = encode_biguint_96(&public_num);
 
         Self {
@@ -51,11 +61,10 @@ impl Dh768KeyPair {
 
     /// Calcula el secreto compartido $S = B^a \pmod p$ a partir de la clave pública remota de 96 bytes $B$.
     pub fn compute_shared_secret(&self, remote_public_bytes: &[u8; 96]) -> [u8; 96] {
-        let p = BigUint::from_bytes_be(&DH768_P);
         let a = BigUint::from_bytes_be(&self.private_key);
         let b = BigUint::from_bytes_be(remote_public_bytes);
 
-        let s = b.modpow(&a, &p);
+        let s = b.modpow(&a, dh768_prime());
         encode_biguint_96(&s)
     }
 }

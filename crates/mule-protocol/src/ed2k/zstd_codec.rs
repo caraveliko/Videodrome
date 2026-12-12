@@ -3,9 +3,11 @@
 
 //! Códec puro y acotado de compresión Zstd para bloques compatibles con `PC26`.
 //!
-//! Protege frente a bombas de descompresión deteniendo la lectura inmediatamente
-//! cuando los bytes descomprimidos superan `max_out`.
+//! Reutiliza contextos `ZSTD_CCtx`/`ZSTD_DCtx` por hilo para evitar asignaciones de ~1 MiB
+//! por bloque, y protege frente a bombas de descompresión deteniendo la lectura cuando
+//! los bytes descomprimidos superan `max_out`.
 
+use std::cell::RefCell;
 use std::io::{Cursor, Read};
 
 /// Nivel predeterminado de compresión Zstd (equilibrio óptimo velocidad/ratio).
@@ -27,14 +29,40 @@ pub enum ZstdCodecError {
     },
 }
 
-/// Comprime `data` usando Zstd al nivel indicado.
-pub fn compress_zstd_bounded(data: &[u8], level: i32) -> Result<Vec<u8>, ZstdCodecError> {
-    zstd::stream::encode_all(Cursor::new(data), level)
-        .map_err(|e| ZstdCodecError::Io(e.to_string()))
+thread_local! {
+    /// Compresor Zstd reutilizable por hilo (cachea nivel y contexto interno `ZSTD_CCtx`).
+    static TLS_ZSTD_COMPRESSOR: RefCell<Option<(i32, zstd::bulk::Compressor<'static>)>> =
+        const { RefCell::new(None) };
+    /// Descompresor Zstd reutilizable por hilo (cachea contexto interno `ZSTD_DCtx`).
+    static TLS_ZSTD_DECOMPRESSOR: RefCell<Option<zstd::bulk::Decompressor<'static>>> =
+        const { RefCell::new(None) };
 }
 
-/// Descomprime `data` con Zstd asegurando que la salida no supere `max_out` bytes.
-pub fn decompress_zstd_bounded(data: &[u8], max_out: usize) -> Result<Vec<u8>, ZstdCodecError> {
+/// Comprime `data` usando Zstd al nivel indicado reutilizando el contexto del hilo.
+pub fn compress_zstd_bounded(data: &[u8], level: i32) -> Result<Vec<u8>, ZstdCodecError> {
+    TLS_ZSTD_COMPRESSOR.with(|cell| {
+        if let Ok(mut slot) = cell.try_borrow_mut() {
+            let needs_init = match slot.as_ref() {
+                Some((cached_level, _)) => *cached_level != level,
+                None => true,
+            };
+            if needs_init {
+                let comp = zstd::bulk::Compressor::new(level)
+                    .map_err(|e| ZstdCodecError::Io(e.to_string()))?;
+                *slot = Some((level, comp));
+            }
+            if let Some((_, comp)) = slot.as_mut() {
+                return comp
+                    .compress(data)
+                    .map_err(|e| ZstdCodecError::Io(e.to_string()));
+            }
+        }
+        zstd::bulk::compress(data, level).map_err(|e| ZstdCodecError::Io(e.to_string()))
+    })
+}
+
+/// Descomprime un flujo Zstd en modo streaming acotado cuando la cabecera no incluye tamaño conocido.
+fn decompress_zstd_streaming(data: &[u8], max_out: usize) -> Result<Vec<u8>, ZstdCodecError> {
     let decoder = zstd::stream::read::Decoder::new(Cursor::new(data))
         .map_err(|e| ZstdCodecError::Io(e.to_string()))?;
     let mut limited = decoder.take((max_out as u64).saturating_add(1));
@@ -46,6 +74,37 @@ pub fn decompress_zstd_bounded(data: &[u8], max_out: usize) -> Result<Vec<u8>, Z
         return Err(ZstdCodecError::DecompressedExceedsLimit { limit: max_out });
     }
     Ok(out)
+}
+
+/// Descomprime `data` con Zstd asegurando que la salida no supere `max_out` bytes.
+///
+/// Cuando la trama incluye tamaño de contenido en cabecera (caso estándar de `compress_zstd_bounded`),
+/// rechaza bombas de descompresión en $O(1)$ antes de asignar memoria y reutiliza `ZSTD_DCtx` por hilo.
+pub fn decompress_zstd_bounded(data: &[u8], max_out: usize) -> Result<Vec<u8>, ZstdCodecError> {
+    if let Ok(Some(declared_size)) = zstd::zstd_safe::get_frame_content_size(data) {
+        if declared_size > max_out as u64 {
+            return Err(ZstdCodecError::DecompressedExceedsLimit { limit: max_out });
+        }
+        let target_len = declared_size as usize;
+        return TLS_ZSTD_DECOMPRESSOR.with(|cell| {
+            if let Ok(mut slot) = cell.try_borrow_mut() {
+                if slot.is_none() {
+                    let decomp = zstd::bulk::Decompressor::new()
+                        .map_err(|e| ZstdCodecError::Io(e.to_string()))?;
+                    *slot = Some(decomp);
+                }
+                if let Some(decomp) = slot.as_mut() {
+                    return decomp
+                        .decompress(data, target_len)
+                        .map_err(|e| ZstdCodecError::Io(e.to_string()));
+                }
+            }
+            zstd::bulk::decompress(data, target_len)
+                .map_err(|e| ZstdCodecError::Io(e.to_string()))
+        });
+    }
+
+    decompress_zstd_streaming(data, max_out)
 }
 
 #[cfg(test)]

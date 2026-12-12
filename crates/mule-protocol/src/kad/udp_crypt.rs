@@ -20,32 +20,31 @@
 use crate::ed2k::obfuscation::WireObfuscationCipher;
 use md5::{Digest, Md5};
 
-/// eMule `MAGICVALUE_UDP_SYNC_CLIENT` — sanity magic inside encrypted
-/// client-to-client UDP datagrams.
+/// eMule `MAGICVALUE_UDP_SYNC_CLIENT`: valor mágico de validación en datagramas UDP cifrados entre clientes.
 pub const MAGICVALUE_UDP_SYNC_CLIENT: u32 = 0x395F_2EC1;
 
-/// Result of a successful Kad UDP datagram decryption.
+/// Tamaño mínimo de un datagrama UDP cifrado válido: proto(1) + randkey(2) + magic(4) + padbyte(1) + keys(8) + >=1 payload.
+const MIN_ENCRYPTED_UDP_LEN: usize = 17;
+/// Tamaño máximo de relleno (4 bits bajos) + 8 bytes de claves (`receiver_key` + `sender_key`).
+const MAX_PAD_AND_KEYS_LEN: usize = 15 + 8;
+
+/// Resultado de un descifrado correcto de datagrama UDP de Kad.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecryptedKadUdp {
-    /// Decrypted wire packet (proto + opcode + payload), ready for
-    /// `KadCodec::decode`.
+    /// Paquete de cable descifrado (`proto + opcode + payload`), listo para `KadCodec::decode`.
     pub payload: Vec<u8>,
-    /// `dwReceiverKey` transportada en el datagrama (debe coincidir con la clave de verificación
-    /// used for decryption).
+    /// `dwReceiverKey` transportada en el datagrama (debe coincidir con la clave de verificación usada).
     pub receiver_key: u32,
-    /// `dwSenderKey` carried in the datagram.
+    /// `dwSenderKey` transportada en el datagrama.
     pub sender_key: u32,
 }
 
-/// Attempts to decrypt `buf` as an encrypted Kad UDP datagram using
-/// `receiver_verify_key` (the key the remote peer was told to use — for the
-/// UDP firewall check, the `sender_key` we sent in `OP_FWCHECKUDPREQ`).
+/// Intenta descifrar `buf` como un datagrama UDP de Kad cifrado utilizando `receiver_verify_key`.
 ///
-/// Devuelve `None` cuando el búfer no es un paquete cifrado o la magia
-/// does not check out (wrong key / corrupt).
+/// Valida primero el prefijo de 5 bytes (`magic` + `pad_len`) en la pila para descartar ruido UDP
+/// o claves incorrectas con cero asignaciones en el heap y sin descifrar el resto del paquete.
 pub fn decrypt_kad_udp_packet(buf: &[u8], receiver_verify_key: u32) -> Option<DecryptedKadUdp> {
-    // Minimum: proto(1) + randkey(2) + magic(4) + padbyte(1) + keys(8) + >=1 payload
-    if buf.len() <= 16 || receiver_verify_key == 0 {
+    if buf.len() < MIN_ENCRYPTED_UDP_LEN || receiver_verify_key == 0 {
         return None;
     }
     let random_key_part = u16::from_le_bytes([buf[1], buf[2]]);
@@ -57,22 +56,47 @@ pub fn decrypt_kad_udp_packet(buf: &[u8], receiver_verify_key: u32) -> Option<De
     // Ofuscación de cable de eMule (bSkipDiscard=true) → sin descarte de 1024 bytes.
     let mut cipher = WireObfuscationCipher::new(&md5_key, true);
 
-    let mut dec = buf[3..].to_vec();
-    cipher.process(&mut dec);
+    // Descifrar únicamente los primeros 5 bytes en pila (`magic` + `pad_len`) antes de asignar nada.
+    let mut prefix = [0u8; 5];
+    prefix.copy_from_slice(&buf[3..8]);
+    cipher.process(&mut prefix);
 
-    let magic = u32::from_le_bytes(dec[..4].try_into().ok()?);
+    let magic = u32::from_le_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]);
     if magic != MAGICVALUE_UDP_SYNC_CLIENT {
         return None;
     }
-    let pad_len = (dec[4] & 0x0F) as usize;
-    let keys_off = 5 + pad_len;
-    if dec.len() < keys_off + 8 {
+
+    let pad_len = (prefix[4] & 0x0F) as usize;
+    let keys_end = 8 + pad_len + 8;
+    if buf.len() < keys_end {
         return None;
     }
-    let receiver_key = u32::from_le_bytes(dec[keys_off..keys_off + 4].try_into().ok()?);
-    let sender_key = u32::from_le_bytes(dec[keys_off + 4..keys_off + 8].try_into().ok()?);
+
+    // Descifrar relleno + `receiver_key` + `sender_key` en un búfer fijo de pila (máx. 23 bytes).
+    let mut pad_and_keys = [0u8; MAX_PAD_AND_KEYS_LEN];
+    let pk_len = pad_len + 8;
+    pad_and_keys[..pk_len].copy_from_slice(&buf[8..keys_end]);
+    cipher.process(&mut pad_and_keys[..pk_len]);
+
+    let receiver_key = u32::from_le_bytes([
+        pad_and_keys[pad_len],
+        pad_and_keys[pad_len + 1],
+        pad_and_keys[pad_len + 2],
+        pad_and_keys[pad_len + 3],
+    ]);
+    let sender_key = u32::from_le_bytes([
+        pad_and_keys[pad_len + 4],
+        pad_and_keys[pad_len + 5],
+        pad_and_keys[pad_len + 6],
+        pad_and_keys[pad_len + 7],
+    ]);
+
+    // Una única asignación del tamaño exacto para la carga útil final.
+    let mut payload = buf[keys_end..].to_vec();
+    cipher.process(&mut payload);
+
     Some(DecryptedKadUdp {
-        payload: dec[keys_off + 8..].to_vec(),
+        payload,
         receiver_key,
         sender_key,
     })
