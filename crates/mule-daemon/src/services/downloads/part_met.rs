@@ -191,7 +191,7 @@ pub fn import_part_met(
         .find(|a| a.download.ed2k_hash.to_hex().to_lowercase() == ed2k_hex)
     {
         return Err(DaemonError::Business(format!(
-            "Ce fichier .part.met est déjà importé ('{}', statut: {:?})",
+            "Este archivo .part.met ya está importado ('{}', estado: {:?})",
             existing.download.display_name, existing.download.status
         )));
     }

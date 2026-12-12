@@ -225,7 +225,7 @@ impl Session {
 
         let _ = events.send(AssistantEvent::Notice {
             message: format!(
-                "limite de {} tours outils atteinte — réponse interrompue",
+                "límite de {} turnos de herramientas alcanzado — respuesta interrumpida",
                 self.config.max_tool_rounds
             ),
         });

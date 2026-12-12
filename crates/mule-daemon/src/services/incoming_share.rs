@@ -191,7 +191,7 @@ async fn prune_stale_incoming_shares(downloads: &Arc<Mutex<DownloadService>>, di
             Ok(true) => {
                 removed += 1;
                 tracing::info!(
-                    "[INCOMING_SHARE] unshared {} — fichier supprimé du disque",
+                    "[INCOMING_SHARE] compartido {} retirado — archivo eliminado del disco",
                     sf.file_name
                 );
             }

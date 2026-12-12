@@ -204,7 +204,7 @@ async fn handle_chat(
         .unwrap_or("")
         .to_string();
     if text.trim().is_empty() {
-        send_error(out, id, -32602, "paramètre 'text' vide");
+        send_error(out, id, -32602, "parámetro 'text' vacío");
         return;
     }
 
@@ -330,7 +330,7 @@ fn send_result(out: &mpsc::UnboundedSender<Value>, id: Value, result: Value) {
 
 /// Respuesta `error` JSON-RPC (códigos alineados con las convenciones -32xxx).
 fn send_error(out: &mpsc::UnboundedSender<Value>, id: Value, code: i64, message: &str) {
-    warn!("erreur WS {code} : {message}");
+    warn!("error WS {code}: {message}");
     let _ = out.send(json!({
         "jsonrpc": "2.0",
         "id": id,

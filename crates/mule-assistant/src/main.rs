@@ -129,7 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
 
     info!(
-        "session prête — {} outils visibles (profil {})",
+        "sesión lista — {} herramientas visibles (perfil {})",
         session.visible_tool_count(),
         cli.tool_profile.as_str()
     );
@@ -191,7 +191,7 @@ fn print_event_oneshot(ev: &mule_assistant::AssistantEvent) {
     use mule_assistant::AssistantEvent as E;
     match ev {
         E::Token { content } => print!("{content}"),
-        E::ToolStart { name, args } => println!("\n[outil →] {name} {args}"),
+        E::ToolStart { name, args } => println!("\n[herramienta →] {name} {args}"),
         E::ToolResult {
             name,
             is_error,

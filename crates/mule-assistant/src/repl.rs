@@ -31,7 +31,7 @@ pub async fn run_repl(session: &mut Session) -> Result<(), AssistantError> {
     let (confirm_tx, mut confirm_rx) = mpsc::channel::<ConfirmRequest>(8);
 
     println!(
-        "Assistant eMuleRust — {} outils visibles. 'quit' pour sortir.",
+        "Asistente eMuleRust — {} herramientas visibles. 'quit' para salir.",
         session.visible_tool_count()
     );
 
@@ -65,7 +65,7 @@ pub async fn run_repl(session: &mut Session) -> Result<(), AssistantError> {
         )
         .await
         {
-            println!("[erreur] {e}");
+            println!("[error] {e}");
         }
         println!();
     }
@@ -141,14 +141,14 @@ fn print_event(ev: &AssistantEvent) {
             let _ = std::io::stdout().flush();
         }
         AssistantEvent::ToolStart { name, args } => {
-            println!("\n[outil →] {name} {args}");
+            println!("\n[herramienta →] {name} {args}");
         }
         AssistantEvent::ToolResult {
             name,
             is_error,
             content,
         } => {
-            let tag = if *is_error { "erreur" } else { "résultat" };
+            let tag = if *is_error { "error" } else { "resultado" };
             let shown: String = content.chars().take(RESULT_DISPLAY_MAX_CHARS).collect();
             let suffix = if content.chars().count() > RESULT_DISPLAY_MAX_CHARS {
                 "…"
@@ -161,6 +161,6 @@ fn print_event(ev: &AssistantEvent) {
             println!("\n{content}");
         }
         AssistantEvent::Notice { message } => println!("[info] {message}"),
-        AssistantEvent::Error { message } => println!("[erreur] {message}"),
+        AssistantEvent::Error { message } => println!("[error] {message}"),
     }
 }
