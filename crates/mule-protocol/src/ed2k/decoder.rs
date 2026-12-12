@@ -477,7 +477,7 @@ impl Ed2kDecoder {
             }
             (PR_EMULE, OP_AICH_ANSWER) => {
                 let ans = self.decode_aich_answer(protocol, opcode, payload, base_offset)?;
-                Ok(Ed2kMessage::AichAnswer(ans))
+                Ok(Ed2kMessage::AichAnswer(Box::new(ans)))
             }
             (PR_EMULE, OP_PUBLICKEY) => {
                 let key = self.decode_public_key(protocol, opcode, payload, base_offset)?;
@@ -553,7 +553,7 @@ impl Ed2kDecoder {
             }
             (PR_EMULE, OP_HASHSETANSWER2) => {
                 let ans = decode_hashset_answer2(protocol, opcode, payload, base_offset)?;
-                Ok(Ed2kMessage::HashSetAnswer2(ans))
+                Ok(Ed2kMessage::HashSetAnswer2(Box::new(ans)))
             }
             _ => Ok(Ed2kMessage::Raw(source.to_raw_packet(protocol, opcode))),
         }

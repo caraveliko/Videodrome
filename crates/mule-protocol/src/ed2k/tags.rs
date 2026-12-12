@@ -3,6 +3,8 @@
 
 //! Análisis seguro y acotado para etiquetas históricas Tipo-Longitud-Valor (TLV) de eD2K.
 
+use std::borrow::Cow;
+
 use super::error::{Ed2kErrorKind, Ed2kParseError};
 use super::limits::Ed2kLimits;
 
@@ -109,36 +111,41 @@ pub enum TagName {
 }
 
 impl TagName {
-    /// Devuelve una cadena legible para visualización de este nombre de etiqueta.
-    pub fn display_name(&self) -> String {
+    /// Devuelve una cadena legible sin asignar memoria en heap para los nombres conocidos y textuales.
+    pub fn display_name_cow(&self) -> Cow<'_, str> {
         match self {
             Self::Id(id) => match *id {
-                TAG_SPECIAL_NAME => "name".to_string(),
-                TAG_SPECIAL_FILESIZE => "filesize".to_string(),
-                TAG_SPECIAL_FILETYPE => "filetype".to_string(),
-                TAG_SPECIAL_PORT => "port".to_string(),
-                TAG_SPECIAL_VERSION => "version".to_string(),
-                TAG_SPECIAL_EMULE_VERSION => "emule_version".to_string(),
-                TAG_SPECIAL_EMULE_UDPPORTS => "emule_udp_ports".to_string(),
+                TAG_SPECIAL_NAME => Cow::Borrowed("name"),
+                TAG_SPECIAL_FILESIZE => Cow::Borrowed("filesize"),
+                TAG_SPECIAL_FILETYPE => Cow::Borrowed("filetype"),
+                TAG_SPECIAL_PORT => Cow::Borrowed("port"),
+                TAG_SPECIAL_VERSION => Cow::Borrowed("version"),
+                TAG_SPECIAL_EMULE_VERSION => Cow::Borrowed("emule_version"),
+                TAG_SPECIAL_EMULE_UDPPORTS => Cow::Borrowed("emule_udp_ports"),
                 TAG_SPECIAL_MISCOPTIONS1 | TAG_SPECIAL_EMULE_MISCOPTIONS1 => {
-                    "misc_options_1".to_string()
+                    Cow::Borrowed("misc_options_1")
                 }
                 TAG_SPECIAL_MISCOPTIONS2 | TAG_SPECIAL_EMULE_MISCOPTIONS2 => {
-                    "misc_options_2".to_string()
+                    Cow::Borrowed("misc_options_2")
                 }
-                TAG_SPECIAL_UDPOPTIONS => "udp_options".to_string(),
-                TAG_SPECIAL_EMULE_EXT_COMPRESSION => "compression".to_string(),
-                TAG_SPECIAL_EMULE_EXT_UDPVER => "emule_udp_ver".to_string(),
-                TAG_SPECIAL_EMULE_EXT_UDPPORT => "emule_udp_port".to_string(),
-                TAG_SPECIAL_EMULE_EXT_SOURCEEXCHANGE => "source_exchange".to_string(),
-                TAG_SPECIAL_EMULE_EXT_COMMENTS => "comments".to_string(),
-                TAG_SPECIAL_EMULE_EXT_EXTENDEDREQUEST => "extended_request".to_string(),
-                TAG_SPECIAL_EMULE_EXT_COMPATIBLECLIENT => "compatible_client".to_string(),
-                TAG_SPECIAL_EMULE_EXT_FEATURES => "features".to_string(),
-                other => format!("special_0x{other:02X}"),
+                TAG_SPECIAL_UDPOPTIONS => Cow::Borrowed("udp_options"),
+                TAG_SPECIAL_EMULE_EXT_COMPRESSION => Cow::Borrowed("compression"),
+                TAG_SPECIAL_EMULE_EXT_UDPVER => Cow::Borrowed("emule_udp_ver"),
+                TAG_SPECIAL_EMULE_EXT_UDPPORT => Cow::Borrowed("emule_udp_port"),
+                TAG_SPECIAL_EMULE_EXT_SOURCEEXCHANGE => Cow::Borrowed("source_exchange"),
+                TAG_SPECIAL_EMULE_EXT_COMMENTS => Cow::Borrowed("comments"),
+                TAG_SPECIAL_EMULE_EXT_EXTENDEDREQUEST => Cow::Borrowed("extended_request"),
+                TAG_SPECIAL_EMULE_EXT_COMPATIBLECLIENT => Cow::Borrowed("compatible_client"),
+                TAG_SPECIAL_EMULE_EXT_FEATURES => Cow::Borrowed("features"),
+                other => Cow::Owned(format!("special_0x{other:02X}")),
             },
-            Self::Text(s) => s.clone(),
+            Self::Text(s) => Cow::Borrowed(s.as_str()),
         }
+    }
+
+    /// Devuelve una cadena legible para visualización de este nombre de etiqueta.
+    pub fn display_name(&self) -> String {
+        self.display_name_cow().into_owned()
     }
 }
 
@@ -190,7 +197,8 @@ pub struct RawTag {
 /// Implementación única compartida por los accesores `find_tag` de `Ed2kHello`, `Ed2kHelloAnswer`,
 /// `Ed2kEmuleInfo` y `Ed2kPeerInfo`.
 pub fn find_tag_by_name<'a>(tags: &'a [Ed2kTag], display_name: &str) -> Option<&'a Ed2kTag> {
-    tags.iter().find(|t| t.name.display_name() == display_name)
+    tags.iter()
+        .find(|t| t.name.display_name_cow().as_ref() == display_name)
 }
 
 /// Extrae la carga útil de cadena de una etiqueta especial (con identificador numérico) como

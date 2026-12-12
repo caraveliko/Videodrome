@@ -885,7 +885,7 @@ pub enum Ed2kMessage {
     /// Petición de datos de recuperación de partes AICH (eMule `0x9B`).
     AichRequest(Ed2kAichRequest),
     /// Respuesta de datos de recuperación de partes AICH (eMule `0x9C`).
-    AichAnswer(Ed2kAichAnswer),
+    AichAnswer(Box<Ed2kAichAnswer>),
     /// Clave pública de identificación segura de usuario.
     PublicKey(Ed2kPublicKey),
     /// Firma de identificación segura de usuario.
@@ -911,7 +911,7 @@ pub enum Ed2kMessage {
     /// Petición de conjunto de hashes basada en `FileIdentifier` (`OP_HASHSETREQUEST2`).
     HashSetReq2(Ed2kHashSetReq2),
     /// Respuesta de conjunto de hashes basada en `FileIdentifier` (`OP_HASHSETANSWER2`).
-    HashSetAnswer2(Ed2kHashSetAnswer2),
+    HashSetAnswer2(Box<Ed2kHashSetAnswer2>),
     /// Petición agrupada de ficheros (familia `OP_MULTIPACKET*`).
     MultiPacketRequest(Ed2kMultiPacketRequest),
     /// Respuesta a petición agrupada de ficheros (familia `OP_MULTIPACKETANSWER*`).

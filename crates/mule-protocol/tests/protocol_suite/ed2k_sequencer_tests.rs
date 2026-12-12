@@ -1194,3 +1194,125 @@ fn test_plan_next_blocks_endgame_single_duplicate_only() {
     );
     assert_eq!((planned[0].1.start, planned[0].1.end), (0, file_size));
 }
+
+#[test]
+fn test_sending_part_zero_copy_and_frame_into_wire_equivalence() {
+    use mule_protocol::ed2k::decoder::{decode_sending_part_bytes, decode_sending_part_i64_bytes};
+    use mule_protocol::ed2k::{
+        Ed2kEncoder, Ed2kSendingPartI64, OP_SENDINGPART, OP_SENDINGPART_I64, PR_ED2K, PR_EMULE,
+    };
+    use mule_protocol::framing::PacketCodec;
+
+    let hash = sample_hash();
+    let encoder = Ed2kEncoder::new();
+    let codec = PacketCodec::new();
+    let data = vec![0xABu8; 4096];
+
+    // 1. Equivalencia exacta en cable para 32 bits (OP_SENDINGPART) y zero-copy al decodificar.
+    let mut framed_32 = Vec::new();
+    encoder
+        .encode_sending_part_frame_into(&hash, 1024, 1024 + 4096, &data, false, &mut framed_32)
+        .expect("encode_sending_part_frame_into 32-bit");
+
+    let legacy_pkt = encoder
+        .encode_sending_part(&Ed2kSendingPart::new(
+            hash,
+            1024,
+            1024 + 4096,
+            Bytes::copy_from_slice(&data),
+        ))
+        .expect("encode_sending_part");
+    let legacy_wire = codec.encode_to_bytes(&legacy_pkt).expect("encode_to_bytes");
+    assert_eq!(framed_32.as_slice(), legacy_wire.as_ref());
+
+    let raw_payload = legacy_pkt.payload.clone();
+    let decoded_32 = decode_sending_part_bytes(PR_ED2K, OP_SENDINGPART, &raw_payload, 0)
+        .expect("decode_sending_part_bytes");
+    assert_eq!(decoded_32.data.as_ref(), data.as_slice());
+    assert_eq!(
+        decoded_32.data.as_ptr(),
+        raw_payload[24..].as_ptr(),
+        "decode_sending_part_bytes debe ser zero-copy sobre el búfer Bytes"
+    );
+
+    // 2. Equivalencia exacta en cable para 64 bits (OP_SENDINGPART_I64) y zero-copy al decodificar.
+    let start64 = 5_000_000_000u64;
+    let end64 = start64 + 4096;
+    let mut framed_64 = Vec::new();
+    encoder
+        .encode_sending_part_frame_into(&hash, start64, end64, &data, true, &mut framed_64)
+        .expect("encode_sending_part_frame_into 64-bit");
+
+    let legacy_pkt64 = encoder
+        .encode_sending_part_i64(&Ed2kSendingPartI64 {
+            file_hash: hash,
+            start_offset: start64,
+            end_offset: end64,
+            data: Bytes::copy_from_slice(&data),
+        })
+        .expect("encode_sending_part_i64");
+    let legacy_wire64 = codec
+        .encode_to_bytes(&legacy_pkt64)
+        .expect("encode_to_bytes 64");
+    assert_eq!(framed_64.as_slice(), legacy_wire64.as_ref());
+
+    let raw_payload64 = legacy_pkt64.payload.clone();
+    let decoded_64 = decode_sending_part_i64_bytes(PR_EMULE, OP_SENDINGPART_I64, &raw_payload64, 0)
+        .expect("decode_sending_part_i64_bytes");
+    assert_eq!(decoded_64.data.as_ref(), data.as_slice());
+    assert_eq!(
+        decoded_64.data.as_ptr(),
+        raw_payload64[32..].as_ptr(),
+        "decode_sending_part_i64_bytes debe ser zero-copy sobre el búfer Bytes"
+    );
+}
+
+#[test]
+fn test_sequencer_large_file_2000_parts_normalized_and_pruned() {
+    let hash = sample_hash();
+    let parts = 2_000u16;
+    let file_size = u64::from(parts) * ED2K_PART_SIZE as u64;
+    // Par incompleto que ofrece casi todas las partes salvo la última.
+    let offered: Vec<u16> = (0..parts - 1).collect();
+    let status = Ed2kFileStatus {
+        file_hash: hash,
+        part_count: parts,
+        availability_mask: PartAvailabilityMask::from_parts(&offered, parts),
+    };
+    assert!(!status.is_complete());
+
+    let mut scarcity = vec![10u32; parts as usize];
+    scarcity[1337] = 1; // Parte más rara: debe ganar inmediatamente por poda de escasez.
+    let seq = Ed2kDownloadSequencer::new(hash, file_size, status)
+        .unwrap()
+        .with_part_scarcity(scarcity);
+
+    // Rangos completados desordenados y adyacentes para ejercitar normalización + búsqueda binaria.
+    let part_1337_start = 1337u64 * ED2K_PART_SIZE as u64;
+    let completed = vec![
+        (part_1337_start + ED2K_BLOCK_SIZE as u64, part_1337_start + 2 * ED2K_BLOCK_SIZE as u64),
+        (part_1337_start, part_1337_start + ED2K_BLOCK_SIZE as u64),
+        (0, ED2K_PART_SIZE as u64),
+    ];
+
+    let planned = seq
+        .plan_next_blocks_for_peer64("peer-4k", &completed, &[], 5_000, 3)
+        .unwrap();
+    assert_eq!(planned.len(), 3);
+    for (idx, (part_idx, block)) in planned.iter().enumerate() {
+        assert_eq!(*part_idx, 1337);
+        let expected_start = part_1337_start + (idx as u64 + 2) * ED2K_BLOCK_SIZE as u64;
+        assert_eq!(block.start, expected_start);
+        assert_eq!(block.end, expected_start + ED2K_BLOCK_SIZE as u64);
+    }
+}
+
+#[test]
+fn test_ed2k_message_stack_size_stays_compact() {
+    use mule_protocol::ed2k::Ed2kMessage;
+    assert!(
+        std::mem::size_of::<Ed2kMessage>() <= 96,
+        "Ed2kMessage demasiado grande en pila: {} bytes",
+        std::mem::size_of::<Ed2kMessage>()
+    );
+}

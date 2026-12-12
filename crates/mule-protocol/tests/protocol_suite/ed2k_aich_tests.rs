@@ -255,10 +255,10 @@ fn aich_messages_dispatch_through_decode_packet_and_message_enum() {
         }),
     };
     let ans_bytes = encoder
-        .encode_to_bytes(&Ed2kMessage::AichAnswer(ans.clone()))
+        .encode_to_bytes(&Ed2kMessage::AichAnswer(Box::new(ans.clone())))
         .unwrap();
     match decoder.decode_packet(&ans_bytes).unwrap() {
-        Ed2kMessage::AichAnswer(a) => assert_eq!(a, ans),
+        Ed2kMessage::AichAnswer(a) => assert_eq!(*a, ans),
         other => panic!("unexpected message: {other:?}"),
     }
 }

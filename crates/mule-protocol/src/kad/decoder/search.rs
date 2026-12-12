@@ -52,51 +52,49 @@ fn parse_aich_result_bsob(data: &[u8]) -> Vec<AichHashVote> {
         .collect()
 }
 
-/// Partitions a decoded keyword-entry tag list: publisher metadata tags
-/// stay in the returned list (`CEntry::m_listTag`); consumed field tags —
-/// `TAG_FILENAME` (0x01) and `TAG_FILESIZE` (0x02), intercepted by eMule
-/// `KademliaUDPListener` and re-emitted from entry fields at serve
-/// time — plus node-computed tags `TAG_KADAICHHASHPUB` (0x36, first
-/// valid BSOB-20 wins), `TAG_KADAICHHASHRESULT` (0x37) and
-/// `TAG_PUBLISHINFO` (0x33) are extracted (`CEntry::AddTag` deletes the
-/// two result-only tags on publish).
-fn split_kw_wire_tags(tags: Vec<Ed2kTag>) -> (Vec<Ed2kTag>, KwExtractedTags) {
-    let mut out = Vec::with_capacity(tags.len());
-    let mut ext = KwExtractedTags::default();
-    for tag in tags {
-        match tag.name {
-            // Filename and filesize are consumed into entry fields —
-            // eMule never stores them in `m_listTag`.
-            TagName::Id(TAG_SPECIAL_NAME) | TagName::Id(TAG_SPECIAL_FILESIZE) => {}
-            TagName::Id(TAG_KADAICHHASH_PUB) => {
-                if ext.aich_pub.is_none() {
-                    if let TagValue::Blob(b) = &tag.value {
-                        if b.len() == AICH_ROOT_HASH_SIZE {
-                            let mut root = [0u8; AICH_ROOT_HASH_SIZE];
-                            root.copy_from_slice(b);
-                            ext.aich_pub = Some(root);
-                        }
-                    }
-                }
-            }
-            TagName::Id(TAG_KADAICHHASH_RESULT) => {
-                if ext.aich_votes.is_empty() {
-                    if let TagValue::Blob(b) = &tag.value {
-                        ext.aich_votes = parse_aich_result_bsob(b);
-                    }
-                }
-            }
-            TagName::Id(TAG_PUBLISHINFO) => {
-                if ext.publish_info.is_none() {
-                    if let TagValue::UInt32(v) = tag.value {
-                        ext.publish_info = Some(v);
-                    }
-                }
-            }
-            _ => out.push(tag),
-        }
+/// Elimina caracteres de control solo si existen, evitando reasignar un `String` limpio.
+#[inline]
+fn strip_control_chars(s: String) -> String {
+    if s.chars().any(char::is_control) {
+        s.chars().filter(|c| !c.is_control()).collect()
+    } else {
+        s
     }
-    (out, ext)
+}
+
+/// Clasifica una etiqueta decodificada en una sola pasada sin clonar: extrae los campos
+/// computados por nodo (`TAG_KADAICHHASHPUB`, `TAG_KADAICHHASHRESULT`, `TAG_PUBLISHINFO`)
+/// y descarta `TAG_FILENAME` / `TAG_FILESIZE`; el resto se conserva en `kept`.
+fn route_kw_wire_tag(tag: Ed2kTag, kept: &mut Vec<Ed2kTag>, ext: &mut KwExtractedTags) {
+    match tag.name {
+        TagName::Id(TAG_SPECIAL_NAME) | TagName::Id(TAG_SPECIAL_FILESIZE) => {}
+        TagName::Id(TAG_KADAICHHASH_PUB) => {
+            if ext.aich_pub.is_none() {
+                if let TagValue::Blob(b) = &tag.value {
+                    if b.len() == AICH_ROOT_HASH_SIZE {
+                        let mut root = [0u8; AICH_ROOT_HASH_SIZE];
+                        root.copy_from_slice(b);
+                        ext.aich_pub = Some(root);
+                    }
+                }
+            }
+        }
+        TagName::Id(TAG_KADAICHHASH_RESULT) => {
+            if ext.aich_votes.is_empty() {
+                if let TagValue::Blob(b) = &tag.value {
+                    ext.aich_votes = parse_aich_result_bsob(b);
+                }
+            }
+        }
+        TagName::Id(TAG_PUBLISHINFO) => {
+            if ext.publish_info.is_none() {
+                if let TagValue::UInt32(v) = tag.value {
+                    ext.publish_info = Some(v);
+                }
+            }
+        }
+        _ => kept.push(tag),
+    }
 }
 
 /// Decodes an `OP_KADEMLIA2_SEARCH_SOURCE_REQ` payload.
@@ -157,8 +155,9 @@ pub fn decode_search_res(
 
         if count <= MAX_KAD_SEARCH_KEYWORDS {
             let mut cursor = 34;
-            let mut keyword_entries = Vec::with_capacity(count);
-            let mut source_entries = Vec::with_capacity(count);
+            // Reserva perezosa: solo reservamos el vector del tipo que realmente contenga el datagrama.
+            let mut keyword_entries: Vec<KadKeywordEntryWire> = Vec::new();
+            let mut source_entries: Vec<KadSourceWire> = Vec::new();
             let mut is_source_res = false;
             let mut parse_ok = true;
 
@@ -182,26 +181,30 @@ pub fn decode_search_res(
                 let mut encryption = 0u8;
                 let mut buddy_id: Option<KadIdBytes> = None;
                 let mut entry_is_source = false;
-                let mut parsed_tags: Vec<Ed2kTag> = Vec::new();
+                let mut kept_tags: Vec<Ed2kTag> = Vec::new();
+                let mut ext = KwExtractedTags::default();
 
                 let mut reader = TagReader::new(raw_bytes, cursor, protocol, Some(opcode));
                 for _ in 0..tag_count {
                     match reader.read_tag(&limits) {
                         Ok((Some(tag), _)) => {
-                            parsed_tags.push(tag.clone());
                             match &tag.name {
                                 TagName::Id(TAG_SPECIAL_NAME) => {
                                     if let TagValue::String(s) = tag.value {
-                                        file_name = s.chars().filter(|c| !c.is_control()).collect();
+                                        file_name = strip_control_chars(s);
                                     }
+                                    continue;
                                 }
-                                TagName::Id(TAG_SPECIAL_FILESIZE) => match tag.value {
-                                    TagValue::UInt32(v) => file_size = v as u64,
-                                    TagValue::UInt64(v) => file_size = v,
-                                    TagValue::UInt16(v) => file_size = v as u64,
-                                    TagValue::UInt8(v) => file_size = v as u64,
-                                    _ => {}
-                                },
+                                TagName::Id(TAG_SPECIAL_FILESIZE) => {
+                                    match tag.value {
+                                        TagValue::UInt32(v) => file_size = v as u64,
+                                        TagValue::UInt64(v) => file_size = v,
+                                        TagValue::UInt16(v) => file_size = v as u64,
+                                        TagValue::UInt8(v) => file_size = v as u64,
+                                        _ => {}
+                                    }
+                                    continue;
+                                }
                                 TagName::Id(0x15) => {
                                     // FT_SOURCES (0x15)
                                     match tag.value {
@@ -213,14 +216,16 @@ pub fn decode_search_res(
                                 }
                                 TagName::Id(TAG_PUBLISHINFO) => {
                                     // FT_PUBLISHINFO (0x33): (uNames << 24) | (uPublishers << 16) | uTrust
-                                    // publishers_known is (v >> 16) & 0xFF — extracted
-                                    // out of the tag list by `split_kw_wire_tags` below.
                                     if let TagValue::UInt32(v) = tag.value {
                                         let pubs = (v >> 16) & 0xFF;
                                         if pubs > 0 && source_count == 0 {
                                             source_count = pubs;
                                         }
+                                        if ext.publish_info.is_none() {
+                                            ext.publish_info = Some(v);
+                                        }
                                     }
+                                    continue;
                                 }
                                 TagName::Id(0xFF) => {
                                     // FT_SOURCETYPE (0xFF)
@@ -236,9 +241,7 @@ pub fn decode_search_res(
                                     }
                                 }
                                 TagName::Id(0xFE) => {
-                                    // FT_SOURCEIP (0xFE): eMule writes uIP in host order via WriteUInt32 (LE).
-                                    // Reading it back as u32 LE yields the host-order IP integer, so to_be_bytes()
-                                    // gives the correct IPv4 octets [a, b, c, d].
+                                    // FT_SOURCEIP (0xFE)
                                     entry_is_source = true;
                                     if let TagValue::UInt32(ip_val) = tag.value {
                                         ip = ip_val.to_be_bytes();
@@ -284,9 +287,7 @@ pub fn decode_search_res(
                                     }
                                 }
                                 TagName::Id(0xF8) => {
-                                    // FT_BUDDYHASH (0xF8) — Kad buddy ID of a
-                                    // LowID source, as 32-char hex string
-                                    // (eMule `CKadTagStr(TAG_BUDDYHASH, md4str)`).
+                                    // FT_BUDDYHASH (0xF8)
                                     entry_is_source = true;
                                     if let TagValue::String(s) = &tag.value {
                                         let s = s.trim();
@@ -309,13 +310,15 @@ pub fn decode_search_res(
                                     }
                                 }
                                 TagName::Text(name) => {
-                                    let lower = name.to_lowercase();
-                                    if lower == "name" || lower == "filename" {
-                                        if let TagValue::String(s) = tag.value {
-                                            file_name =
-                                                s.chars().filter(|c| !c.is_control()).collect();
+                                    if name.eq_ignore_ascii_case("name")
+                                        || name.eq_ignore_ascii_case("filename")
+                                    {
+                                        if let TagValue::String(s) = &tag.value {
+                                            file_name = strip_control_chars(s.clone());
                                         }
-                                    } else if lower == "size" || lower == "filesize" {
+                                    } else if name.eq_ignore_ascii_case("size")
+                                        || name.eq_ignore_ascii_case("filesize")
+                                    {
                                         match tag.value {
                                             TagValue::UInt32(v) => file_size = v as u64,
                                             TagValue::UInt64(v) => file_size = v,
@@ -323,33 +326,39 @@ pub fn decode_search_res(
                                             TagValue::UInt8(v) => file_size = v as u64,
                                             _ => {}
                                         }
-                                    } else if lower == "sources" {
+                                    } else if name.eq_ignore_ascii_case("sources") {
                                         match tag.value {
                                             TagValue::UInt32(v) => source_count = v,
                                             TagValue::UInt16(v) => source_count = v as u32,
                                             TagValue::UInt8(v) => source_count = v as u32,
                                             _ => {}
                                         }
-                                    } else if lower == "port" || lower == "sourceport" {
+                                    } else if name.eq_ignore_ascii_case("port")
+                                        || name.eq_ignore_ascii_case("sourceport")
+                                    {
                                         entry_is_source = true;
                                         match tag.value {
                                             TagValue::UInt16(p) => tcp_port = p,
                                             TagValue::UInt32(p) => tcp_port = p as u16,
                                             _ => {}
                                         }
-                                    } else if lower == "ip" || lower == "sourceip" {
+                                    } else if name.eq_ignore_ascii_case("ip")
+                                        || name.eq_ignore_ascii_case("sourceip")
+                                    {
                                         entry_is_source = true;
                                         if let TagValue::UInt32(ip_val) = tag.value {
                                             ip = ip_val.to_be_bytes();
                                         }
-                                    } else if lower == "sourceuport" || lower == "udpport" {
+                                    } else if name.eq_ignore_ascii_case("sourceuport")
+                                        || name.eq_ignore_ascii_case("udpport")
+                                    {
                                         entry_is_source = true;
                                         match tag.value {
                                             TagValue::UInt16(p) => udp_port = p,
                                             TagValue::UInt32(p) => udp_port = p as u16,
                                             _ => {}
                                         }
-                                    } else if lower == "encryption" {
+                                    } else if name.eq_ignore_ascii_case("encryption") {
                                         entry_is_source = true;
                                         match tag.value {
                                             TagValue::UInt8(e) => encryption = e,
@@ -360,6 +369,9 @@ pub fn decode_search_res(
                                     }
                                 }
                                 _ => {}
+                            }
+                            if !entry_is_source {
+                                route_kw_wire_tag(tag, &mut kept_tags, &mut ext);
                             }
                         }
                         Ok((None, _)) => {}
@@ -377,6 +389,9 @@ pub fn decode_search_res(
 
                 if entry_is_source {
                     is_source_res = true;
+                    if source_entries.is_empty() {
+                        source_entries.reserve(count);
+                    }
                     source_entries.push(KadSourceWire {
                         kad_id: answer_hash,
                         ip,
@@ -386,13 +401,15 @@ pub fn decode_search_res(
                         buddy_id,
                     });
                 } else {
-                    let (tags, ext) = split_kw_wire_tags(parsed_tags);
+                    if keyword_entries.is_empty() {
+                        keyword_entries.reserve(count);
+                    }
                     keyword_entries.push(KadKeywordEntryWire {
                         file_hash: answer_hash,
                         file_name,
                         file_size,
                         source_count,
-                        tags,
+                        tags: kept_tags,
                         aich_pub: None,
                         aich_votes: ext.aich_votes,
                         publish_info: ext.publish_info,
@@ -851,27 +868,31 @@ pub fn decode_publish_keyword_req(
             let mut file_name = String::new();
             let mut file_size = 0u64;
             let mut source_count = 1u32;
-            let mut parsed_tags: Vec<Ed2kTag> = Vec::new();
+            let mut kept_tags: Vec<Ed2kTag> = Vec::new();
+            let mut ext = KwExtractedTags::default();
             let mut reader = TagReader::new(payload, cursor, protocol, Some(opcode));
             let mut parse_ok = true;
 
             for _ in 0..tag_count {
                 match reader.read_tag(&limits) {
                     Ok((Some(tag), _)) => {
-                        parsed_tags.push(tag.clone());
                         match &tag.name {
                             TagName::Id(TAG_SPECIAL_NAME) => {
                                 if let TagValue::String(s) = tag.value {
-                                    file_name = s.chars().filter(|c| !c.is_control()).collect();
+                                    file_name = strip_control_chars(s);
                                 }
+                                continue;
                             }
-                            TagName::Id(TAG_SPECIAL_FILESIZE) => match tag.value {
-                                TagValue::UInt32(v) => file_size = v as u64,
-                                TagValue::UInt64(v) => file_size = v,
-                                TagValue::UInt16(v) => file_size = v as u64,
-                                TagValue::UInt8(v) => file_size = v as u64,
-                                _ => {}
-                            },
+                            TagName::Id(TAG_SPECIAL_FILESIZE) => {
+                                match tag.value {
+                                    TagValue::UInt32(v) => file_size = v as u64,
+                                    TagValue::UInt64(v) => file_size = v,
+                                    TagValue::UInt16(v) => file_size = v as u64,
+                                    TagValue::UInt8(v) => file_size = v as u64,
+                                    _ => {}
+                                }
+                                continue;
+                            }
                             TagName::Id(0x15) => match tag.value {
                                 TagValue::UInt32(v) => source_count = v,
                                 TagValue::UInt16(v) => source_count = v as u32,
@@ -879,18 +900,21 @@ pub fn decode_publish_keyword_req(
                                 _ => {}
                             },
                             TagName::Text(name) => {
-                                let lower = name.to_lowercase();
-                                if lower == "name" || lower == "filename" {
-                                    if let TagValue::String(s) = tag.value {
-                                        file_name = s.chars().filter(|c| !c.is_control()).collect();
+                                if name.eq_ignore_ascii_case("name")
+                                    || name.eq_ignore_ascii_case("filename")
+                                {
+                                    if let TagValue::String(s) = &tag.value {
+                                        file_name = strip_control_chars(s.clone());
                                     }
-                                } else if lower == "size" || lower == "filesize" {
+                                } else if name.eq_ignore_ascii_case("size")
+                                    || name.eq_ignore_ascii_case("filesize")
+                                {
                                     match tag.value {
                                         TagValue::UInt32(v) => file_size = v as u64,
                                         TagValue::UInt64(v) => file_size = v,
                                         _ => {}
                                     }
-                                } else if lower == "sources" {
+                                } else if name.eq_ignore_ascii_case("sources") {
                                     if let TagValue::UInt32(v) = tag.value {
                                         source_count = v;
                                     }
@@ -898,6 +922,7 @@ pub fn decode_publish_keyword_req(
                             }
                             _ => {}
                         }
+                        route_kw_wire_tag(tag, &mut kept_tags, &mut ext);
                     }
                     Ok((None, _)) => {}
                     Err(_) => {
@@ -909,13 +934,12 @@ pub fn decode_publish_keyword_req(
 
             if parse_ok {
                 cursor = reader.pos();
-                let (tags, ext) = split_kw_wire_tags(parsed_tags);
                 entries.push(KadKeywordEntryWire {
                     file_hash,
                     file_name,
                     file_size,
                     source_count,
-                    tags,
+                    tags: kept_tags,
                     aich_pub: ext.aich_pub,
                     aich_votes: Vec::new(),
                     publish_info: None,

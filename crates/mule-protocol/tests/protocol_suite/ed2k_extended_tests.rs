@@ -165,8 +165,8 @@ fn hashset2_answer_roundtrip() {
             part_hashes: vec![hash20(30), hash20(40)],
         }),
     };
-    match roundtrip(Ed2kMessage::HashSetAnswer2(ans.clone())) {
-        Ed2kMessage::HashSetAnswer2(d) => assert_eq!(d, ans),
+    match roundtrip(Ed2kMessage::HashSetAnswer2(Box::new(ans.clone()))) {
+        Ed2kMessage::HashSetAnswer2(d) => assert_eq!(*d, ans),
         other => panic!("unexpected {other:?}"),
     }
 }
