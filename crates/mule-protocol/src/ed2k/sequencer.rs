@@ -16,6 +16,8 @@
 pub mod sink;
 pub mod types;
 
+use std::borrow::Cow;
+
 use crate::framing::RawPacket;
 pub use sink::{Ed2kBlockSink, MAX_MEMORY_SINK_SIZE};
 pub use types::{Ed2kSequencerError, InFlightBlock};
@@ -54,6 +56,8 @@ pub struct Ed2kDownloadSequencer {
     file_size: u64,
     total_parts: u16,
     status: Ed2kFileStatus,
+    /// Resultado precalculado de `status.is_complete()` para evitar recomprobar el bitfield en $O(P)$ en cada consulta.
+    status_is_complete: bool,
     /// Modo de vista previa de eMule: la primera y la última parte se solicitan antes que todas
     /// las demás para poder previsualizar el archivo durante la descarga
     /// (`CPartFile` les asigna `PR_VERYHIGH` cuando la vista previa está activada).
@@ -86,12 +90,14 @@ impl Ed2kDownloadSequencer {
         }
 
         let total_parts = (file_size.div_ceil(ED2K_PART_SIZE as u64)).max(1) as u16;
+        let status_is_complete = status.is_complete();
 
         Ok(Self {
             file_hash,
             file_size,
             total_parts,
             status,
+            status_is_complete,
             preview_priority: false,
             part_scarcity: None,
             endgame_threshold: None,
@@ -159,15 +165,12 @@ impl Ed2kDownloadSequencer {
     }
 
     /// Devuelve true si el par remoto tiene disponible el índice de parte especificado.
+    #[inline]
     pub fn is_part_available(&self, part_index: u16) -> bool {
         if part_index >= self.total_parts {
             return false;
         }
-        if self.status.is_complete() {
-            true
-        } else {
-            self.status.has_part(part_index)
-        }
+        self.status_is_complete || self.status.has_part(part_index)
     }
 
     /// Devuelve una lista de todos los índices de partes disponibles de esta fuente remota.
@@ -220,7 +223,8 @@ impl Ed2kDownloadSequencer {
         self.select_part(part_index)?;
         let (part_start, part_end) = self.part_byte_bounds(part_index)?;
 
-        let mut blocks = Vec::new();
+        let cap = (part_end - part_start).div_ceil(ED2K_BLOCK_SIZE as u64) as usize;
+        let mut blocks = Vec::with_capacity(cap);
         let mut curr = part_start;
         while curr < part_end {
             let block_end = std::cmp::min(curr + ED2K_BLOCK_SIZE as u64, part_end);
@@ -248,7 +252,8 @@ impl Ed2kDownloadSequencer {
         self.select_part(part_index)?;
         let (part_start, part_end) = self.part_byte_bounds(part_index)?;
 
-        let mut blocks = Vec::new();
+        let cap = (part_end - part_start).div_ceil(ED2K_BLOCK_SIZE as u64) as usize;
+        let mut blocks = Vec::with_capacity(cap);
         let mut curr = part_start;
         while curr < part_end {
             let block_end = std::cmp::min(curr + ED2K_BLOCK_SIZE as u64, part_end);
@@ -336,20 +341,100 @@ impl Ed2kDownloadSequencer {
         })
     }
 
-    /// Variante de 64 bits de `plan_next_block_for_peer`: necesaria para descargas
-    /// cuyos bloques sobrepasan el límite de 4 GiB.
-    ///
-    /// La selección de partes sigue la estrategia de eMule "más rara/progreso primero":
-    /// en lugar de agotar siempre el índice de parte más bajo (lo que concentra a todo
-    /// el enjambre en los mismos fragmentos), se asigna al par la parte necesaria que
-    /// ofrece y que actualmente tiene la *menor* cantidad de bytes completados.
-    /// Los empates se resuelven a favor del índice más bajo. Esto distribuye las fuentes
-    /// entre diferentes partes tal como hace `CPartFile::GetNextRequestedBlock`.
-    pub fn plan_next_block_for_peer64(
+    /// Normaliza una lista de rangos completados a intervalos estrictamente ordenados, disjuntos
+    /// y no adyacentes. Si ya cumple esa condición, la presta sin asignar memoria en heap.
+    fn normalize_completed_ranges(ranges: &[(u64, u64)]) -> Cow<'_, [(u64, u64)]> {
+        if ranges.is_empty() {
+            return Cow::Borrowed(&[]);
+        }
+        let already_normalized = ranges.iter().all(|&(s, e)| s < e)
+            && ranges.windows(2).all(|w| w[0].1 < w[1].0);
+        if already_normalized {
+            return Cow::Borrowed(ranges);
+        }
+
+        let mut merged: Vec<(u64, u64)> = ranges.iter().copied().filter(|&(s, e)| s < e).collect();
+        if merged.len() <= 1 {
+            return Cow::Owned(merged);
+        }
+        merged.sort_unstable_by_key(|r| r.0);
+
+        let mut write = 0usize;
+        for read in 1..merged.len() {
+            let (s, e) = merged[read];
+            if s <= merged[write].1 {
+                if e > merged[write].1 {
+                    merged[write].1 = e;
+                }
+            } else {
+                write += 1;
+                merged[write] = (s, e);
+            }
+        }
+        merged.truncate(write + 1);
+        Cow::Owned(merged)
+    }
+
+    /// Comprueba en $O(\log R)$ y sin asignaciones si `[start, end)` está completamente cubierto
+    /// por una lista ya normalizada de intervalos disjuntos y no adyacentes.
+    #[inline]
+    fn is_covered_norm(norm: &[(u64, u64)], start: u64, end: u64) -> bool {
+        if start >= end {
+            return true;
+        }
+        let idx = norm.partition_point(|&(s, _)| s <= start);
+        idx > 0 && norm[idx - 1].1 >= end
+    }
+
+    /// Calcula los bytes ya recibidos dentro de `[part_start, part_end)` en $O(\log R + k)$
+    /// sobre rangos normalizados.
+    #[inline]
+    fn received_in_part_norm(norm: &[(u64, u64)], part_start: u64, part_end: u64) -> u64 {
+        let start_idx = norm.partition_point(|&(_, e)| e <= part_start);
+        let mut received = 0u64;
+        for &(s, e) in &norm[start_idx..] {
+            if s >= part_end {
+                break;
+            }
+            let cs = s.max(part_start);
+            let ce = e.min(part_end);
+            if cs < ce {
+                received += ce - cs;
+            }
+        }
+        received
+    }
+
+    /// Recorta los extremos de un bloque candidato frente a los rangos completados normalizados.
+    /// Devuelve `None` si el bloque ya está cubierto por completo.
+    #[inline]
+    fn trim_block_norm(norm: &[(u64, u64)], mut b_start: u64, mut b_end: u64) -> Option<(u64, u64)> {
+        if Self::is_covered_norm(norm, b_start, b_end) {
+            return None;
+        }
+        let start_idx = norm.partition_point(|&(_, e)| e <= b_start);
+        for &(s, e) in &norm[start_idx..] {
+            if s >= b_end {
+                break;
+            }
+            if s <= b_start && e > b_start {
+                b_start = e.min(b_end);
+            }
+            if s < b_end && e >= b_end {
+                b_end = s.max(b_start);
+            }
+        }
+        (b_start < b_end).then_some((b_start, b_end))
+    }
+
+    /// Núcleo interno de planificación sobre rangos normalizados, evitando clones de `in_flight_blocks`
+    /// y podando partes por `(scarcity, received_in_part)` antes de explorar sus bloques.
+    fn plan_next_block_for_peer64_norm(
         &self,
         peer_id: &str,
-        completed_ranges: &[(u64, u64)],
+        norm: &[(u64, u64)],
         in_flight_blocks: &[InFlightBlock],
+        extra_reserved: &[(u64, u64)],
         now_unix_ms: i64,
     ) -> Result<Option<(u16, Ed2kBlockRange64)>, Ed2kSequencerError> {
         // Vista previa de eMule: la primera y la última parte se sirven primero para que el
@@ -360,10 +445,11 @@ impl Ed2kDownloadSequencer {
                 if !self.is_part_available(edge) {
                     continue;
                 }
-                if let Some(block) = self.next_free_block_in_part64(
+                if let Some(block) = self.next_free_block_in_part64_norm(
                     edge,
-                    completed_ranges,
+                    norm,
                     in_flight_blocks,
+                    extra_reserved,
                     now_unix_ms,
                 )? {
                     return Ok(Some((edge, block)));
@@ -387,36 +473,34 @@ impl Ed2kDownloadSequencer {
                 continue;
             }
 
-            // Bytes recibidos que ya cubren esta parte (métrica de progreso).
+            let scarcity = scarcity_of(part_idx);
+            if let Some((_, _, best_sc, _)) = best {
+                if scarcity > best_sc {
+                    continue;
+                }
+            }
+
+            // Bytes recibidos que ya cubren esta parte (métrica de progreso en O(log R + k)).
             let (part_start, part_end) = self.part_byte_bounds(part_idx)?;
-            let received_in_part: u64 = completed_ranges
-                .iter()
-                .filter_map(|&(s, e)| {
-                    let cs = s.max(part_start);
-                    let ce = e.min(part_end);
-                    (cs < ce).then(|| ce - cs)
-                })
-                .sum();
+            let received_in_part = Self::received_in_part_norm(norm, part_start, part_end);
             if received_in_part >= part_end - part_start {
                 continue;
             }
 
-            if let Some(block) = self.next_free_block_in_part64(
+            if let Some((_, _, best_sc, best_received)) = best {
+                if (scarcity, received_in_part) >= (best_sc, best_received) {
+                    continue;
+                }
+            }
+
+            if let Some(block) = self.next_free_block_in_part64_norm(
                 part_idx,
-                completed_ranges,
+                norm,
                 in_flight_blocks,
+                extra_reserved,
                 now_unix_ms,
             )? {
-                let scarcity = scarcity_of(part_idx);
-                let replace = match &best {
-                    None => true,
-                    Some((_, _, best_sc, best_received)) => {
-                        (scarcity, received_in_part) < (*best_sc, *best_received)
-                    }
-                };
-                if replace {
-                    best = Some((part_idx, block, scarcity, received_in_part));
-                }
+                best = Some((part_idx, block, scarcity, received_in_part));
             }
         }
 
@@ -424,7 +508,27 @@ impl Ed2kDownloadSequencer {
             return Ok(Some((part_idx, block)));
         }
 
-        self.endgame_block64(peer_id, completed_ranges, in_flight_blocks, now_unix_ms)
+        self.endgame_block64_norm(peer_id, norm, in_flight_blocks, extra_reserved, now_unix_ms)
+    }
+
+    /// Variante de 64 bits de `plan_next_block_for_peer`: necesaria para descargas
+    /// cuyos bloques sobrepasan el límite de 4 GiB.
+    ///
+    /// La selección de partes sigue la estrategia de eMule "más rara/progreso primero":
+    /// en lugar de agotar siempre el índice de parte más bajo (lo que concentra a todo
+    /// el enjambre en los mismos fragmentos), se asigna al par la parte necesaria que
+    /// ofrece y que actualmente tiene la *menor* cantidad de bytes completados.
+    /// Los empates se resuelven a favor del índice más bajo. Esto distribuye las fuentes
+    /// entre diferentes partes tal como hace `CPartFile::GetNextRequestedBlock`.
+    pub fn plan_next_block_for_peer64(
+        &self,
+        peer_id: &str,
+        completed_ranges: &[(u64, u64)],
+        in_flight_blocks: &[InFlightBlock],
+        now_unix_ms: i64,
+    ) -> Result<Option<(u16, Ed2kBlockRange64)>, Ed2kSequencerError> {
+        let norm = Self::normalize_completed_ranges(completed_ranges);
+        self.plan_next_block_for_peer64_norm(peer_id, &norm, in_flight_blocks, &[], now_unix_ms)
     }
 
     /// Planifica hasta `max_blocks` rangos de bloques disjuntos para un par en una sola pasada: semántica
@@ -444,32 +548,29 @@ impl Ed2kDownloadSequencer {
         now_unix_ms: i64,
         max_blocks: usize,
     ) -> Result<Vec<(u16, Ed2kBlockRange64)>, Ed2kSequencerError> {
-        let mut planned: Vec<(u16, Ed2kBlockRange64)> = Vec::new();
-        // Lista oculta de seguimiento: bloques en vuelo reales más los rangos ya reservados
-        // por esta pasada para no planificar ningún rango dos veces.
-        let mut shadow: Vec<InFlightBlock> = in_flight_blocks.to_vec();
+        let mut planned: Vec<(u16, Ed2kBlockRange64)> = Vec::with_capacity(max_blocks);
+        if max_blocks == 0 {
+            return Ok(planned);
+        }
+        let norm = Self::normalize_completed_ranges(completed_ranges);
+        // Rangos recién reservados en esta pasada sin clonar `in_flight_blocks` ni sus `String`.
+        let mut extra_reserved: Vec<(u64, u64)> = Vec::with_capacity(max_blocks);
         while planned.len() < max_blocks {
-            match self.plan_next_block_for_peer64(
+            match self.plan_next_block_for_peer64_norm(
                 peer_id,
-                completed_ranges,
-                &shadow,
+                &norm,
+                in_flight_blocks,
+                &extra_reserved,
                 now_unix_ms,
             )? {
                 Some((part_idx, block)) => {
-                    shadow.push(InFlightBlock::new(
-                        peer_id.to_string(),
-                        part_idx,
-                        block.start,
-                        block.end,
-                        now_unix_ms,
-                        i64::MAX - now_unix_ms, // nunca expira dentro de una pasada
-                    ));
+                    extra_reserved.push((block.start, block.end));
                     planned.push((part_idx, block));
                 }
                 None => break,
             }
             // Los duplicados de fin de descarga no deben agruparse en una sola petición:
-            // `plan_next_block_for_peer64` recurre a `endgame_block64` solo cuando no hay nada más libre;
+            // `plan_next_block_for_peer64_norm` recurre a `endgame_block64_norm` solo cuando no hay nada más libre;
             // detecta ese caso comprobando si el bloque devuelto ya estaba en vuelo en otro par,
             // y detiene la agrupación en lote allí.
             if let Some((_, block)) = planned.last() {
@@ -490,17 +591,15 @@ impl Ed2kDownloadSequencer {
     /// `MAX_INFLIGHT_PER_BLOCK` asignaciones simultáneas por bloque). Devuelve `None` fuera del
     /// fin de descarga, cuando todos los bloques faltantes ya están doblemente asignados, o cuando
     /// las únicas copias pendientes pertenecen a este par.
-    fn endgame_block64(
+    fn endgame_block64_norm(
         &self,
         peer_id: &str,
-        completed_ranges: &[(u64, u64)],
+        norm: &[(u64, u64)],
         in_flight_blocks: &[InFlightBlock],
+        extra_reserved: &[(u64, u64)],
         now_unix_ms: i64,
     ) -> Result<Option<(u16, Ed2kBlockRange64)>, Ed2kSequencerError> {
-        let covered: u64 = completed_ranges
-            .iter()
-            .map(|&(s, e)| e.saturating_sub(s))
-            .sum();
+        let covered: u64 = norm.iter().map(|&(s, e)| e - s).sum();
         let remaining = self.file_size.saturating_sub(covered);
         let threshold = self.endgame_threshold.unwrap_or(ENDGAME_REMAINING_BYTES);
         if remaining == 0 || remaining > threshold {
@@ -510,14 +609,24 @@ impl Ed2kDownloadSequencer {
             if !self.is_part_available(part_idx) {
                 continue;
             }
-            for block in self.plan_part_blocks64(part_idx)? {
-                if Self::is_range_in_list(block.start, block.end, completed_ranges) {
+            let (part_start, part_end) = self.part_byte_bounds(part_idx)?;
+            let mut curr = part_start;
+            while curr < part_end {
+                let block_end = std::cmp::min(curr + ED2K_BLOCK_SIZE as u64, part_end);
+                let b_start = curr;
+                let b_end = block_end;
+                curr = block_end;
+
+                if Self::is_covered_norm(norm, b_start, b_end) {
+                    continue;
+                }
+                if extra_reserved.iter().any(|&(s, e)| s < b_end && b_start < e) {
                     continue;
                 }
                 let mut active = 0usize;
                 let mut same_peer = false;
                 for ifb in in_flight_blocks {
-                    if ifb.is_expired(now_unix_ms) || !ifb.overlaps(block.start, block.end) {
+                    if ifb.is_expired(now_unix_ms) || !ifb.overlaps(b_start, b_end) {
                         continue;
                     }
                     if ifb.peer_id == peer_id {
@@ -529,43 +638,41 @@ impl Ed2kDownloadSequencer {
                 if same_peer || active == 0 || active >= MAX_INFLIGHT_PER_BLOCK {
                     continue;
                 }
-                return Ok(Some((part_idx, block)));
+                return Ok(Some((part_idx, Ed2kBlockRange64::new(b_start, b_end))));
             }
         }
         Ok(None)
     }
 
-    /// Devuelve el primer bloque faltante que no esté en vuelo dentro de `part_idx`,
-    /// o `None` si la parte está completa, totalmente en vuelo o no la ofrece este par.
-    fn next_free_block_in_part64(
+    /// Devuelve el primer bloque faltante que no esté en vuelo dentro de `part_idx` sin asignar
+    /// vectores intermedios, o `None` si la parte está completa o totalmente en vuelo.
+    fn next_free_block_in_part64_norm(
         &self,
         part_idx: u16,
-        completed_ranges: &[(u64, u64)],
+        norm: &[(u64, u64)],
         in_flight_blocks: &[InFlightBlock],
+        extra_reserved: &[(u64, u64)],
         now_unix_ms: i64,
     ) -> Result<Option<Ed2kBlockRange64>, Ed2kSequencerError> {
-        let blocks = self.plan_part_blocks64(part_idx)?;
-        for mut block in blocks {
-            if Self::is_range_in_list(block.start, block.end, completed_ranges) {
+        let (part_start, part_end) = self.part_byte_bounds(part_idx)?;
+        let mut curr = part_start;
+        while curr < part_end {
+            let next_curr = std::cmp::min(curr + ED2K_BLOCK_SIZE as u64, part_end);
+            let Some((b_start, b_end)) = Self::trim_block_norm(norm, curr, next_curr) else {
+                curr = next_curr;
                 continue;
-            }
-            // Recorta el bloque hacia adelante y hacia atrás superando los rangos completados que cubran sus límites
-            for &(s, e) in completed_ranges {
-                if s <= block.start && e > block.start {
-                    block.start = e.min(block.end);
-                }
-                if s < block.end && e >= block.end {
-                    block.end = s.max(block.start);
-                }
-            }
-            if block.start >= block.end {
+            };
+            curr = next_curr;
+
+            let reserved = extra_reserved.iter().any(|&(s, e)| s < b_end && b_start < e);
+            if reserved {
                 continue;
             }
             let in_flight = in_flight_blocks
                 .iter()
-                .any(|ifb| !ifb.is_expired(now_unix_ms) && ifb.overlaps(block.start, block.end));
+                .any(|ifb| !ifb.is_expired(now_unix_ms) && ifb.overlaps(b_start, b_end));
             if !in_flight {
-                return Ok(Some(block));
+                return Ok(Some(Ed2kBlockRange64::new(b_start, b_end)));
             }
         }
         Ok(None)
@@ -578,14 +685,11 @@ impl Ed2kDownloadSequencer {
         part_index: u16,
         completed_ranges: &[(u64, u64)],
     ) -> Result<Vec<Ed2kBlockRange>, Ed2kSequencerError> {
+        let norm = Self::normalize_completed_ranges(completed_ranges);
         let all_blocks = self.plan_part_blocks(part_index)?;
         let missing = all_blocks
             .into_iter()
-            .filter(|block| {
-                let b_start = block.start as u64;
-                let b_end = block.end as u64;
-                !Self::is_range_in_list(b_start, b_end, completed_ranges)
-            })
+            .filter(|block| !Self::is_covered_norm(&norm, block.start as u64, block.end as u64))
             .collect();
         Ok(missing)
     }
@@ -595,26 +699,12 @@ impl Ed2kDownloadSequencer {
         if start >= end {
             return true;
         }
-        let mut curr = start;
-        let mut matching_ranges: Vec<(u64, u64)> = ranges
-            .iter()
-            .copied()
-            .filter(|&(s, e)| e > start && s < end)
-            .collect();
-        matching_ranges.sort_unstable_by_key(|r| r.0);
-
-        for (s, e) in matching_ranges {
-            if s > curr {
-                return false;
-            }
-            if e > curr {
-                curr = e;
-            }
-            if curr >= end {
-                return true;
-            }
+        // Vía rápida sin asignaciones: un único intervalo cubre todo el rango solicitado.
+        if ranges.iter().any(|&(s, e)| s <= start && e >= end) {
+            return true;
         }
-        curr >= end
+        let norm = Self::normalize_completed_ranges(ranges);
+        Self::is_covered_norm(&norm, start, end)
     }
 
     /// Valida un rango de bloques arbitrario `[start, end)` frente a todos los invariantes de protocolo y archivo.
@@ -735,8 +825,7 @@ impl Ed2kDownloadSequencer {
 
     /// Planifica el siguiente rango de bloques no asignado y no completado para un par específico.
     ///
-    /// Misma selección de partes más rara/progreso primero que `plan_next_block_for_peer64`: se asigna
-    /// al par la parte necesaria que ofrece con la menor cantidad de bytes completados (empates → índice más bajo).
+    /// Delega en `plan_next_block_for_peer64` compartiendo la misma normalización y poda.
     pub fn plan_next_block_for_peer(
         &self,
         peer_id: &str,
@@ -744,158 +833,21 @@ impl Ed2kDownloadSequencer {
         in_flight_blocks: &[InFlightBlock],
         now_unix_ms: i64,
     ) -> Result<Option<(u16, Ed2kBlockRange)>, Ed2kSequencerError> {
-        if self.preview_priority {
-            let last = self.total_parts - 1;
-            for edge in [0u16, last] {
-                if !self.is_part_available(edge) {
-                    continue;
-                }
-                if let Some(block) = self.next_free_block_in_part(
-                    edge,
-                    completed_ranges,
-                    in_flight_blocks,
-                    now_unix_ms,
-                )? {
-                    return Ok(Some((edge, block)));
-                }
-            }
-        }
-
-        let scarcity_of = |p: u16| -> u32 {
-            self.part_scarcity
-                .as_ref()
-                .and_then(|s| s.get(p as usize).copied())
-                .unwrap_or(u32::MAX)
-        };
-        let mut best: Option<(u16, Ed2kBlockRange, u32, u64)> = None;
-
-        for part_idx in 0..self.total_parts {
-            if !self.is_part_available(part_idx) {
-                continue;
-            }
-
-            let (part_start, part_end) = self.part_byte_bounds(part_idx)?;
-            let received_in_part: u64 = completed_ranges
-                .iter()
-                .filter_map(|&(s, e)| {
-                    let cs = s.max(part_start);
-                    let ce = e.min(part_end);
-                    (cs < ce).then(|| ce - cs)
-                })
-                .sum();
-            if received_in_part >= part_end - part_start {
-                continue;
-            }
-
-            if let Some(block) = self.next_free_block_in_part(
-                part_idx,
-                completed_ranges,
-                in_flight_blocks,
-                now_unix_ms,
-            )? {
-                let scarcity = scarcity_of(part_idx);
-                let replace = match &best {
-                    None => true,
-                    Some((_, _, best_sc, best_received)) => {
-                        (scarcity, received_in_part) < (*best_sc, *best_received)
-                    }
-                };
-                if replace {
-                    best = Some((part_idx, block, scarcity, received_in_part));
-                }
-            }
-        }
-
-        if let Some((part_idx, block, _, _)) = best {
-            return Ok(Some((part_idx, block)));
-        }
-
-        self.endgame_block(peer_id, completed_ranges, in_flight_blocks, now_unix_ms)
-    }
-
-    /// Variante de 32 bits de `endgame_block64`.
-    fn endgame_block(
-        &self,
-        peer_id: &str,
-        completed_ranges: &[(u64, u64)],
-        in_flight_blocks: &[InFlightBlock],
-        now_unix_ms: i64,
-    ) -> Result<Option<(u16, Ed2kBlockRange)>, Ed2kSequencerError> {
-        let covered: u64 = completed_ranges
-            .iter()
-            .map(|&(s, e)| e.saturating_sub(s))
-            .sum();
-        let remaining = self.file_size.saturating_sub(covered);
-        let threshold = self.endgame_threshold.unwrap_or(ENDGAME_REMAINING_BYTES);
-        if remaining == 0 || remaining > threshold {
+        let Some((part_idx, block)) = self.plan_next_block_for_peer64(
+            peer_id,
+            completed_ranges,
+            in_flight_blocks,
+            now_unix_ms,
+        )?
+        else {
             return Ok(None);
-        }
-        for part_idx in 0..self.total_parts {
-            if !self.is_part_available(part_idx) {
-                continue;
-            }
-            for block in self.plan_part_blocks(part_idx)? {
-                let b_start = block.start as u64;
-                let b_end = block.end as u64;
-                if Self::is_range_in_list(b_start, b_end, completed_ranges) {
-                    continue;
-                }
-                let mut active = 0usize;
-                let mut same_peer = false;
-                for ifb in in_flight_blocks {
-                    if ifb.is_expired(now_unix_ms) || !ifb.overlaps(b_start, b_end) {
-                        continue;
-                    }
-                    if ifb.peer_id == peer_id {
-                        same_peer = true;
-                        break;
-                    }
-                    active += 1;
-                }
-                if same_peer || active == 0 || active >= MAX_INFLIGHT_PER_BLOCK {
-                    continue;
-                }
-                return Ok(Some((part_idx, block)));
-            }
-        }
-        Ok(None)
-    }
-
-    /// Variante de 32 bits de `next_free_block_in_part64`.
-    fn next_free_block_in_part(
-        &self,
-        part_idx: u16,
-        completed_ranges: &[(u64, u64)],
-        in_flight_blocks: &[InFlightBlock],
-        now_unix_ms: i64,
-    ) -> Result<Option<Ed2kBlockRange>, Ed2kSequencerError> {
-        let blocks = self.plan_part_blocks(part_idx)?;
-        for mut block in blocks {
-            let mut b_start = block.start as u64;
-            let mut b_end = block.end as u64;
-            if Self::is_range_in_list(b_start, b_end, completed_ranges) {
-                continue;
-            }
-            for &(s, e) in completed_ranges {
-                if s <= b_start && e > b_start {
-                    b_start = e.min(b_end);
-                }
-                if s < b_end && e >= b_end {
-                    b_end = s.max(b_start);
-                }
-            }
-            if b_start >= b_end {
-                continue;
-            }
-            let in_flight = in_flight_blocks
-                .iter()
-                .any(|ifb| !ifb.is_expired(now_unix_ms) && ifb.overlaps(b_start, b_end));
-            if !in_flight {
-                block.start = b_start as u32;
-                block.end = b_end as u32;
-                return Ok(Some(block));
-            }
-        }
-        Ok(None)
+        };
+        let range = Ed2kBlockRange::from_wire_bounds(block.start as u32, block.end as u32)
+            .map_err(|e| Ed2kSequencerError::InvalidBlockRange {
+                start: block.start,
+                end: block.end,
+                reason: e.to_string(),
+            })?;
+        Ok(Some((part_idx, range)))
     }
 }

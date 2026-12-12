@@ -193,6 +193,12 @@ impl PartAvailabilityMask {
         }
     }
 
+    /// Devuelve el número de partes disponibles mediante conteo de bits acelerado por hardware (`POPCNT`/`CNT`).
+    #[inline]
+    pub fn count_available_parts(&self) -> usize {
+        self.raw.iter().map(|&b| b.count_ones() as usize).sum()
+    }
+
     /// Devuelve un iterador sobre todos los índices de partes disponibles.
     pub fn available_parts(&self) -> impl Iterator<Item = u16> + '_ {
         (0..self.part_count).filter(move |&idx| self.has_part(idx))
@@ -237,7 +243,7 @@ impl Ed2kFileStatus {
         if self.part_count == 0 {
             true
         } else {
-            self.availability_mask.available_parts().count() == self.part_count as usize
+            self.availability_mask.count_available_parts() == self.part_count as usize
         }
     }
 
