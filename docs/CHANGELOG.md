@@ -3,6 +3,18 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/), y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.5.6] - 2026-12-12
+
+- **Plano de control completo y Cockpit TUI (`mule-cli`, `wiki`)**:
+  - Nuevo **Cockpit TUI interactivo** (`mule-cli ui` / `top`) basado en `ratatui` con telemetría en vivo, cola de descargas, mapa de partes, estado P2P/Kad y renderizado de pósters multimedia (`ratatui-image`).
+  - Cobertura integral de comandos sobre HTTP/WS JSON-RPC: `system` (`sys`), `downloads` (`dl`), `search`, `media`, `subtitles` (`sub`), `indexer` (`idx`), `servers` (`srv`), `kad`, `network` (`net`), `shares`, `settings` (`cfg`), `play`, `identity` (`id`), `credits`, `friends`, `profile`, `rpc`, `update` y `completions` (`bash`, `zsh`, `fish`, `powershell`), con soporte global `--json`.
+  - Documentación ampliada en [`wiki/10-Manual-de-la-CLI.md`](../wiki/10-Manual-de-la-CLI.md), [`docs/INDEX.md`](INDEX.md) y `README.md`.
+- **Resiliencia en NAS / NFS (`mule-daemon`)**:
+  - Tiempo de espera acotado y comprobación segura en la inspección NAS (`system_metrics.rs` y `nfs_mount.rs`) para evitar bloqueos en la telemetría del sistema cuando un recurso compartido no responde.
+  - Verificación previa del montaje NFS/red al eliminar archivos o carpetas multimedia (`rpc/handlers/media.rs`), devolviendo errores explícitos en lugar de silenciar fallos de borrado.
+- **Dependencias**:
+  - Actualización de `tokio` (`1.54.1`), `clap` (`4.6.10`), `blake3` (`1.8.9`), `rust-embed` (`8.14.0`) y `rand` (`0.10.2`).
+
 ## [0.5.5] - 2026-12-10
 
 - **Centro de Sistema y control operativo (`mule-daemon`, `web`)**:

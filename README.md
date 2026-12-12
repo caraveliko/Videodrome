@@ -28,7 +28,7 @@
 
 <br/>
 
-[⬇️ Descargar](#descarga) • [🖥️ Interfaz Web](#interfaz-web) • [⚡ Características](#caracteristicas) • [🚀 Inicio Rápido](#inicio-rapido) • [🌐 Puertos](#puertos-y-red) • [🏗️ Arquitectura](#arquitectura) • [📖 Wiki Oficial](wiki/Home.md) • [🛠️ Soporte](#reportar-un-error)
+[⬇️ Descargar](#descarga) • [🖥️ Interfaz Web](#interfaz-web) • [💻 CLI & TUI](#cli-y-tui) • [⚡ Características](#caracteristicas) • [🚀 Inicio Rápido](#inicio-rapido) • [🌐 Puertos](#puertos-y-red) • [🏗️ Arquitectura](#arquitectura) • [📖 Wiki Oficial](wiki/Home.md) • [🛠️ Soporte](#reportar-un-error)
 
 </div>
 
@@ -71,13 +71,13 @@
 > [!NOTE]
 > **Neutralidad tecnológica:** Videodrome es un motor de transporte descentralizado; **no incluye, no aloja ni indexa** archivos multimedia, enlaces ni listas de servidores de terceros. El uso final es responsabilidad exclusiva del usuario.
 
-### ✨ Novedades en v0.5.5
+### ✨ Novedades en v0.5.6
 
-- **Centro de Sistema**: nuevo panel operativo integrado en la WebUI para métricas, estado del servicio y tareas de mantenimiento.
-- **Calendario mensual con portadas**: vista en cuadrícula de 7 columnas con carátulas de cada serie, código de episodio y estado en tiempo real.
-- **Filmoteca y navegación más limpias**: emblemas contextuales por sección, barra superior que se oculta suavemente al hacer scroll hacia abajo, estado *En emisión* y desplazamiento fluido en temporadas y descargas activas.
-- **Auto-Grab y descargas más seguros**: log en vivo de operaciones, conservación de archivos previos en mejoras de calidad hasta confirmar fuentes y permanencia de descargas completadas en la lista hasta usar **Limpiar**.
-- **Servidores eD2K y motor P2P**: logos cacheados para servidores, servidor recomendado automático por archivos/usuarios, purga de servidores muertos al actualizar y mejoras en Kad expansivo y `swarm_coordinator`.
+- **Plano de control completo en `mule-cli` (`mule-cli`)**: la herramienta de consola pasa a controlar todo el demonio en local o en remoto mediante perfiles (`profile`), salida estructurada `--json` y autocompletado (`completions`) para `bash`, `zsh`, `fish` y `powershell`.
+- **Cockpit TUI interactivo en vivo (`mule-cli ui` / `top`)**: nuevo panel en terminal con telemetría de tráfico, cola de descargas, mapa de partes, estado P2P/Kad y renderizado de carátulas de la filmoteca directamente en terminales compatibles.
+- **Gestión integral desde terminal**: nuevos subcomandos para `system`, `downloads`, `search`, `media`, `subtitles`, `indexer`, `servers`, `kad`, `network`, `shares`, `settings`, `play`, `identity`, `credits`, `friends`, `update` y llamadas directas `rpc` (HTTP y WebSocket).
+- **Seguridad y estabilidad en NAS / NFS (`mule-daemon`)**: tiempo de espera acotado en la inspección de hardware/montajes NAS para evitar bloqueos en la telemetría de sistema y verificación previa del montaje NFS/red al eliminar archivos o carpetas multimedia, devolviendo errores explícitos si el almacenamiento no está disponible.
+- **Actualización de dependencias**: `tokio` 1.54.1, `clap` 4.6.10, `blake3` 1.8.9, `rust-embed` 8.14.0 y `rand` 0.10.2.
 
 ### 🔄 De eMule clásico (2002) a Videodrome
 
@@ -136,6 +136,32 @@ Controla toda tu actividad desde cualquier navegador o móvil en **`http://127.0
 - **Pipeline visual en 4 etapas**: observa en vivo cuando una descarga al 100 % pasa por `1. Verificar` → `2. Reconstruir` → `3. Copiar` → `4. Organizar`.
 - **Perfiles por modo de uso y escáner de red**: adapta los ajustes a **Descarga Directa**, **Kodi / Local**, **Plex / Jellyfin** o **Servidor 24/7 / NAS**, con prueba automática de hardware y latencia.
 - **Telemetría SVG y alertas en vivo**: gráficas de tráfico de hasta 10 minutos por protocolo y campana de notificaciones sin recargar la página.
+
+---
+
+<a id="cli-y-tui"></a>
+## 💻 Control total desde terminal: `mule-cli` y Cockpit TUI
+
+Además de la WebUI, Videodrome incluye **`mule-cli`**, un cliente de terminal completo para administrar el demonio tanto en local como en servidores remotos (Raspberry Pi, NAS o Docker) sin necesidad de navegador:
+
+- **Cockpit TUI en vivo (`mule-cli ui` o `mule-cli top`)**: interfaz interactiva en terminal con métricas de red en tiempo real, cola de descargas con mapa de partes, estado de servidores eD2K/Kad y **vista de carátulas de la Filmoteca** en terminales compatibles.
+- **Perfiles de conexión y automatización (`--json`)**: guarda múltiples instancias con `mule-cli profile set <nombre> --url ... --token ...`, cambia con `-P <perfil>` y usa `--json` para integrarlo en scripts.
+- **Cobertura completa del daemon**:
+  - **Descargas y búsqueda**: `downloads` (`dl`), `search` (Kad + eD2K en vivo) y `play` (reproducción directa en `mpv`, `vlc` o `ffplay`).
+  - **Filmoteca y Servarr**: `media` (catálogo, seguimiento y organización), `subtitles` (`sub`, OpenSubtitles/Bazarr) e `indexer` (`idx`, Torznab).
+  - **Red P2P y seguridad**: `servers` (`srv`), `kad`, `network` (`net`, *kill switch*, límites, filtro IP y UPnP), `shares`, `settings` (`cfg`) y `system` (`sys`).
+  - **Identidad, actualizaciones y utilidades offline**: `identity`, `credits`, `friends`, `update`, `rpc` (HTTP/WS directo), `completions`, `hash`, `make-link`, `inspect-link`, `inspect-part-met`, `inspect-known-met` e `import-amule`.
+
+```bash
+# Abrir el Cockpit TUI interactivo
+mule-cli ui
+
+# Consultar estado general o listar descargas en JSON
+mule-cli system status
+mule-cli --json downloads list
+```
+
+Consulta la referencia completa de comandos y atajos en el **[Manual de la CLI (`wiki/10-Manual-de-la-CLI.md`)](wiki/10-Manual-de-la-CLI.md)**.
 
 ---
 
