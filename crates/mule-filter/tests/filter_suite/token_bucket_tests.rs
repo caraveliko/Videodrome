@@ -60,3 +60,22 @@ fn test_session_pseudonymizer() {
     assert_eq!(p2, "peer-01:49665"); // La misma IP preserva el ID, el puerto se preserva
     assert_eq!(s1, "server-01:49661");
 }
+
+#[tokio::test]
+async fn test_token_bucket_set_rate_wakes_waiter() {
+    let bucket = Arc::new(TokenBucket::new(1, 1));
+    assert!(bucket.try_acquire(1));
+
+    let b_clone = bucket.clone();
+    let waiter = tokio::spawn(async move { b_clone.acquire_tokens(50, || false).await });
+
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    // Cambiar a ilimitado (0) debe despertar inmediatamente a la tarea en espera.
+    bucket.set_rate(0, 0);
+
+    let res = tokio::time::timeout(Duration::from_millis(250), waiter)
+        .await
+        .expect("no debe agotarse el timeout")
+        .unwrap();
+    assert!(res.is_ok());
+}

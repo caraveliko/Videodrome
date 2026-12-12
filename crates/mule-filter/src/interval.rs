@@ -84,6 +84,12 @@ impl FilterRange {
     }
 }
 
+/// Comprueba si dos intervalos `[a_start, a_end]` y `[b_start, b_end]` se solapan o son adyacentes.
+#[inline]
+const fn ranges_touch(a_end: u32, b_start: u32) -> bool {
+    b_start <= a_end || (a_end < u32::MAX && a_end + 1 >= b_start)
+}
+
 /// Fusiona intervalos ordenados donde sea posible.
 /// Si dos rangos se solapan o son adyacentes, se unen en un único rango compacto.
 pub fn coalesce_compact_ranges(mut ranges: Vec<CompactRange>) -> (Vec<CompactRange>, usize) {
@@ -98,10 +104,7 @@ pub fn coalesce_compact_ranges(mut ranges: Vec<CompactRange>) -> (Vec<CompactRan
 
     for r in ranges {
         if let Some(last) = merged.last_mut() {
-            let is_adjacent = last.end < u32::MAX && (last.end + 1 >= r.start);
-            let is_overlapping = r.start <= last.end;
-
-            if is_adjacent || is_overlapping {
+            if ranges_touch(last.end, r.start) {
                 if r.end > last.end {
                     last.end = r.end;
                 }
@@ -133,11 +136,7 @@ pub fn coalesce_ranges(mut ranges: Vec<FilterRange>) -> (Vec<FilterRange>, usize
 
     for r in ranges {
         if let Some(last) = merged.last_mut() {
-            // Comprobar si el rango actual se solapa o es inmediatamente adyacente (last.end + 1 == r.start)
-            let is_adjacent = last.end < u32::MAX && (last.end + 1 >= r.start);
-            let is_overlapping = r.start <= last.end;
-
-            if (is_adjacent || is_overlapping) && last.level == r.level {
+            if ranges_touch(last.end, r.start) && last.level == r.level {
                 if r.end > last.end {
                     last.end = r.end;
                 }

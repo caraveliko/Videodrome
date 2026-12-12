@@ -80,9 +80,55 @@ fn test_filter_disabled_allows_all() {
 
 #[test]
 fn test_defensive_parser_bounds() {
-    // Superar el límite de longitud de línea
-    let too_long = "1.1.1.1 - 1.1.1.2 , 0 , ".to_string() + &"A".repeat(1024);
-    let (_, report) = parse_ipfilter(Cursor::new(too_long.as_bytes())).unwrap();
+    // Superar el límite de longitud de línea y verificar que la siguiente línea válida se procesa bien
+    let too_long = "1.1.1.1 - 1.1.1.2 , 0 , ".to_string() + &"A".repeat(1024) + "\n";
+    let valid_after = "8.8.8.8 , 100 , Valid After Oversize\n";
+    let combined = too_long + valid_after;
+    let (ranges, report) = parse_ipfilter(Cursor::new(combined.as_bytes())).unwrap();
     assert_eq!(report.invalid_lines, 1);
-    assert_eq!(report.final_range_count, 0);
+    assert_eq!(report.final_range_count, 1);
+    assert_eq!(ranges[0].description.as_ref(), "Valid After Oversize");
+}
+
+#[test]
+fn test_overlapping_ranges_with_different_levels_no_false_negatives() {
+    let filter = IpFilter::new();
+    let content = r#"
+010.000.000.000 - 010.255.255.255 , 010 , Rango Padre
+010.000.001.000 - 010.000.001.255 , 128 , Subrango Estricto
+"#;
+    filter.load_from_str(content).unwrap();
+
+    // IP dentro del rango padre pero a la derecha del subrango (antes fallaba la búsqueda binaria)
+    let hit_parent = filter
+        .check_ip("10.0.2.1".parse().unwrap())
+        .expect("debe detectar el rango padre aunque exista un subrango interno");
+    assert_eq!(hit_parent.level, 10);
+    assert_eq!(hit_parent.description.as_ref(), "Rango Padre");
+    assert!(filter.is_blocked("10.0.2.1".parse().unwrap()));
+
+    // IP dentro del subrango solapado -> prioriza el nivel más alto
+    let hit_child = filter
+        .check_ip("10.0.1.50".parse().unwrap())
+        .expect("debe detectar el subrango solapado");
+    assert_eq!(hit_child.level, 128);
+    assert_eq!(hit_child.description.as_ref(), "Subrango Estricto");
+}
+
+#[test]
+fn test_parse_cidr_and_single_ip_formats() {
+    let content = r#"
+198.51.100.0/24 , 120 , Bloque CIDR
+203.0.113.7 , 080 , Host Único
+"#;
+    let (ranges, report) = parse_ipfilter(Cursor::new(content.as_bytes())).unwrap();
+    assert_eq!(report.invalid_lines, 0);
+    assert_eq!(ranges.len(), 2);
+
+    let filter = IpFilter::new();
+    filter.load_from_str(content).unwrap();
+    assert!(filter.is_blocked("198.51.100.254".parse().unwrap()));
+    assert!(!filter.is_blocked("198.51.101.1".parse().unwrap()));
+    assert!(filter.is_blocked("203.0.113.7".parse().unwrap()));
+    assert!(!filter.is_blocked("203.0.113.8".parse().unwrap()));
 }
