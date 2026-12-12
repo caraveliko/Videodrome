@@ -99,11 +99,9 @@ impl PacketCodec {
             return Ok(None);
         }
 
-        // Avanzar más allá de la cabecera (5 bytes).
+        // Avanzar más allá de la cabecera (5 bytes) y leer el código de operación sin crear un BytesMut temporal.
         src.advance(HEADER_SIZE);
-
-        // El primer byte de la trama es el código de operación.
-        let opcode = src.split_to(1)[0];
+        let opcode = src.get_u8();
 
         // Los bytes restantes de la trama corresponden a la carga útil.
         let payload_len = frame_len - 1;

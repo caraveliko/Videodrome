@@ -50,10 +50,35 @@ pub use status::{
     decode_file_req_ans_no_file, decode_file_status, decode_file_status_req_with_profile,
 };
 pub use transfers::{
-    decode_compressed_part, decode_compressed_part_i64, decode_hashset_answer,
-    decode_hashset_request, decode_request_parts_i64, decode_request_parts_with_profile,
-    decode_sending_part, decode_sending_part_i64,
+    decode_compressed_part, decode_compressed_part_bytes, decode_compressed_part_i64,
+    decode_compressed_part_i64_bytes, decode_hashset_answer, decode_hashset_request,
+    decode_request_parts_i64, decode_request_parts_with_profile, decode_sending_part,
+    decode_sending_part_bytes, decode_sending_part_i64, decode_sending_part_i64_bytes,
 };
+
+/// Origen de la carga útil para unificar el despacho con soporte zero-copy sobre `Bytes`.
+enum PayloadSource<'a> {
+    Slice(&'a [u8]),
+    Shared(&'a Bytes),
+}
+
+impl<'a> PayloadSource<'a> {
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Slice(s) => s,
+            Self::Shared(b) => b.as_ref(),
+        }
+    }
+
+    #[inline]
+    fn to_raw_packet(&self, protocol: u8, opcode: u8) -> RawPacket {
+        match self {
+            Self::Slice(s) => RawPacket::new(protocol, opcode, Bytes::copy_from_slice(s)),
+            Self::Shared(b) => RawPacket::new(protocol, opcode, (*b).clone()),
+        }
+    }
+}
 
 /// Decodificador de red de solo lectura para tramas del protocolo eD2K.
 #[derive(Debug, Clone)]
@@ -205,259 +230,16 @@ impl Ed2kDecoder {
         }
 
         let payload = &src[HEADER_SIZE + 1..total_required];
-
-        match (protocol, opcode) {
-            (PR_ED2K, OP_HELLO) => {
-                let hello = self.decode_hello(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::Hello(hello))
-            }
-            (PR_ED2K, OP_HELLO_ANSWER) => {
-                let answer =
-                    self.decode_hello_answer(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::HelloAnswer(answer))
-            }
-            (PR_ED2K, OP_FILESTATUSREQ) | (PR_ED2K, OP_SETREQFILEID_EMULE) => {
-                match self.profile {
-                    Ed2kCompatibilityProfile::UnknownStrict => {
-                        Err(Ed2kParseError::new(
-                            protocol,
-                            Some(opcode),
-                            5,
-                            "opcode",
-                            Ed2kErrorKind::AmbiguousOpcodeForProfile {
-                                opcode,
-                                profile: self.profile,
-                                reason: "file status request opcode cannot be determined under UnknownStrict profile",
-                            },
-                        ))
-                    }
-                    Ed2kCompatibilityProfile::Emule072a | Ed2kCompatibilityProfile::Emule050a | Ed2kCompatibilityProfile::Amule233 => {
-                        if opcode == OP_SETREQFILEID_EMULE {
-                            let req = self.decode_file_status_req_with_profile(
-                                self.profile,
-                                protocol,
-                                opcode,
-                                payload,
-                                HEADER_SIZE + 1,
-                            )?;
-                            Ok(Ed2kMessage::FileStatusReq(req))
-                        } else {
-                            let raw_packet =
-                                RawPacket::new(protocol, opcode, Bytes::copy_from_slice(payload));
-                            Ok(Ed2kMessage::Raw(raw_packet))
-                        }
-                    }
-                    Ed2kCompatibilityProfile::LegacyEdonkey => {
-                        if opcode == OP_FILESTATUSREQ {
-                            let req = self.decode_file_status_req_with_profile(
-                                self.profile,
-                                protocol,
-                                opcode,
-                                payload,
-                                HEADER_SIZE + 1,
-                            )?;
-                            Ok(Ed2kMessage::FileStatusReq(req))
-                        } else {
-                            let raw_packet =
-                                RawPacket::new(protocol, opcode, Bytes::copy_from_slice(payload));
-                            Ok(Ed2kMessage::Raw(raw_packet))
-                        }
-                    }
-                }
-            }
-            (PR_ED2K, OP_FILESTATUS) => {
-                let status = self.decode_file_status(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::FileStatus(status))
-            }
-            (PR_ED2K, OP_FILEREQANSNOFILE) => {
-                let no_file = self.decode_file_req_ans_no_file(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::FileReqAnsNoFile(no_file))
-            }
-            (PR_ED2K, OP_REQUESTPARTS) | (PR_ED2K, OP_REQUESTPARTS_EMULE) => {
-                match self.profile {
-                    Ed2kCompatibilityProfile::UnknownStrict => {
-                        Err(Ed2kParseError::new(
-                            protocol,
-                            Some(opcode),
-                            5,
-                            "opcode",
-                            Ed2kErrorKind::AmbiguousOpcodeForProfile {
-                                opcode,
-                                profile: self.profile,
-                                reason: "request parts opcode cannot be determined under UnknownStrict profile",
-                            },
-                        ))
-                    }
-                    Ed2kCompatibilityProfile::Emule072a | Ed2kCompatibilityProfile::Emule050a | Ed2kCompatibilityProfile::Amule233 => {
-                        if opcode == OP_REQUESTPARTS_EMULE {
-                            let req = self.decode_request_parts_with_profile(
-                                self.profile,
-                                protocol,
-                                opcode,
-                                payload,
-                                HEADER_SIZE + 1,
-                            )?;
-                            Ok(Ed2kMessage::RequestParts(req))
-                        } else {
-                            let raw_packet =
-                                RawPacket::new(protocol, opcode, Bytes::copy_from_slice(payload));
-                            Ok(Ed2kMessage::Raw(raw_packet))
-                        }
-                    }
-                    Ed2kCompatibilityProfile::LegacyEdonkey => {
-                        if opcode == OP_REQUESTPARTS {
-                            let req = self.decode_request_parts_with_profile(
-                                self.profile,
-                                protocol,
-                                opcode,
-                                payload,
-                                HEADER_SIZE + 1,
-                            )?;
-                            Ok(Ed2kMessage::RequestParts(req))
-                        } else {
-                            let raw_packet =
-                                RawPacket::new(protocol, opcode, Bytes::copy_from_slice(payload));
-                            Ok(Ed2kMessage::Raw(raw_packet))
-                        }
-                    }
-                }
-            }
-            (PR_ED2K | PR_EMULE, OP_REQUESTPARTS_I64) => {
-                let req = decode_request_parts_i64(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::RequestPartsI64(req))
-            }
-            (PR_ED2K, OP_SENDINGPART) => {
-                let part = self.decode_sending_part(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::SendingPart(part))
-            }
-            (PR_ED2K | PR_EMULE, OP_SENDINGPART_I64) => {
-                let part =
-                    decode_sending_part_i64(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::SendingPartI64(part))
-            }
-            (_, OP_COMPRESSEDPART_I64) => {
-                let part =
-                    decode_compressed_part_i64(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::CompressedPartI64(part))
-            }
-            (_, OP_COMPRESSEDPART) => {
-                let part = decode_compressed_part(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::CompressedPart(part))
-            }
-            (PR_ED2K, OP_HASHSETREQUEST) => {
-                let req = self.decode_hashset_request(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::HashSetReq(req))
-            }
-            (PR_ED2K, OP_HASHSETANSWER) => {
-                let ans = self.decode_hashset_answer(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::HashSetAnswer(ans))
-            }
-            (PR_EMULE, OP_EMULE_INFO) | (PR_EMULE, OP_EMULE_INFO_ANSWER) => {
-                let info = self.decode_emule_info(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::EmuleInfo(info))
-            }
-            (PR_EMULE, OP_AICHFILEHASHREQ) => {
-                let req = self.decode_aich_file_hash_req(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::AichFileHashReq(req))
-            }
-            (PR_EMULE, OP_AICHFILEHASHRES) => {
-                let res = self.decode_aich_file_hash_res(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::AichFileHashRes(res))
-            }
-            (PR_EMULE, OP_AICH_REQUEST) => {
-                let req = self.decode_aich_request(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::AichRequest(req))
-            }
-            (PR_EMULE, OP_AICH_ANSWER) => {
-                let ans = self.decode_aich_answer(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::AichAnswer(ans))
-            }
-            (PR_EMULE, OP_PUBLICKEY) => {
-                let key = self.decode_public_key(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::PublicKey(key))
-            }
-            (PR_EMULE, OP_SIGNATURE) => {
-                let sig = self.decode_signature(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::Signature(sig))
-            }
-            (PR_EMULE, OP_SECIDENTSTATE) => {
-                let state = self.decode_secident_state(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::SecIdentState(state))
-            }
-            (PR_ED2K, OP_MESSAGE) => {
-                let msg = decode_message(protocol, opcode, payload, HEADER_SIZE + 1, &self.limits)?;
-                Ok(Ed2kMessage::Message(msg))
-            }
-            (PR_ED2K, OP_QUEUERANK) => {
-                let qr = decode_queue_rank(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::QueueRank(qr))
-            }
-            (PR_ED2K, OP_CHANGE_SLOT) => {
-                let cs = decode_change_slot(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::ChangeSlot(cs))
-            }
-            (PR_ED2K, OP_PORTTEST) => {
-                let pt = decode_port_test(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::PortTest(pt))
-            }
-            (PR_EMULE, OP_QUEUERANKING) => {
-                let qr = decode_queue_ranking(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::QueueRanking(qr))
-            }
-            (PR_EMULE, OP_FILEDESC) => {
-                let fd = decode_file_desc(protocol, opcode, payload, HEADER_SIZE + 1, &self.limits)?;
-                Ok(Ed2kMessage::FileDesc(fd))
-            }
-            (PR_EMULE, OP_MULTIPACKET)
-            | (PR_EMULE, OP_MULTIPACKET_EXT)
-            | (PR_EMULE, OP_MULTIPACKET_EXT2) => {
-                let req = decode_multipacket_request(
-                    protocol,
-                    opcode,
-                    payload,
-                    HEADER_SIZE + 1,
-                    &self.limits,
-                    self.extended_requests_version,
-                )?;
-                Ok(Ed2kMessage::MultiPacketRequest(req))
-            }
-            (PR_EMULE, OP_MULTIPACKETANSWER) | (PR_EMULE, OP_MULTIPACKETANSWER_EXT2) => {
-                let ans = decode_multipacket_answer(
-                    protocol,
-                    opcode,
-                    payload,
-                    HEADER_SIZE + 1,
-                    &self.limits,
-                )?;
-                Ok(Ed2kMessage::MultiPacketAnswer(ans))
-            }
-            (PR_EMULE, OP_CHATCAPTCHAREQ) => {
-                let req =
-                    decode_captcha_request(protocol, opcode, payload, HEADER_SIZE + 1, &self.limits)?;
-                Ok(Ed2kMessage::CaptchaRequest(req))
-            }
-            (PR_EMULE, OP_CHATCAPTCHARES) => {
-                let res = decode_captcha_response(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::CaptchaResponse(res))
-            }
-            (PR_EMULE, OP_HASHSETREQUEST2) => {
-                let req =
-                    decode_hashset_request2(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::HashSetReq2(req))
-            }
-            (PR_EMULE, OP_HASHSETANSWER2) => {
-                let ans =
-                    decode_hashset_answer2(protocol, opcode, payload, HEADER_SIZE + 1)?;
-                Ok(Ed2kMessage::HashSetAnswer2(ans))
-            }
-            _ => {
-                let raw_packet = RawPacket::new(protocol, opcode, Bytes::copy_from_slice(payload));
-                Ok(Ed2kMessage::Raw(raw_packet))
-            }
-        }
+        self.dispatch_payload(
+            protocol,
+            opcode,
+            PayloadSource::Slice(payload),
+            HEADER_SIZE + 1,
+            5,
+        )
     }
 
-    /// Decodifica un `RawPacket` pre-entramado en un `Ed2kMessage`.
+    /// Decodifica un `RawPacket` pre-entramado en un `Ed2kMessage` evitando copias en bloque (`Bytes::slice`).
     pub fn decode_raw_packet(&self, packet: &RawPacket) -> Result<Ed2kMessage, Ed2kParseError> {
         if packet.protocol == PR_EMULE_COMPRESSED {
             return Err(Ed2kParseError::new(
@@ -494,302 +276,253 @@ impl Ed2kDecoder {
             ));
         }
 
-        match (packet.protocol, packet.opcode) {
+        self.dispatch_payload(
+            packet.protocol,
+            packet.opcode,
+            PayloadSource::Shared(&packet.payload),
+            0,
+            0,
+        )
+    }
+
+    /// Despachador único compartido por `decode_packet` y `decode_raw_packet`.
+    fn dispatch_payload(
+        &self,
+        protocol: u8,
+        opcode: u8,
+        source: PayloadSource<'_>,
+        base_offset: usize,
+        opcode_err_offset: usize,
+    ) -> Result<Ed2kMessage, Ed2kParseError> {
+        let payload = source.as_slice();
+        match (protocol, opcode) {
             (PR_ED2K, OP_HELLO) => {
-                let hello = self.decode_hello(packet.protocol, packet.opcode, &packet.payload, 0)?;
+                let hello = self.decode_hello(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::Hello(hello))
             }
             (PR_ED2K, OP_HELLO_ANSWER) => {
-                let answer = self.decode_hello_answer(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let answer = self.decode_hello_answer(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::HelloAnswer(answer))
             }
             (PR_ED2K, OP_FILESTATUSREQ) | (PR_ED2K, OP_SETREQFILEID_EMULE) => {
                 match self.profile {
-                    Ed2kCompatibilityProfile::UnknownStrict => {
-                        Err(Ed2kParseError::new(
-                            packet.protocol,
-                            Some(packet.opcode),
-                            0,
-                            "opcode",
-                            Ed2kErrorKind::AmbiguousOpcodeForProfile {
-                                opcode: packet.opcode,
-                                profile: self.profile,
-                                reason: "file status request opcode cannot be determined under UnknownStrict profile",
-                            },
-                        ))
-                    }
-                    Ed2kCompatibilityProfile::Emule072a | Ed2kCompatibilityProfile::Emule050a | Ed2kCompatibilityProfile::Amule233 => {
-                        if packet.opcode == OP_SETREQFILEID_EMULE {
+                    Ed2kCompatibilityProfile::UnknownStrict => Err(Ed2kParseError::new(
+                        protocol,
+                        Some(opcode),
+                        opcode_err_offset,
+                        "opcode",
+                        Ed2kErrorKind::AmbiguousOpcodeForProfile {
+                            opcode,
+                            profile: self.profile,
+                            reason: "file status request opcode cannot be determined under UnknownStrict profile",
+                        },
+                    )),
+                    Ed2kCompatibilityProfile::Emule072a
+                    | Ed2kCompatibilityProfile::Emule050a
+                    | Ed2kCompatibilityProfile::Amule233 => {
+                        if opcode == OP_SETREQFILEID_EMULE {
                             let req = self.decode_file_status_req_with_profile(
                                 self.profile,
-                                packet.protocol,
-                                packet.opcode,
-                                &packet.payload,
-                                0,
+                                protocol,
+                                opcode,
+                                payload,
+                                base_offset,
                             )?;
                             Ok(Ed2kMessage::FileStatusReq(req))
                         } else {
-                            Ok(Ed2kMessage::Raw(packet.clone()))
+                            Ok(Ed2kMessage::Raw(source.to_raw_packet(protocol, opcode)))
                         }
                     }
                     Ed2kCompatibilityProfile::LegacyEdonkey => {
-                        if packet.opcode == OP_FILESTATUSREQ {
+                        if opcode == OP_FILESTATUSREQ {
                             let req = self.decode_file_status_req_with_profile(
                                 self.profile,
-                                packet.protocol,
-                                packet.opcode,
-                                &packet.payload,
-                                0,
+                                protocol,
+                                opcode,
+                                payload,
+                                base_offset,
                             )?;
                             Ok(Ed2kMessage::FileStatusReq(req))
                         } else {
-                            Ok(Ed2kMessage::Raw(packet.clone()))
+                            Ok(Ed2kMessage::Raw(source.to_raw_packet(protocol, opcode)))
                         }
                     }
                 }
             }
             (PR_ED2K, OP_FILESTATUS) => {
-                let status = self.decode_file_status(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let status = self.decode_file_status(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::FileStatus(status))
             }
             (PR_ED2K, OP_FILEREQANSNOFILE) => {
-                let no_file = self.decode_file_req_ans_no_file(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let no_file =
+                    self.decode_file_req_ans_no_file(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::FileReqAnsNoFile(no_file))
             }
             (PR_ED2K, OP_REQUESTPARTS) | (PR_ED2K, OP_REQUESTPARTS_EMULE) => {
                 match self.profile {
-                    Ed2kCompatibilityProfile::UnknownStrict => {
-                        Err(Ed2kParseError::new(
-                            packet.protocol,
-                            Some(packet.opcode),
-                            0,
-                            "opcode",
-                            Ed2kErrorKind::AmbiguousOpcodeForProfile {
-                                opcode: packet.opcode,
-                                profile: self.profile,
-                                reason: "request parts opcode cannot be determined under UnknownStrict profile",
-                            },
-                        ))
-                    }
-                    Ed2kCompatibilityProfile::Emule072a | Ed2kCompatibilityProfile::Emule050a | Ed2kCompatibilityProfile::Amule233 => {
-                        if packet.opcode == OP_REQUESTPARTS_EMULE {
+                    Ed2kCompatibilityProfile::UnknownStrict => Err(Ed2kParseError::new(
+                        protocol,
+                        Some(opcode),
+                        opcode_err_offset,
+                        "opcode",
+                        Ed2kErrorKind::AmbiguousOpcodeForProfile {
+                            opcode,
+                            profile: self.profile,
+                            reason: "request parts opcode cannot be determined under UnknownStrict profile",
+                        },
+                    )),
+                    Ed2kCompatibilityProfile::Emule072a
+                    | Ed2kCompatibilityProfile::Emule050a
+                    | Ed2kCompatibilityProfile::Amule233 => {
+                        if opcode == OP_REQUESTPARTS_EMULE {
                             let req = self.decode_request_parts_with_profile(
                                 self.profile,
-                                packet.protocol,
-                                packet.opcode,
-                                &packet.payload,
-                                0,
+                                protocol,
+                                opcode,
+                                payload,
+                                base_offset,
                             )?;
                             Ok(Ed2kMessage::RequestParts(req))
                         } else {
-                            Ok(Ed2kMessage::Raw(packet.clone()))
+                            Ok(Ed2kMessage::Raw(source.to_raw_packet(protocol, opcode)))
                         }
                     }
                     Ed2kCompatibilityProfile::LegacyEdonkey => {
-                        if packet.opcode == OP_REQUESTPARTS {
+                        if opcode == OP_REQUESTPARTS {
                             let req = self.decode_request_parts_with_profile(
                                 self.profile,
-                                packet.protocol,
-                                packet.opcode,
-                                &packet.payload,
-                                0,
+                                protocol,
+                                opcode,
+                                payload,
+                                base_offset,
                             )?;
                             Ok(Ed2kMessage::RequestParts(req))
                         } else {
-                            Ok(Ed2kMessage::Raw(packet.clone()))
+                            Ok(Ed2kMessage::Raw(source.to_raw_packet(protocol, opcode)))
                         }
                     }
                 }
             }
             (PR_ED2K | PR_EMULE, OP_REQUESTPARTS_I64) => {
-                let req = decode_request_parts_i64(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let req = decode_request_parts_i64(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::RequestPartsI64(req))
             }
             (PR_ED2K, OP_SENDINGPART) => {
-                let part = self.decode_sending_part(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let part = match source {
+                    PayloadSource::Shared(b) => {
+                        decode_sending_part_bytes(protocol, opcode, b, base_offset)?
+                    }
+                    PayloadSource::Slice(s) => {
+                        self.decode_sending_part(protocol, opcode, s, base_offset)?
+                    }
+                };
                 Ok(Ed2kMessage::SendingPart(part))
             }
             (PR_ED2K | PR_EMULE, OP_SENDINGPART_I64) => {
-                let part = decode_sending_part_i64(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let part = match source {
+                    PayloadSource::Shared(b) => {
+                        decode_sending_part_i64_bytes(protocol, opcode, b, base_offset)?
+                    }
+                    PayloadSource::Slice(s) => {
+                        decode_sending_part_i64(protocol, opcode, s, base_offset)?
+                    }
+                };
                 Ok(Ed2kMessage::SendingPartI64(part))
             }
             (_, OP_COMPRESSEDPART_I64) => {
-                let part = decode_compressed_part_i64(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let part = match source {
+                    PayloadSource::Shared(b) => {
+                        decode_compressed_part_i64_bytes(protocol, opcode, b, base_offset)?
+                    }
+                    PayloadSource::Slice(s) => {
+                        decode_compressed_part_i64(protocol, opcode, s, base_offset)?
+                    }
+                };
                 Ok(Ed2kMessage::CompressedPartI64(part))
             }
             (_, OP_COMPRESSEDPART) => {
-                let part = decode_compressed_part(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let part = match source {
+                    PayloadSource::Shared(b) => {
+                        decode_compressed_part_bytes(protocol, opcode, b, base_offset)?
+                    }
+                    PayloadSource::Slice(s) => {
+                        decode_compressed_part(protocol, opcode, s, base_offset)?
+                    }
+                };
                 Ok(Ed2kMessage::CompressedPart(part))
             }
             (PR_ED2K, OP_HASHSETREQUEST) => {
-                let req = self.decode_hashset_request(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let req = self.decode_hashset_request(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::HashSetReq(req))
             }
             (PR_ED2K, OP_HASHSETANSWER) => {
-                let ans = self.decode_hashset_answer(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let ans = self.decode_hashset_answer(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::HashSetAnswer(ans))
             }
             (PR_EMULE, OP_EMULE_INFO) | (PR_EMULE, OP_EMULE_INFO_ANSWER) => {
-                let info = self.decode_emule_info(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let info = self.decode_emule_info(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::EmuleInfo(info))
             }
             (PR_EMULE, OP_AICHFILEHASHREQ) => {
-                let req = self.decode_aich_file_hash_req(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let req = self.decode_aich_file_hash_req(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::AichFileHashReq(req))
             }
             (PR_EMULE, OP_AICHFILEHASHRES) => {
-                let res = self.decode_aich_file_hash_res(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let res = self.decode_aich_file_hash_res(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::AichFileHashRes(res))
             }
             (PR_EMULE, OP_AICH_REQUEST) => {
-                let req = self.decode_aich_request(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let req = self.decode_aich_request(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::AichRequest(req))
             }
             (PR_EMULE, OP_AICH_ANSWER) => {
-                let ans = self.decode_aich_answer(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let ans = self.decode_aich_answer(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::AichAnswer(ans))
             }
             (PR_EMULE, OP_PUBLICKEY) => {
-                let key = self.decode_public_key(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let key = self.decode_public_key(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::PublicKey(key))
             }
             (PR_EMULE, OP_SIGNATURE) => {
-                let sig = self.decode_signature(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let sig = self.decode_signature(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::Signature(sig))
             }
             (PR_EMULE, OP_SECIDENTSTATE) => {
-                let state = self.decode_secident_state(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                )?;
+                let state = self.decode_secident_state(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::SecIdentState(state))
             }
             (PR_ED2K, OP_MESSAGE) => {
-                let msg =
-                    decode_message(packet.protocol, packet.opcode, &packet.payload, 0, &self.limits)?;
+                let msg = decode_message(protocol, opcode, payload, base_offset, &self.limits)?;
                 Ok(Ed2kMessage::Message(msg))
             }
             (PR_ED2K, OP_QUEUERANK) => {
-                let qr = decode_queue_rank(packet.protocol, packet.opcode, &packet.payload, 0)?;
+                let qr = decode_queue_rank(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::QueueRank(qr))
             }
             (PR_ED2K, OP_CHANGE_SLOT) => {
-                let cs = decode_change_slot(packet.protocol, packet.opcode, &packet.payload, 0)?;
+                let cs = decode_change_slot(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::ChangeSlot(cs))
             }
             (PR_ED2K, OP_PORTTEST) => {
-                let pt = decode_port_test(packet.protocol, packet.opcode, &packet.payload, 0)?;
+                let pt = decode_port_test(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::PortTest(pt))
             }
             (PR_EMULE, OP_QUEUERANKING) => {
-                let qr = decode_queue_ranking(packet.protocol, packet.opcode, &packet.payload, 0)?;
+                let qr = decode_queue_ranking(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::QueueRanking(qr))
             }
             (PR_EMULE, OP_FILEDESC) => {
-                let fd = decode_file_desc(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                    &self.limits,
-                )?;
+                let fd = decode_file_desc(protocol, opcode, payload, base_offset, &self.limits)?;
                 Ok(Ed2kMessage::FileDesc(fd))
             }
             (PR_EMULE, OP_MULTIPACKET)
             | (PR_EMULE, OP_MULTIPACKET_EXT)
             | (PR_EMULE, OP_MULTIPACKET_EXT2) => {
                 let req = decode_multipacket_request(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
+                    protocol,
+                    opcode,
+                    payload,
+                    base_offset,
                     &self.limits,
                     self.extended_requests_version,
                 )?;
@@ -797,40 +530,32 @@ impl Ed2kDecoder {
             }
             (PR_EMULE, OP_MULTIPACKETANSWER) | (PR_EMULE, OP_MULTIPACKETANSWER_EXT2) => {
                 let ans = decode_multipacket_answer(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
+                    protocol,
+                    opcode,
+                    payload,
+                    base_offset,
                     &self.limits,
                 )?;
                 Ok(Ed2kMessage::MultiPacketAnswer(ans))
             }
             (PR_EMULE, OP_CHATCAPTCHAREQ) => {
-                let req = decode_captcha_request(
-                    packet.protocol,
-                    packet.opcode,
-                    &packet.payload,
-                    0,
-                    &self.limits,
-                )?;
+                let req =
+                    decode_captcha_request(protocol, opcode, payload, base_offset, &self.limits)?;
                 Ok(Ed2kMessage::CaptchaRequest(req))
             }
             (PR_EMULE, OP_CHATCAPTCHARES) => {
-                let res =
-                    decode_captcha_response(packet.protocol, packet.opcode, &packet.payload, 0)?;
+                let res = decode_captcha_response(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::CaptchaResponse(res))
             }
             (PR_EMULE, OP_HASHSETREQUEST2) => {
-                let req =
-                    decode_hashset_request2(packet.protocol, packet.opcode, &packet.payload, 0)?;
+                let req = decode_hashset_request2(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::HashSetReq2(req))
             }
             (PR_EMULE, OP_HASHSETANSWER2) => {
-                let ans =
-                    decode_hashset_answer2(packet.protocol, packet.opcode, &packet.payload, 0)?;
+                let ans = decode_hashset_answer2(protocol, opcode, payload, base_offset)?;
                 Ok(Ed2kMessage::HashSetAnswer2(ans))
             }
-            _ => Ok(Ed2kMessage::Raw(packet.clone())),
+            _ => Ok(Ed2kMessage::Raw(source.to_raw_packet(protocol, opcode))),
         }
     }
 
@@ -950,6 +675,17 @@ impl Ed2kDecoder {
         base_offset: usize,
     ) -> Result<Ed2kSendingPart, Ed2kParseError> {
         decode_sending_part(protocol, opcode, payload, base_offset)
+    }
+
+    /// Variante sin copia (zero-copy) de `decode_sending_part` sobre `Bytes`.
+    pub fn decode_sending_part_bytes(
+        &self,
+        protocol: u8,
+        opcode: u8,
+        payload: &Bytes,
+        base_offset: usize,
+    ) -> Result<Ed2kSendingPart, Ed2kParseError> {
+        decode_sending_part_bytes(protocol, opcode, payload, base_offset)
     }
 
     /// Decodifica una carga útil `OP_HASHSETREQUEST` (`0x51`).

@@ -621,3 +621,87 @@ pub fn encode_sending_part(
 
     Ok(RawPacket::new(PR_ED2K, opcode, Bytes::from(payload)))
 }
+
+/// Codifica directamente en `dst` (limpiándolo primero) una trama completa en cable
+/// `OP_SENDINGPART` (`0x46`) o `OP_SENDINGPART_I64` (`0xA2`) lista para escribir en socket:
+/// `[proto][frame_len u32 LE][opcode][file_hash 16][start][end][data]`.
+///
+/// Evita las copias y asignaciones intermedias de `Bytes` + `RawPacket` en la vía caliente de subida.
+pub fn encode_sending_part_frame_into(
+    limits: &Ed2kLimits,
+    file_hash: &[u8; 16],
+    start_offset: u64,
+    end_offset: u64,
+    data: &[u8],
+    use_i64: bool,
+    dst: &mut Vec<u8>,
+) -> Result<(), Ed2kEncodeError> {
+    let (protocol, opcode, header_payload_len) = if use_i64 {
+        (PR_EMULE, OP_SENDINGPART_I64, 32usize)
+    } else {
+        (PR_ED2K, OP_SENDINGPART, 24usize)
+    };
+
+    if start_offset >= end_offset {
+        return Err(Ed2kEncodeError::new(
+            opcode,
+            if use_i64 {
+                "sending_part_i64_offsets"
+            } else {
+                "sending_part_offsets"
+            },
+            Ed2kErrorKind::InvalidBlockOffsets {
+                start: start_offset,
+                end: end_offset,
+            },
+        ));
+    }
+
+    let expected_len = (end_offset - start_offset) as usize;
+    if data.len() != expected_len {
+        return Err(Ed2kEncodeError::new(
+            opcode,
+            if use_i64 {
+                "sending_part_i64_payload"
+            } else {
+                "sending_part_payload"
+            },
+            Ed2kErrorKind::BlockPayloadMismatch {
+                expected: expected_len,
+                actual: data.len(),
+            },
+        ));
+    }
+
+    let frame_len = 1 + header_payload_len + data.len();
+    let max_frame = limits.max_frame_for_opcode(opcode);
+    if frame_len > max_frame {
+        return Err(Ed2kEncodeError::new(
+            opcode,
+            "frame_len",
+            Ed2kErrorKind::FrameTooLarge {
+                size: frame_len,
+                limit: max_frame,
+            },
+        ));
+    }
+
+    let total_wire = crate::limits::HEADER_SIZE + frame_len;
+    dst.clear();
+    if dst.capacity() < total_wire {
+        dst.reserve(total_wire - dst.len());
+    }
+    dst.push(protocol);
+    dst.extend_from_slice(&(frame_len as u32).to_le_bytes());
+    dst.push(opcode);
+    dst.extend_from_slice(file_hash);
+    if use_i64 {
+        dst.extend_from_slice(&start_offset.to_le_bytes());
+        dst.extend_from_slice(&end_offset.to_le_bytes());
+    } else {
+        dst.extend_from_slice(&(start_offset as u32).to_le_bytes());
+        dst.extend_from_slice(&(end_offset as u32).to_le_bytes());
+    }
+    dst.extend_from_slice(data);
+    Ok(())
+}

@@ -990,11 +990,11 @@ pub(crate) async fn run_transfer_loop(
                                 last_block_data = tokio::time::Instant::now();
                                 consecutive_stall_requeues = 0;
                                 let (part_hash, part_start, part_end, part_data) = if packet.opcode == OP_SENDINGPART_I64 {
-                                    let part = mule_protocol::ed2k::decoder::decode_sending_part_i64(packet.protocol, packet.opcode, &packet.payload, 0)
+                                    let part = mule_protocol::ed2k::decoder::decode_sending_part_i64_bytes(packet.protocol, packet.opcode, &packet.payload, 0)
                                         .map_err(|e| PeerError::new(PeerFailureReason::CorruptedData, format!("Malformed OP_SENDINGPART_I64: {e}")))?;
                                     (part.file_hash, part.start_offset, part.end_offset, part.data)
                                 } else {
-                                    let part = decoder.decode_sending_part(packet.protocol, packet.opcode, &packet.payload, 0)
+                                    let part = decoder.decode_sending_part_bytes(packet.protocol, packet.opcode, &packet.payload, 0)
                                         .map_err(|e| PeerError::new(PeerFailureReason::CorruptedData, format!("Malformed OP_SENDINGPART: {e}")))?;
                                     (part.file_hash, part.start_offset as u64, part.end_offset as u64, part.data)
                                 };

@@ -50,7 +50,7 @@ pub use transfers::{
     encode_file_status, encode_file_status_req, encode_file_status_req_with_opcode,
     encode_hashset_answer, encode_hashset_request, encode_req_filename, encode_request_parts,
     encode_request_parts_i64, encode_request_parts_with_opcode, encode_sending_part,
-    encode_sending_part_i64,
+    encode_sending_part_frame_into, encode_sending_part_i64,
 };
 
 /// Codificador determinista de red para mensajes históricos del protocolo eD2K.
@@ -204,6 +204,29 @@ impl Ed2kEncoder {
         part: &Ed2kSendingPartI64,
     ) -> Result<RawPacket, Ed2kEncodeError> {
         encode_sending_part_i64(&self.limits, part)
+    }
+
+    /// Codifica directamente en `dst` una trama completa `OP_SENDINGPART` / `OP_SENDINGPART_I64`
+    /// sin asignaciones ni copias intermedias.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_sending_part_frame_into(
+        &self,
+        file_hash: &[u8; 16],
+        start_offset: u64,
+        end_offset: u64,
+        data: &[u8],
+        use_i64: bool,
+        dst: &mut Vec<u8>,
+    ) -> Result<(), Ed2kEncodeError> {
+        encode_sending_part_frame_into(
+            &self.limits,
+            file_hash,
+            start_offset,
+            end_offset,
+            data,
+            use_i64,
+            dst,
+        )
     }
 
     /// Codifica un mensaje `Ed2kHashSetReq` (`0x51`).

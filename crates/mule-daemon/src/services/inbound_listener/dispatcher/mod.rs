@@ -20,7 +20,7 @@ use mule_protocol::ed2k::{
     Ed2kAichAnswer, Ed2kAichFileHashRes, Ed2kAichPartHashSet, Ed2kAichRecovery, Ed2kDecoder,
     Ed2kEncoder, Ed2kFileIdentifier, Ed2kFileStatus, Ed2kHashSetAnswer, Ed2kHashSetAnswer2,
     Ed2kMessage, Ed2kMultiPacketAnswer, Ed2kMultiPacketSubAnswer, Ed2kMultiPacketSubRequest,
-    Ed2kPublicKey, Ed2kRequestSources, Ed2kSecIdentState, Ed2kSendingPart, Ed2kSignature,
+    Ed2kPublicKey, Ed2kRequestSources, Ed2kSecIdentState, Ed2kSignature,
     PartAvailabilityMask, OP_ACCEPTUPLOADREQ, OP_AICHFILEHASHREQ, OP_AICH_REQUEST,
     OP_CANCELTRANSFER, OP_CHANGE_CLIENT_ID, OP_COMPRESSEDPART, OP_COMPRESSEDPART_I64,
     OP_EMULE_INFO, OP_EMULE_INFO_ANSWER, OP_END_OF_DOWNLOAD, OP_FILEREQANSNOFILE, OP_FILESTATUS,
@@ -1932,6 +1932,10 @@ impl InboundListenerService {
                                                      // saturar el socket del par ni retardar el refresco
                                                      // del temporizador DOWNLOADTIMEOUT.
                                                      let mut chunk_offset = 0u64;
+                                                     // Búfer reutilizable por bloque para evitar 3 asignaciones y 3 copias por subpaquete.
+                                                     let mut wire_frame = Vec::with_capacity(
+                                                         6 + if use_i64 { 32 } else { 24 } + UPLOAD_PACKET_CHUNK_SIZE,
+                                                     );
                                                      for chunk in payload.chunks(UPLOAD_PACKET_CHUNK_SIZE) {
                                                          let chunk_len = chunk.len() as u64;
                                                          if upload_bucket
@@ -1946,35 +1950,20 @@ impl InboundListenerService {
                                                          let chunk_end = chunk_start + chunk_len;
                                                          chunk_offset += chunk_len;
 
-                                                         let send_pkt = if use_i64 {
-                                                             encoder.encode_sending_part_i64(
-                                                                 &mule_protocol::ed2k::Ed2kSendingPartI64 {
-                                                                     file_hash: req_file_hash,
-                                                                     start_offset: chunk_start,
-                                                                     end_offset: chunk_end,
-                                                                     data: Bytes::copy_from_slice(chunk),
-                                                                 },
+                                                         if encoder
+                                                             .encode_sending_part_frame_into(
+                                                                 &req_file_hash,
+                                                                 chunk_start,
+                                                                 chunk_end,
+                                                                 chunk,
+                                                                 use_i64,
+                                                                 &mut wire_frame,
                                                              )
-                                                         } else {
-                                                             encoder.encode_sending_part(
-                                                                 &Ed2kSendingPart::new(
-                                                                     req_file_hash,
-                                                                     chunk_start as u32,
-                                                                     chunk_end as u32,
-                                                                     Bytes::copy_from_slice(chunk),
-                                                                 ),
-                                                             )
-                                                         };
-
-                                                         let Ok(send_pkt) = send_pkt else {
+                                                             .is_err()
+                                                         {
                                                              break;
-                                                         };
-                                                         let mut out = Vec::with_capacity(6 + send_pkt.payload.len());
-                                                         out.push(send_pkt.protocol);
-                                                         out.extend_from_slice(&(send_pkt.frame_len() as u32).to_le_bytes());
-                                                         out.push(send_pkt.opcode);
-                                                         out.extend_from_slice(&send_pkt.payload);
-                                                         if stream.write_all(&out).await.is_err() {
+                                                         }
+                                                         if stream.write_all(&wire_frame).await.is_err() {
                                                              break;
                                                          }
                                                          self.upload_manager.update_progress(&client_key, chunk_len).await;

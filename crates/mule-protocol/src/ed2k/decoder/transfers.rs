@@ -405,14 +405,13 @@ pub fn decode_request_parts_i64(
     Ok(Ed2kRequestPartsI64 { file_hash, ranges })
 }
 
-/// Decodifica una carga útil `OP_SENDINGPART_I64` (`0xA2`):
-/// `<file_hash 16><start u64 LE><end u64 LE><datos>`.
-pub fn decode_sending_part_i64(
+/// Valida y extrae la cabecera de `OP_SENDINGPART_I64` (`0xA2`): `(file_hash, start_offset, end_offset)`.
+fn parse_sending_part_i64_header(
     protocol: u8,
     opcode: u8,
     payload: &[u8],
     base_offset: usize,
-) -> Result<Ed2kSendingPartI64, Ed2kParseError> {
+) -> Result<([u8; 16], u64, u64), Ed2kParseError> {
     if payload.len() < 32 {
         return Err(Ed2kParseError::new(
             protocol,
@@ -464,6 +463,19 @@ pub fn decode_sending_part_i64(
         ));
     }
 
+    Ok((file_hash, start_offset, end_offset))
+}
+
+/// Decodifica una carga útil `OP_SENDINGPART_I64` (`0xA2`):
+/// `<file_hash 16><start u64 LE><end u64 LE><datos>`.
+pub fn decode_sending_part_i64(
+    protocol: u8,
+    opcode: u8,
+    payload: &[u8],
+    base_offset: usize,
+) -> Result<Ed2kSendingPartI64, Ed2kParseError> {
+    let (file_hash, start_offset, end_offset) =
+        parse_sending_part_i64_header(protocol, opcode, payload, base_offset)?;
     Ok(Ed2kSendingPartI64 {
         file_hash,
         start_offset,
@@ -472,14 +484,30 @@ pub fn decode_sending_part_i64(
     })
 }
 
-/// Decodifica una carga útil `OP_COMPRESSEDPART_I64` (`0xA1`):
-/// `<file_hash 16><start u64 LE><compressed_size u32 LE><datos zlib>`.
-pub fn decode_compressed_part_i64(
+/// Variante sin copia (zero-copy) de `decode_sending_part_i64` sobre un `Bytes` compartido.
+pub fn decode_sending_part_i64_bytes(
+    protocol: u8,
+    opcode: u8,
+    payload: &Bytes,
+    base_offset: usize,
+) -> Result<Ed2kSendingPartI64, Ed2kParseError> {
+    let (file_hash, start_offset, end_offset) =
+        parse_sending_part_i64_header(protocol, opcode, payload, base_offset)?;
+    Ok(Ed2kSendingPartI64 {
+        file_hash,
+        start_offset,
+        end_offset,
+        data: payload.slice(32..),
+    })
+}
+
+/// Valida y extrae la cabecera de `OP_COMPRESSEDPART_I64` (`0xA1`): `(file_hash, start_offset, compressed_size)`.
+fn parse_compressed_part_i64_header(
     protocol: u8,
     opcode: u8,
     payload: &[u8],
     base_offset: usize,
-) -> Result<Ed2kCompressedPartI64, Ed2kParseError> {
+) -> Result<([u8; 16], u64, u32), Ed2kParseError> {
     if payload.len() < 28 {
         return Err(Ed2kParseError::new(
             protocol,
@@ -517,6 +545,19 @@ pub fn decode_compressed_part_i64(
         ));
     }
 
+    Ok((file_hash, start_offset, compressed_size))
+}
+
+/// Decodifica una carga útil `OP_COMPRESSEDPART_I64` (`0xA1`):
+/// `<file_hash 16><start u64 LE><compressed_size u32 LE><datos zlib>`.
+pub fn decode_compressed_part_i64(
+    protocol: u8,
+    opcode: u8,
+    payload: &[u8],
+    base_offset: usize,
+) -> Result<Ed2kCompressedPartI64, Ed2kParseError> {
+    let (file_hash, start_offset, compressed_size) =
+        parse_compressed_part_i64_header(protocol, opcode, payload, base_offset)?;
     Ok(Ed2kCompressedPartI64 {
         file_hash,
         start_offset,
@@ -525,19 +566,30 @@ pub fn decode_compressed_part_i64(
     })
 }
 
-/// Decodifica una carga útil `OP_COMPRESSEDPART` (`0x40`) clásica:
-/// `<file_hash 16><start u32 LE><compressed_size u32 LE><datos zlib>`
-/// (eMule `UploadDiskIOThread.cpp:449-456`, protocolo `PR_EMULE`).
-///
-/// `compressed_size` es el tamaño **total** del flujo zlib, repetido en
-/// cada paquete de un bloque multipaquete; la igualdad con la longitud
-/// local de `data` solo se cumple para transferencias de un solo fragmento.
-pub fn decode_compressed_part(
+/// Variante sin copia (zero-copy) de `decode_compressed_part_i64` sobre un `Bytes` compartido.
+pub fn decode_compressed_part_i64_bytes(
+    protocol: u8,
+    opcode: u8,
+    payload: &Bytes,
+    base_offset: usize,
+) -> Result<Ed2kCompressedPartI64, Ed2kParseError> {
+    let (file_hash, start_offset, compressed_size) =
+        parse_compressed_part_i64_header(protocol, opcode, payload, base_offset)?;
+    Ok(Ed2kCompressedPartI64 {
+        file_hash,
+        start_offset,
+        compressed_size,
+        data: payload.slice(28..),
+    })
+}
+
+/// Valida y extrae la cabecera de `OP_COMPRESSEDPART` (`0x40`): `(file_hash, start_offset, compressed_size)`.
+fn parse_compressed_part_header(
     protocol: u8,
     opcode: u8,
     payload: &[u8],
     base_offset: usize,
-) -> Result<Ed2kCompressedPart, Ed2kParseError> {
+) -> Result<([u8; 16], u32, u32), Ed2kParseError> {
     if payload.len() < 24 {
         return Err(Ed2kParseError::new(
             protocol,
@@ -578,6 +630,24 @@ pub fn decode_compressed_part(
         ));
     }
 
+    Ok((file_hash, start_offset, compressed_size))
+}
+
+/// Decodifica una carga útil `OP_COMPRESSEDPART` (`0x40`) clásica:
+/// `<file_hash 16><start u32 LE><compressed_size u32 LE><datos zlib>`
+/// (eMule `UploadDiskIOThread.cpp:449-456`, protocolo `PR_EMULE`).
+///
+/// `compressed_size` es el tamaño **total** del flujo zlib, repetido en
+/// cada paquete de un bloque multipaquete; la igualdad con la longitud
+/// local de `data` solo se cumple para transferencias de un solo fragmento.
+pub fn decode_compressed_part(
+    protocol: u8,
+    opcode: u8,
+    payload: &[u8],
+    base_offset: usize,
+) -> Result<Ed2kCompressedPart, Ed2kParseError> {
+    let (file_hash, start_offset, compressed_size) =
+        parse_compressed_part_header(protocol, opcode, payload, base_offset)?;
     Ok(Ed2kCompressedPart {
         file_hash,
         start_offset,
@@ -586,13 +656,30 @@ pub fn decode_compressed_part(
     })
 }
 
-/// Decodifica una carga útil `OP_SENDINGPART` (`0x46`).
-pub fn decode_sending_part(
+/// Variante sin copia (zero-copy) de `decode_compressed_part` sobre un `Bytes` compartido.
+pub fn decode_compressed_part_bytes(
+    protocol: u8,
+    opcode: u8,
+    payload: &Bytes,
+    base_offset: usize,
+) -> Result<Ed2kCompressedPart, Ed2kParseError> {
+    let (file_hash, start_offset, compressed_size) =
+        parse_compressed_part_header(protocol, opcode, payload, base_offset)?;
+    Ok(Ed2kCompressedPart {
+        file_hash,
+        start_offset,
+        compressed_size,
+        data: payload.slice(24..),
+    })
+}
+
+/// Valida y extrae la cabecera de `OP_SENDINGPART` (`0x46`): `(file_hash, start_offset, end_offset)`.
+fn parse_sending_part_header(
     protocol: u8,
     opcode: u8,
     payload: &[u8],
     base_offset: usize,
-) -> Result<Ed2kSendingPart, Ed2kParseError> {
+) -> Result<([u8; 16], u32, u32), Ed2kParseError> {
     if payload.len() < 24 {
         return Err(Ed2kParseError::new(
             protocol,
@@ -641,6 +728,18 @@ pub fn decode_sending_part(
         ));
     }
 
+    Ok((file_hash, start_offset, end_offset))
+}
+
+/// Decodifica una carga útil `OP_SENDINGPART` (`0x46`).
+pub fn decode_sending_part(
+    protocol: u8,
+    opcode: u8,
+    payload: &[u8],
+    base_offset: usize,
+) -> Result<Ed2kSendingPart, Ed2kParseError> {
+    let (file_hash, start_offset, end_offset) =
+        parse_sending_part_header(protocol, opcode, payload, base_offset)?;
     let data = Bytes::copy_from_slice(&payload[24..]);
 
     Ok(Ed2kSendingPart::new(
@@ -648,5 +747,22 @@ pub fn decode_sending_part(
         start_offset,
         end_offset,
         data,
+    ))
+}
+
+/// Variante sin copia (zero-copy) de `decode_sending_part` sobre un `Bytes` compartido.
+pub fn decode_sending_part_bytes(
+    protocol: u8,
+    opcode: u8,
+    payload: &Bytes,
+    base_offset: usize,
+) -> Result<Ed2kSendingPart, Ed2kParseError> {
+    let (file_hash, start_offset, end_offset) =
+        parse_sending_part_header(protocol, opcode, payload, base_offset)?;
+    Ok(Ed2kSendingPart::new(
+        file_hash,
+        start_offset,
+        end_offset,
+        payload.slice(24..),
     ))
 }
