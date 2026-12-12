@@ -3,8 +3,8 @@
 
 //! Subcomando `mule-cli update` para consultar, comprobar, subir y revertir versiones vía HTTP/RPC.
 
-use crate::client::{run_async, DaemonHttpClient};
 pub use crate::client::{resolve_token, DEFAULT_DAEMON_URL};
+use crate::client::{run_async, DaemonHttpClient};
 use clap::Subcommand;
 use mule_daemon::services::updater::{
     compute_sha256_hex, HEADER_UPDATE_AUTO_RESTART, HEADER_UPDATE_FILENAME, HEADER_UPDATE_SHA256,

@@ -836,11 +836,7 @@ fn inject_range_impl(
     Ok((snap_of(act), pending_verification))
 }
 
-fn finalize_complete_to_verifying(
-    db: &mut Database,
-    act: &mut ActiveDownload,
-    id: &Uuid,
-) {
+fn finalize_complete_to_verifying(db: &mut Database, act: &mut ActiveDownload, id: &Uuid) {
     if let Some(pf) = act.part_file.take() {
         // Balance de E/S del conducto de disco — invariante objetivo: 0 `pread`
         // en recepción (todas las verificaciones pasaron por la preparación en
@@ -1717,11 +1713,7 @@ pub fn update_target_path(
 /// Sanea un nombre de archivo procedente de la red P2P eliminando rutas relativas (`../`),
 /// separadores de directorio, caracteres de control y caracteres prohibidos en NTFS.
 fn sanitize_p2p_filename(raw: &str) -> String {
-    let base = raw
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(raw)
-        .trim();
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
     let mut cleaned: String = base
         .chars()
         .map(|c| {

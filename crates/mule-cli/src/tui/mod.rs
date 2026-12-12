@@ -69,8 +69,8 @@ async fn execute_ui(conn: &ConnectionConfig) -> Result<(), Box<dyn std::error::E
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let _guard = TerminalGuard;
 
-    let picker = Picker::from_query_stdio()
-        .unwrap_or_else(|_| Picker::from_fontsize(FALLBACK_FONT_SIZE));
+    let picker =
+        Picker::from_query_stdio().unwrap_or_else(|_| Picker::from_fontsize(FALLBACK_FONT_SIZE));
     let mut state = TuiState::new(Some(picker));
 
     let backend = CrosstermBackend::new(stdout);
@@ -340,7 +340,10 @@ async fn handle_key_event(
         KeyCode::Char('d') if state.active_tab == TuiTab::Downloads => {
             if let Some(id) = selected_id(state.selected_download_item()) {
                 let _ = http
-                    .call_rpc("downloads.remove", json!({ "id": id, "deleteFiles": false }))
+                    .call_rpc(
+                        "downloads.remove",
+                        json!({ "id": id, "deleteFiles": false }),
+                    )
                     .await;
                 state.set_toast("Descarga eliminada de la cola");
                 refresh_fast_metrics(http, state).await;
@@ -493,8 +496,14 @@ fn extract_log_lines(v: &Value) -> Vec<String> {
             if let Some(s) = entry.as_str() {
                 s.to_string()
             } else {
-                let ts = entry.get("timestamp").and_then(|x| x.as_str()).unwrap_or("");
-                let lvl = entry.get("level").and_then(|x| x.as_str()).unwrap_or("INFO");
+                let ts = entry
+                    .get("timestamp")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
+                let lvl = entry
+                    .get("level")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("INFO");
                 let msg = entry.get("message").and_then(|x| x.as_str()).unwrap_or("");
                 format!("{ts} [{lvl}] {msg}")
             }

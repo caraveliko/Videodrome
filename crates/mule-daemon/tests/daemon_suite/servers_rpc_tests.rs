@@ -232,8 +232,7 @@ async fn test_servers_rpc_workflow() {
     state
         .network_policy
         .set_profile(mule_network_policy::NetworkProfile::LocalLab);
-    let recovered =
-        mule_daemon::rpc::handlers::servers::auto_recover_server_list(&state, "").await;
+    let recovered = mule_daemon::rpc::handlers::servers::auto_recover_server_list(&state, "").await;
     assert!(
         recovered,
         "auto_recover_server_list debe restaurar desde server.met.bak sin conexión"
@@ -348,7 +347,10 @@ async fn test_servers_update_from_url_prunes_obsolete_servers() {
     let list_resp = handle_request(&state, list_req, &mut authenticated)
         .await
         .unwrap();
-    let servers = list_resp.result.unwrap()["servers"].as_array().unwrap().clone();
+    let servers = list_resp.result.unwrap()["servers"]
+        .as_array()
+        .unwrap()
+        .clone();
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0]["address"], "127.0.0.11:4325");
 }

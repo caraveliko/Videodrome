@@ -688,10 +688,7 @@ impl AppState {
                                 .iter()
                                 .map(|(h, d)| (h.as_str(), *d))
                                 .collect();
-                            if dl
-                                .persist_stats_deltas(lt_dl, lt_ul, &share_refs)
-                                .is_ok()
-                            {
+                            if dl.persist_stats_deltas(lt_dl, lt_ul, &share_refs).is_ok() {
                                 pending_lifetime_dl = false;
                                 pending_lifetime_ul = false;
                                 pending_share_deltas.clear();
@@ -1357,7 +1354,8 @@ impl AppState {
                 // Si la lista quedó vacía en tiempo de ejecución (borrado manual o auto-eliminación
                 // de servidores caídos), intentar recuperarla respetando el enfriamiento.
                 let cooldown_ok = last_recover_attempt.is_none_or(|t| {
-                    t.elapsed() >= std::time::Duration::from_secs(SERVER_LIST_AUTORECOVER_COOLDOWN_SECS)
+                    t.elapsed()
+                        >= std::time::Duration::from_secs(SERVER_LIST_AUTORECOVER_COOLDOWN_SECS)
                 });
                 if cooldown_ok {
                     let is_empty = {

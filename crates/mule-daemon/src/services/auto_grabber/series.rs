@@ -38,7 +38,12 @@ pub(super) fn is_episode_eligible_for_search(
     if !ep.monitored || ep.status != "wanted" {
         return false;
     }
-    match ep.air_date.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+    match ep
+        .air_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+    {
         Some(d) => {
             if d > today_str {
                 return false;
@@ -75,7 +80,15 @@ pub(super) fn summarize_series_queue_need(
         if ep.status == "downloading" {
             active_downloading += 1;
         } else if !has_eligible_wanted
-            && is_episode_eligible_for_search(ep, item, ag_state, today_str, current_year, now, false)
+            && is_episode_eligible_for_search(
+                ep,
+                item,
+                ag_state,
+                today_str,
+                current_year,
+                now,
+                false,
+            )
         {
             has_eligible_wanted = true;
         }
@@ -152,9 +165,10 @@ impl AutoGrabber {
         let mut episodes = {
             let dl_svc = state.downloads.lock().await;
             if let Some(target_season) = only_season {
-                let _ = dl_svc
-                    .db()
-                    .set_season_monitored(&effective_item.id, target_season, true, now);
+                let _ =
+                    dl_svc
+                        .db()
+                        .set_season_monitored(&effective_item.id, target_season, true, now);
             }
             dl_svc
                 .db()

@@ -209,7 +209,10 @@ pub fn run_play(
     url_only: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let stream_url = match conn.token.as_deref().filter(|t| !t.is_empty()) {
-        Some(tok) => format!("{}/api/media/stream/{source}/{id}?token={tok}", conn.base_url),
+        Some(tok) => format!(
+            "{}/api/media/stream/{source}/{id}?token={tok}",
+            conn.base_url
+        ),
         None => format!("{}/api/media/stream/{source}/{id}", conn.base_url),
     };
 

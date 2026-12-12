@@ -115,10 +115,7 @@ use mule_core::storage::fadvise;
 
 /// Calcula la ruta temporal oculta dentro del mismo directorio destino para la escritura atómica.
 fn build_atomic_tmp_path(tgt: &Path) -> std::path::PathBuf {
-    let file_name = tgt
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("media");
+    let file_name = tgt.file_name().and_then(|n| n.to_str()).unwrap_or("media");
     let tmp_name = format!(".{file_name}{NAS_ATOMIC_TMP_SUFFIX}");
     tgt.with_file_name(tmp_name)
 }
@@ -304,7 +301,8 @@ mod tests {
         let tgt = dir.join("sub").join("dest.mkv");
         std::fs::write(&src, b"contenido-video-simulado").unwrap();
 
-        let bytes = transfer_to_destination(&src, &tgt, 0, None::<fn(&NasTransferProgress)>).unwrap();
+        let bytes =
+            transfer_to_destination(&src, &tgt, 0, None::<fn(&NasTransferProgress)>).unwrap();
         assert_eq!(bytes, 24);
         assert_eq!(std::fs::read(&tgt).unwrap(), b"contenido-video-simulado");
         assert!(!build_atomic_tmp_path(&tgt).exists());

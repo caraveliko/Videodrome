@@ -151,7 +151,10 @@ pub async fn execute_media(
         }
         MediaAction::Search { query, media_type } => {
             let res = client
-                .call_rpc("media.search", json!({ "query": query, "type": media_type }))
+                .call_rpc(
+                    "media.search",
+                    json!({ "query": query, "type": media_type }),
+                )
                 .await?;
             emit_result(&res, json_mode, |v| {
                 println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
@@ -347,10 +350,7 @@ fn print_media_table(v: &Value) {
             .get("mediaType")
             .and_then(|x| x.as_str())
             .unwrap_or("—");
-        let status = item
-            .get("status")
-            .and_then(|x| x.as_str())
-            .unwrap_or("—");
+        let status = item.get("status").and_then(|x| x.as_str()).unwrap_or("—");
         println!(
             "{:<10}  {:<38}  {:>4}  {:<7}  {}",
             truncate(id, 10),
@@ -376,10 +376,7 @@ fn print_releases_table(v: &Value) {
     for rel in arr {
         let score = rel.get("score").and_then(|x| x.as_i64()).unwrap_or(0);
         let title = rel.get("title").and_then(|x| x.as_str()).unwrap_or("—");
-        let idx = rel
-            .get("indexer")
-            .and_then(|x| x.as_str())
-            .unwrap_or("—");
+        let idx = rel.get("indexer").and_then(|x| x.as_str()).unwrap_or("—");
         println!(
             "{:>5}  {:<52}  {}",
             score,

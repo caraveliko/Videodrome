@@ -112,7 +112,9 @@ impl Database {
 
     /// Obtiene todos los ajustes persistidos en una única consulta.
     pub fn get_all_settings(&self) -> Result<std::collections::HashMap<String, String>, CoreError> {
-        let mut stmt = self.conn.prepare_cached("SELECT key, value FROM settings")?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT key, value FROM settings")?;
         let mut rows = stmt.query([])?;
         let mut map = std::collections::HashMap::new();
         while let Some(row) = rows.next()? {

@@ -279,7 +279,8 @@ pub fn get_peer_source_modern_endpoints(
     file_hash: &str,
     address: &str,
 ) -> Result<Option<(Option<String>, u16)>, CoreError> {
-    let mut stmt = conn.prepare_cached("SELECT ipv6_endpoint, quic_port FROM peer_sources WHERE file_hash = ?1 AND address = ?2",
+    let mut stmt = conn.prepare_cached(
+        "SELECT ipv6_endpoint, quic_port FROM peer_sources WHERE file_hash = ?1 AND address = ?2",
     )?;
     let mut rows = stmt.query(params![file_hash, address])?;
     if let Some(row) = rows.next()? {

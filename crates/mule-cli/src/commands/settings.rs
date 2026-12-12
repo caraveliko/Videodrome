@@ -64,7 +64,10 @@ async fn execute_settings(
             if let Some(k) = key {
                 let val = res.get(&k).cloned().unwrap_or(Value::Null);
                 emit_result(&val, json_mode, |v| {
-                    println!("{k} = {}", serde_json::to_string_pretty(v).unwrap_or_default());
+                    println!(
+                        "{k} = {}",
+                        serde_json::to_string_pretty(v).unwrap_or_default()
+                    );
                 })?;
             } else {
                 emit_result(&res, json_mode, |v| {
@@ -76,7 +79,9 @@ async fn execute_settings(
             let parsed_val: Value = serde_json::from_str(&value).unwrap_or(Value::String(value));
             let mut params = serde_json::Map::new();
             params.insert(key.clone(), parsed_val);
-            let res = client.call_rpc("settings.set", Value::Object(params)).await?;
+            let res = client
+                .call_rpc("settings.set", Value::Object(params))
+                .await?;
             emit_result(&res, json_mode, |_| {
                 println!("Ajuste «{key}» actualizado.");
             })?;

@@ -23,9 +23,8 @@ use super::types::{
     KADEMLIA_REASK_INTERVAL, KAD_EMPTY_FIRST_RETRY_INTERVAL, KAD_MAX_FILE_SEARCHES,
     KAD_MAX_TOTAL_SEARCHES, LOW_SOURCE_PRIORITY_THRESHOLD, MAX_CONNECT_PER_TICK,
     MAX_GLOBAL_CONNECT_PER_TICK, PART_HEAL_GLOBAL_COOLDOWN, PART_HEAL_STALL_THRESHOLD,
-    SERVER_REASK_INTERVAL, SMART_QUEUE_ROTATION_COOLDOWN,
-    SMART_QUEUE_STALL_TIMEOUT, UDP_LOW_SOURCE_BATCH_INTERVAL, UDP_SERVER_BATCH_SIZE,
-    UDP_SERVER_REASK_INTERVAL,
+    SERVER_REASK_INTERVAL, SMART_QUEUE_ROTATION_COOLDOWN, SMART_QUEUE_STALL_TIMEOUT,
+    UDP_LOW_SOURCE_BATCH_INTERVAL, UDP_SERVER_BATCH_SIZE, UDP_SERVER_REASK_INTERVAL,
 };
 
 /// `PartFile.cpp:2291` de eMule — `UDPReaskForDownload` se dispara mientras
@@ -978,7 +977,12 @@ impl SwarmCoordinator {
         let global_connected_addrs: std::collections::HashSet<std::net::SocketAddr> = global_swarm
             .peers
             .iter()
-            .filter_map(|p| p.peer_address.as_deref()?.parse::<std::net::SocketAddr>().ok())
+            .filter_map(|p| {
+                p.peer_address
+                    .as_deref()?
+                    .parse::<std::net::SocketAddr>()
+                    .ok()
+            })
             .collect();
         let global_connected_ips: std::collections::HashSet<std::net::IpAddr> =
             global_connected_addrs.iter().map(|a| a.ip()).collect();
@@ -997,14 +1001,20 @@ impl SwarmCoordinator {
                         .get_download_file_info(&dl.id)
                         .map(|(_, _, hash, _)| {
                             let h_hex = hex::encode(hash.0);
-                            dl_guard.list_peer_sources(&h_hex).map(|s| s.len()).unwrap_or(0)
+                            dl_guard
+                                .list_peer_sources(&h_hex)
+                                .map(|s| s.len())
+                                .unwrap_or(0)
                         })
                         .unwrap_or(0);
                     (count, dl)
                 })
                 .collect();
             prioritized.sort_by_key(|(count, _)| *count);
-            prioritized.into_iter().map(|(_, dl)| dl).collect::<Vec<_>>()
+            prioritized
+                .into_iter()
+                .map(|(_, dl)| dl)
+                .collect::<Vec<_>>()
         };
 
         for dl in active_downloads {
@@ -1162,7 +1172,8 @@ impl SwarmCoordinator {
 
                 if !candidate_servers.is_empty() {
                     let total_srvs = candidate_servers.len();
-                    let start = self.udp_server_cursor.get(&hash_hex).copied().unwrap_or(0) % total_srvs;
+                    let start =
+                        self.udp_server_cursor.get(&hash_hex).copied().unwrap_or(0) % total_srvs;
                     let mut queried_in_batch = 0usize;
                     let mut next_cursor = start;
                     for offset in 0..total_srvs {

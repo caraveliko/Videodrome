@@ -26,7 +26,9 @@ const INITIAL_LINE_BUF_CAPACITY: usize = 256;
 
 #[derive(Debug, Error)]
 pub enum ParseError {
-    #[error("El tamaño del archivo ({0} bytes) supera el máximo permitido ({MAX_FILE_SIZE} bytes)")]
+    #[error(
+        "El tamaño del archivo ({0} bytes) supera el máximo permitido ({MAX_FILE_SIZE} bytes)"
+    )]
     FileTooLarge(u64),
     #[error("La línea {0} supera la longitud máxima de {MAX_LINE_LEN} bytes")]
     LineTooLong(usize),

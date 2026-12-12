@@ -94,9 +94,9 @@ pub(super) const BACKOFF_STEPS_MS: &[i64] = &[
 ];
 /// Intervalos de retroceso rápido (en ms) durante las primeras 48 h tras el estreno de un título.
 pub(super) const FRESH_RELEASE_BACKOFF_STEPS_MS: &[i64] = &[
-    15 * 60 * 1000, // 1.er fallo: 15 min
-    30 * 60 * 1000, // 2.º fallo: 30 min
-    60 * 60 * 1000, // 3.er fallo: 1 h
+    15 * 60 * 1000,  // 1.er fallo: 15 min
+    30 * 60 * 1000,  // 2.º fallo: 30 min
+    60 * 60 * 1000,  // 3.er fallo: 1 h
     2 * 3600 * 1000, // 4.º+ fallo: 2 h
 ];
 /// Ventana en días desde el estreno durante la cual se aplica retroceso rápido (48 h).

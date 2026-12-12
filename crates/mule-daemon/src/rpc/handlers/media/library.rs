@@ -73,7 +73,10 @@ pub async fn handle_media_list(
             .db()
             .list_media_items(filter_type, filter_status)
             .map_err(|e| JsonRpcError::business(format!("Database error: {e}")))?;
-        let episode_counts = dl_svc.db().get_episode_counts_by_media().unwrap_or_default();
+        let episode_counts = dl_svc
+            .db()
+            .get_episode_counts_by_media()
+            .unwrap_or_default();
         (items, episode_counts)
     };
 
@@ -110,10 +113,7 @@ pub async fn handle_media_list(
                             Value::Number(serde_json::Number::from(summary.aired_pending)),
                         );
                         if let Some(ref next_date) = summary.next_air_date {
-                            obj.insert(
-                                "nextAirDate".to_string(),
-                                Value::String(next_date.clone()),
-                            );
+                            obj.insert("nextAirDate".to_string(), Value::String(next_date.clone()));
                         }
                     }
                 }
@@ -544,7 +544,8 @@ fn verify_mount_for_media_path(
     nas_root: &std::path::Path,
     require_nfs: bool,
 ) -> Result<(), String> {
-    let enforce_network = require_nfs && !nas_root.as_os_str().is_empty() && path.starts_with(nas_root);
+    let enforce_network =
+        require_nfs && !nas_root.as_os_str().is_empty() && path.starts_with(nas_root);
     crate::services::nfs_mount::verify_destination_mount_ready(path, enforce_network)
         .map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -1119,7 +1120,11 @@ pub async fn handle_media_refresh_unreleased(
         if let Some(ref id) = target_id {
             match dl_svc.db().get_media_item(id) {
                 Ok(Some(item)) => vec![item],
-                Ok(None) => return Err(JsonRpcError::business(format!("Media item not found: {id}"))),
+                Ok(None) => {
+                    return Err(JsonRpcError::business(format!(
+                        "Media item not found: {id}"
+                    )))
+                }
                 Err(e) => return Err(JsonRpcError::business(format!("Database error: {e}"))),
             }
         } else {
@@ -1272,7 +1277,9 @@ pub async fn handle_media_refresh_unreleased(
                 "promoted",
             )
             .await;
-        } else if !prev_had_date && (item.release_date.is_some() || item.digital_release_date.is_some()) {
+        } else if !prev_had_date
+            && (item.release_date.is_some() || item.digital_release_date.is_some())
+        {
             let dt = item
                 .digital_release_date
                 .as_deref()
@@ -1305,4 +1312,3 @@ pub async fn handle_media_refresh_unreleased(
         "item": last_item_json,
     }))
 }
-

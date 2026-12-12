@@ -90,12 +90,16 @@ fn draw_header(f: &mut Frame, area: Rect, state: &TuiState) {
         Span::raw("  "),
         Span::styled(
             format!("↓ {}", format_speed(state.current_dl_bps)),
-            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw("  "),
         Span::styled(
             format!("↑ {}", format_speed(state.current_ul_bps)),
-            Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Magenta)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::raw(format!("  [{net_state}]")),
     ]);
@@ -132,11 +136,10 @@ fn draw_dashboard(f: &mut Frame, area: Rect, state: &TuiState) {
 
     let dl_data: Vec<u64> = state.dl_history.iter().copied().collect();
     let dl_spark = Sparkline::default()
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(format!(" Descarga ({}) ", format_speed(state.current_dl_bps))),
-        )
+        .block(Block::default().borders(Borders::ALL).title(format!(
+            " Descarga ({}) ",
+            format_speed(state.current_dl_bps)
+        )))
         .data(&dl_data)
         .style(Style::default().fg(Color::Green));
     f.render_widget(dl_spark, graphs[0]);
@@ -213,12 +216,14 @@ fn draw_downloads(f: &mut Frame, area: Rect, state: &TuiState) {
         .constraints([Constraint::Min(8), Constraint::Length(6)])
         .split(area);
 
-    let header = Row::new(["ID", "Archivo", "Progreso", "%", "Tamaño", "Vel.", "ETA", "Estado"])
-        .style(
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        );
+    let header = Row::new([
+        "ID", "Archivo", "Progreso", "%", "Tamaño", "Vel.", "ETA", "Estado",
+    ])
+    .style(
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    );
 
     let rows: Vec<Row> = state
         .downloads
@@ -307,7 +312,9 @@ fn draw_downloads(f: &mut Frame, area: Rect, state: &TuiState) {
             map_line,
         ]
     } else {
-        vec![Line::from("Sin descargas seleccionadas. Pulsa `a` para añadir un enlace ed2k:// o magnet:.")]
+        vec![Line::from(
+            "Sin descargas seleccionadas. Pulsa `a` para añadir un enlace ed2k:// o magnet:.",
+        )]
     };
 
     let detail = Paragraph::new(detail_lines)
@@ -367,11 +374,10 @@ fn draw_media(f: &mut Frame, area: Rect, state: &mut TuiState) {
         ],
     )
     .header(header)
-    .block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" Biblioteca Multimedia ({}) ", state.media_items.len())),
-    );
+    .block(Block::default().borders(Borders::ALL).title(format!(
+        " Biblioteca Multimedia ({}) ",
+        state.media_items.len()
+    )));
     f.render_widget(table, cols[0]);
 
     // Panel derecho: imagen real del póster + metadatos
@@ -486,7 +492,10 @@ fn draw_network(f: &mut Frame, area: Rect, state: &TuiState) {
             let addr = s.get("address").and_then(|v| v.as_str()).unwrap_or("—");
             let name = s.get("name").and_then(|v| v.as_str()).unwrap_or("—");
             let users = s.get("users").and_then(|v| v.as_u64()).unwrap_or(0);
-            ListItem::new(format!("{addr:<22}  {:<24}  ({users} usr)", truncate(name, 24)))
+            ListItem::new(format!(
+                "{addr:<22}  {:<24}  ({users} usr)",
+                truncate(name, 24)
+            ))
         })
         .collect();
     let srv_list = List::new(srv_items).block(
@@ -538,8 +547,12 @@ fn draw_footer(f: &mut Frame, area: Rect, state: &TuiState) {
         ))
     } else {
         let ctx = match state.active_tab {
-            TuiTab::Downloads => "↑/↓ mover | p pausar | r reanudar | d borrar | a añadir | ? ayuda",
-            TuiTab::Media => "↑/↓ mover | g auto-grab | s escanear | o organizar | Enter reproducir | ? ayuda",
+            TuiTab::Downloads => {
+                "↑/↓ mover | p pausar | r reanudar | d borrar | a añadir | ? ayuda"
+            }
+            TuiTab::Media => {
+                "↑/↓ mover | g auto-grab | s escanear | o organizar | Enter reproducir | ? ayuda"
+            }
             TuiTab::Search => "/ buscar | ↑/↓ mover | Enter descargar resultado | ? ayuda",
             TuiTab::Network => "k kill-switch | e activar red | ? ayuda",
             _ => "1-6 pestañas | / buscar | Tab siguiente | R refrescar | ? ayuda",
@@ -653,7 +666,11 @@ fn compute_storage_gauge(status: &Value) -> (u16, String) {
     let pct = ((used as f64 / total as f64) * 100.0).round() as u16;
     (
         pct.min(100),
-        format!("Libre: {} / Total: {} ({pct}% usado)", format_bytes(free), format_bytes(total)),
+        format!(
+            "Libre: {} / Total: {} ({pct}% usado)",
+            format_bytes(free),
+            format_bytes(total)
+        ),
     )
 }
 

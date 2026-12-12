@@ -103,7 +103,10 @@ fn decompress_bounded_using(
     max_decompressed: usize,
 ) -> Option<Vec<u8>> {
     decomp.reset(true);
-    let initial_cap = payload.len().saturating_mul(2).clamp(64, max_decompressed.max(64));
+    let initial_cap = payload
+        .len()
+        .saturating_mul(2)
+        .clamp(64, max_decompressed.max(64));
     let mut out = Vec::with_capacity(initial_cap);
     let mut in_offset = 0usize;
     let hard_cap = max_decompressed.saturating_add(1);
@@ -113,7 +116,10 @@ fn decompress_bounded_using(
             if out.len() >= hard_cap {
                 return None;
             }
-            let grow = out.capacity().max(UNPACK_GROW_STEP).min(hard_cap - out.len());
+            let grow = out
+                .capacity()
+                .max(UNPACK_GROW_STEP)
+                .min(hard_cap - out.len());
             out.reserve_exact(grow);
         }
 

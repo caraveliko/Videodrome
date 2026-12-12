@@ -347,8 +347,8 @@ impl Ed2kDownloadSequencer {
         if ranges.is_empty() {
             return Cow::Borrowed(&[]);
         }
-        let already_normalized = ranges.iter().all(|&(s, e)| s < e)
-            && ranges.windows(2).all(|w| w[0].1 < w[1].0);
+        let already_normalized =
+            ranges.iter().all(|&(s, e)| s < e) && ranges.windows(2).all(|w| w[0].1 < w[1].0);
         if already_normalized {
             return Cow::Borrowed(ranges);
         }
@@ -408,7 +408,11 @@ impl Ed2kDownloadSequencer {
     /// Recorta los extremos de un bloque candidato frente a los rangos completados normalizados.
     /// Devuelve `None` si el bloque ya está cubierto por completo.
     #[inline]
-    fn trim_block_norm(norm: &[(u64, u64)], mut b_start: u64, mut b_end: u64) -> Option<(u64, u64)> {
+    fn trim_block_norm(
+        norm: &[(u64, u64)],
+        mut b_start: u64,
+        mut b_end: u64,
+    ) -> Option<(u64, u64)> {
         if Self::is_covered_norm(norm, b_start, b_end) {
             return None;
         }
@@ -620,7 +624,10 @@ impl Ed2kDownloadSequencer {
                 if Self::is_covered_norm(norm, b_start, b_end) {
                     continue;
                 }
-                if extra_reserved.iter().any(|&(s, e)| s < b_end && b_start < e) {
+                if extra_reserved
+                    .iter()
+                    .any(|&(s, e)| s < b_end && b_start < e)
+                {
                     continue;
                 }
                 let mut active = 0usize;
@@ -664,7 +671,9 @@ impl Ed2kDownloadSequencer {
             };
             curr = next_curr;
 
-            let reserved = extra_reserved.iter().any(|&(s, e)| s < b_end && b_start < e);
+            let reserved = extra_reserved
+                .iter()
+                .any(|&(s, e)| s < b_end && b_start < e);
             if reserved {
                 continue;
             }

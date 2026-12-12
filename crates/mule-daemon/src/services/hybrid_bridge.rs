@@ -382,8 +382,24 @@ pub fn build_clean_search_query(file_name: &str) -> String {
 fn is_noise_token(token: &str) -> bool {
     matches!(
         token.to_ascii_lowercase().as_str(),
-        "mkv" | "mp4" | "avi" | "x264" | "x265" | "h264" | "h265" | "hevc" | "aac" | "ac3" | "dts"
-            | "web" | "webrip" | "webdl" | "bluray" | "bdrip" | "dvdrip" | "hdrip"
+        "mkv"
+            | "mp4"
+            | "avi"
+            | "x264"
+            | "x265"
+            | "h264"
+            | "h265"
+            | "hevc"
+            | "aac"
+            | "ac3"
+            | "dts"
+            | "web"
+            | "webrip"
+            | "webdl"
+            | "bluray"
+            | "bdrip"
+            | "dvdrip"
+            | "hdrip"
     )
 }
 
@@ -425,7 +441,11 @@ pub fn rank_hybrid_candidates(
 
     let mut merged: HashMap<String, MergedCandidate> = HashMap::new();
     for (item, origin) in raw_items {
-        let hash = item["fileHash"].as_str().unwrap_or("").trim().to_lowercase();
+        let hash = item["fileHash"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
         let name = item["fileName"].as_str().unwrap_or("").trim();
         let size = item["fileSize"].as_u64().unwrap_or(0);
         let sources = item["sourceCount"].as_u64().unwrap_or(1);
@@ -468,7 +488,10 @@ pub fn rank_hybrid_candidates(
                 _ => "eD2k/Kad",
             }
             .to_string();
-            let ed2k_link = format!("ed2k://|file|{}|{}|{}|/", cand.file_name, cand.size_bytes, hash);
+            let ed2k_link = format!(
+                "ed2k://|file|{}|{}|{}|/",
+                cand.file_name, cand.size_bytes, hash
+            );
             Some(HybridAlternative {
                 ed2k_link,
                 file_hash: hash,
@@ -543,11 +566,8 @@ mod tests {
             ),
         ];
 
-        let ranked = rank_hybrid_candidates(
-            "The.Matrix.1999.1080p.BluRay.x264.mkv",
-            2_147_483_648,
-            raw,
-        );
+        let ranked =
+            rank_hybrid_candidates("The.Matrix.1999.1080p.BluRay.x264.mkv", 2_147_483_648, raw);
         assert_eq!(ranked.len(), 2);
         assert_eq!(ranked[0].file_hash, exact_hash);
         assert!(ranked[0].exact_size_match);

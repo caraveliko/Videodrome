@@ -335,8 +335,7 @@ fn parse_nas_telemetry(raw: &str, volume_label: &str) -> Value {
     }
 
     let raid_part = parts.get(3).copied().unwrap_or("");
-    let raid_healthy =
-        raid_part.contains("[UU]") || raid_part.contains("all pools are healthy");
+    let raid_healthy = raid_part.contains("[UU]") || raid_part.contains("all pools are healthy");
     let raid_status = if raid_part.contains("all pools are healthy") {
         "zfs healthy"
     } else if raid_part.contains("[UU]") {
@@ -469,8 +468,9 @@ pub async fn handle_nas_info(state: &AppState) -> Result<Value, JsonRpcError> {
                 .filter(|p| {
                     !p.is_empty()
                         && p.starts_with('/')
-                        && p.chars()
-                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '.' | '-'))
+                        && p.chars().all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '.' | '-')
+                        })
                 })
                 .unwrap_or("/volume1");
             let remote_cmd = format!(
@@ -490,10 +490,7 @@ pub async fn handle_nas_info(state: &AppState) -> Result<Value, JsonRpcError> {
                 let ctl_dir = state.config.data_dir.join(".ssh-ctl");
                 let _ = std::fs::create_dir_all(&ctl_dir);
                 let _ = std::fs::set_permissions(&ctl_dir, std::fs::Permissions::from_mode(0o700));
-                let ctl_path = ctl_dir
-                    .join("nas-%r@%h:%p")
-                    .to_string_lossy()
-                    .into_owned();
+                let ctl_path = ctl_dir.join("nas-%r@%h:%p").to_string_lossy().into_owned();
                 ssh_args.extend([
                     "-o".to_string(),
                     "ControlMaster=auto".to_string(),
@@ -511,9 +508,7 @@ pub async fn handle_nas_info(state: &AppState) -> Result<Value, JsonRpcError> {
             ]);
             let ssh_res = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
-                tokio::process::Command::new("ssh")
-                    .args(&ssh_args)
-                    .output(),
+                tokio::process::Command::new("ssh").args(&ssh_args).output(),
             )
             .await;
 

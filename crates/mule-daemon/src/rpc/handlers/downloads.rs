@@ -681,10 +681,8 @@ pub async fn handle_retry_connection(
 }
 
 /// Registro de enfriamiento `(último_kad_udp, último_tcp)` indexado por hash de archivo.
-type ManualReaskCooldownMap = std::collections::HashMap<
-    String,
-    (std::time::Instant, Option<std::time::Instant>),
->;
+type ManualReaskCooldownMap =
+    std::collections::HashMap<String, (std::time::Instant, Option<std::time::Instant>)>;
 
 /// Estado de enfriamiento por hash para evitar ráfagas manuales sobre servidores y Kad.
 static MANUAL_REASK_COOLDOWNS: std::sync::OnceLock<tokio::sync::Mutex<ManualReaskCooldownMap>> =
@@ -739,11 +737,13 @@ pub async fn handle_downloads_reask_sources(
         if let Some((last_ku, last_tcp)) = guard.get(&hash_hex).copied() {
             let elapsed_ku = now.duration_since(last_ku);
             if elapsed_ku < MANUAL_REASK_KAD_UDP_COOLDOWN {
-                let rem = (MANUAL_REASK_KAD_UDP_COOLDOWN - elapsed_ku).as_secs().max(1);
+                let rem = (MANUAL_REASK_KAD_UDP_COOLDOWN - elapsed_ku)
+                    .as_secs()
+                    .max(1);
                 (false, false, rem)
             } else {
-                let tcp_ok = last_tcp
-                    .is_none_or(|t| now.duration_since(t) >= MANUAL_REASK_TCP_COOLDOWN);
+                let tcp_ok =
+                    last_tcp.is_none_or(|t| now.duration_since(t) >= MANUAL_REASK_TCP_COOLDOWN);
                 let new_tcp = if tcp_ok { Some(now) } else { last_tcp };
                 guard.insert(hash_hex.clone(), (now, new_tcp));
                 (true, tcp_ok, 0)
@@ -787,11 +787,8 @@ pub async fn handle_downloads_reask_sources(
             == crate::services::server_session::ServerConnectionStatus::Connected
     {
         let (obf_enabled, _) = state.effective_obfuscation().await;
-        let req = mule_protocol::ed2k::GetSourcesRequest::with_obfuscation(
-            hash.0,
-            size,
-            obf_enabled,
-        );
+        let req =
+            mule_protocol::ed2k::GetSourcesRequest::with_obfuscation(hash.0, size, obf_enabled);
         if state.server_session.get_sources(req).await.is_ok() {
             tcp_triggered = true;
         }

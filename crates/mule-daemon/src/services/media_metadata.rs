@@ -213,7 +213,8 @@ pub fn compute_unreleased_refresh_interval_ms(
     digital_release_date: Option<&str>,
     today: time::Date,
 ) -> i64 {
-    let target = normalize_iso_date(digital_release_date).or_else(|| normalize_iso_date(release_date));
+    let target =
+        normalize_iso_date(digital_release_date).or_else(|| normalize_iso_date(release_date));
     let Some(days_until) = target
         .as_deref()
         .and_then(|d| days_since_iso_date(Some(d), today))
@@ -385,10 +386,7 @@ pub fn evaluate_series_availability(
             if ep_date.as_str() <= today_str {
                 has_aired_episode = true;
             }
-            if earliest_ep_date
-                .as_ref()
-                .is_none_or(|prev| ep_date < *prev)
-            {
+            if earliest_ep_date.as_ref().is_none_or(|prev| ep_date < *prev) {
                 earliest_ep_date = Some(ep_date);
             }
         }
@@ -1449,12 +1447,7 @@ impl MediaMetadataService {
             .as_deref()
             .and_then(|d| d.get(0..4))
             .and_then(|y| y.parse::<u32>().ok())
-            .or_else(|| {
-                item["year"]
-                    .as_u64()
-                    .filter(|&y| y > 0)
-                    .map(|y| y as u32)
-            });
+            .or_else(|| item["year"].as_u64().filter(|&y| y > 0).map(|y| y as u32));
 
         let raw_overview = item["overview"].as_str().map(String::from);
         let overview = self

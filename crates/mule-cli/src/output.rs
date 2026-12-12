@@ -17,7 +17,11 @@ const SECS_PER_MIN: u64 = 60;
 const SECS_PER_HOUR: u64 = 3600;
 
 /// Imprime un resultado JSON si `json_mode` está activo o delega en el formateador humano.
-pub fn emit_result<F>(val: &Value, json_mode: bool, human_fn: F) -> Result<(), Box<dyn std::error::Error>>
+pub fn emit_result<F>(
+    val: &Value,
+    json_mode: bool,
+    human_fn: F,
+) -> Result<(), Box<dyn std::error::Error>>
 where
     F: FnOnce(&Value),
 {

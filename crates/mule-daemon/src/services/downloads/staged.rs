@@ -117,15 +117,7 @@ pub(crate) fn stage_range(
     offset: u64,
     data: &[u8],
 ) {
-    stage_range_with_budget(
-        staged,
-        total_size,
-        part_size,
-        offset,
-        data,
-        0,
-        usize::MAX,
-    );
+    stage_range_with_budget(staged, total_size, part_size, offset, data, 0, usize::MAX);
 }
 
 /// Hash MD4 de la parte desde su búfer preparado — `None` cuando la parte

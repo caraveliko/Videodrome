@@ -565,7 +565,13 @@ impl DownloadService {
         offset: u64,
         data: &[u8],
         sender: Option<&str>,
-    ) -> Result<(DownloadSnapshot, Option<operations::PendingPartVerification>), DaemonError> {
+    ) -> Result<
+        (
+            DownloadSnapshot,
+            Option<operations::PendingPartVerification>,
+        ),
+        DaemonError,
+    > {
         operations::inject_range_brief_deferred(
             &mut self.db,
             &mut self.active,

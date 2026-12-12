@@ -337,30 +337,29 @@ impl AutoGrabber {
                     0,
                 )
             } else {
-                    // Descarga no encontrada (eliminada manualmente) -> volver a poner el elemento en 'wanted' o 'completed'
-                    let fallback_status = if has_existing_file {
-                        "completed"
-                    } else {
-                        "wanted"
-                    };
-                    let dl_svc = state.downloads.lock().await;
-                    if is_episode {
-                        let _ = dl_svc.db().update_episode_status(
-                            &target_id,
-                            fallback_status,
-                            None,
-                            None,
-                            now,
-                        );
-                    } else {
-                        let _ =
-                            dl_svc
-                                .db()
-                                .update_media_status(&target_id, fallback_status, None, now);
-                    }
-                    ag_state.active_grabs.remove(&dl_id);
-                    continue;
+                // Descarga no encontrada (eliminada manualmente) -> volver a poner el elemento en 'wanted' o 'completed'
+                let fallback_status = if has_existing_file {
+                    "completed"
+                } else {
+                    "wanted"
                 };
+                let dl_svc = state.downloads.lock().await;
+                if is_episode {
+                    let _ = dl_svc.db().update_episode_status(
+                        &target_id,
+                        fallback_status,
+                        None,
+                        None,
+                        now,
+                    );
+                } else {
+                    let _ = dl_svc
+                        .db()
+                        .update_media_status(&target_id, fallback_status, None, now);
+                }
+                ag_state.active_grabs.remove(&dl_id);
+                continue;
+            };
 
             let tracker = ag_state
                 .active_grabs
@@ -492,7 +491,8 @@ impl AutoGrabber {
                 } else {
                     if let Some(tr) = ag_state.active_grabs.get_mut(&dl_id) {
                         // Diferir la siguiente comprobación sombra 6 horas para no rebuscar en cada ciclo
-                        tr.last_progress_at_ms = now.saturating_sub(STALL_PARTIAL_NO_PROGRESS_MS / 2);
+                        tr.last_progress_at_ms =
+                            now.saturating_sub(STALL_PARTIAL_NO_PROGRESS_MS / 2);
                     }
                     let diag = ag_state.diagnostics.entry(target_id.clone()).or_default();
                     diag.last_status = "incomplete_swarm".to_string();
@@ -744,8 +744,8 @@ impl AutoGrabber {
         } else {
             BACKOFF_STEPS_MS
         };
-        let idx = (consecutive_failures.saturating_sub(1) as usize)
-            .min(steps.len().saturating_sub(1));
+        let idx =
+            (consecutive_failures.saturating_sub(1) as usize).min(steps.len().saturating_sub(1));
         now + steps[idx]
     }
 }

@@ -95,7 +95,10 @@ pub fn run_profile(
             }
             store.save(data_dir)?;
             if json_output {
-                println!("{}", serde_json::json!({ "ok": true, "removed": name.trim() }));
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": true, "removed": name.trim() })
+                );
             } else {
                 println!("Perfil «{}» eliminado.", name.trim());
             }

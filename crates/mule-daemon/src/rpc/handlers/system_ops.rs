@@ -168,7 +168,11 @@ pub async fn handle_system_bandwidth_boost(
     let prev_ul = guard.prev_upload_bps;
     drop(guard);
 
-    apply_live_rate_limits(state, BOOST_FREE_BANDWIDTH_DL_BPS, BOOST_FREE_BANDWIDTH_UL_BPS);
+    apply_live_rate_limits(
+        state,
+        BOOST_FREE_BANDWIDTH_DL_BPS,
+        BOOST_FREE_BANDWIDTH_UL_BPS,
+    );
 
     let state_clone = state.clone();
     tokio::spawn(async move {
@@ -241,7 +245,10 @@ pub async fn handle_system_self_check(state: &AppState) -> Result<Value, JsonRpc
     } else if fw_status == crate::services::kad_udp::types::UdpFirewallStatus::Open {
         ("ok", format!("Abierto · {kad_contacts} contactos"))
     } else {
-        ("warn", format!("Cortafuegos / en prueba · {kad_contacts} contactos"))
+        (
+            "warn",
+            format!("Cortafuegos / en prueba · {kad_contacts} contactos"),
+        )
     };
     checks.push(json!({
         "name": "Red Kad DHT",
@@ -293,7 +300,9 @@ pub async fn handle_system_run_media_maintenance(state: &AppState) -> Result<Val
 
 /// `system.diagnosticBundle`: genera un informe JSON anonimizado para depuración rápida.
 pub async fn handle_system_diagnostic_bundle(state: &AppState) -> Result<Value, JsonRpcError> {
-    let disk = super::settings::handle_disk_space(state).await.unwrap_or_default();
+    let disk = super::settings::handle_disk_space(state)
+        .await
+        .unwrap_or_default();
     let logs = super::settings::handle_logs(state, Some(json!({ "limit": 150 })))
         .await
         .unwrap_or_default();

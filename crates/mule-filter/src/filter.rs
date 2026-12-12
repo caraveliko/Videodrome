@@ -227,7 +227,8 @@ impl IpFilter {
         map.retain(|_, st| {
             st.banned_until.is_some_and(|until| until > now)
                 || now.duration_since(st.window_start) < flood_ttl
-                || (st.protocol_strikes > 0 && now.duration_since(st.strike_window_start) < strike_ttl)
+                || (st.protocol_strikes > 0
+                    && now.duration_since(st.strike_window_start) < strike_ttl)
         });
         let active = map
             .values()

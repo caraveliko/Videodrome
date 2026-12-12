@@ -1669,7 +1669,9 @@ async fn log_dl_progress_if_enabled(
     }
 }
 
-fn snapshot_is_terminal_or_done(snap: &crate::services::downloads::types::DownloadSnapshot) -> bool {
+fn snapshot_is_terminal_or_done(
+    snap: &crate::services::downloads::types::DownloadSnapshot,
+) -> bool {
     let s = snap.status.to_lowercase();
     s == "verifying" || s == "completed" || s == "failed" || s == "removed" || snap.progress >= 1.0
 }

@@ -286,8 +286,14 @@ fn extract_log_entries(v: &Value) -> Option<Vec<String>> {
                 if let Some(s) = entry.as_str() {
                     s.to_string()
                 } else {
-                    let ts = entry.get("timestamp").and_then(|x| x.as_str()).unwrap_or("");
-                    let lvl = entry.get("level").and_then(|x| x.as_str()).unwrap_or("INFO");
+                    let ts = entry
+                        .get("timestamp")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("");
+                    let lvl = entry
+                        .get("level")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("INFO");
                     let msg = entry.get("message").and_then(|x| x.as_str()).unwrap_or("");
                     format!("{ts} [{lvl}] {msg}")
                 }

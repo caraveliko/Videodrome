@@ -172,12 +172,13 @@ pub async fn handle_settings_get(state: &AppState) -> Result<Value, JsonRpcError
             let jf_key = get_str("jellyfin_api_key").unwrap_or_default();
             obj.insert(
                 "jellyfinApiKey".to_string(),
-                json!(if jf_key.is_empty() { "" } else { MASKED_SECRET_SENTINEL }),
+                json!(if jf_key.is_empty() {
+                    ""
+                } else {
+                    MASKED_SECRET_SENTINEL
+                }),
             );
-            obj.insert(
-                "hasJellyfinApiKey".to_string(),
-                json!(!jf_key.is_empty()),
-            );
+            obj.insert("hasJellyfinApiKey".to_string(), json!(!jf_key.is_empty()));
             obj.insert(
                 "kodiUrl".to_string(),
                 json!(get_str("kodi_url").unwrap_or_default()),
@@ -218,7 +219,11 @@ pub async fn handle_settings_get(state: &AppState) -> Result<Value, JsonRpcError
             let os_key = get_str("opensubtitles_api_key").unwrap_or_default();
             obj.insert(
                 "opensubtitlesApiKey".to_string(),
-                json!(if os_key.is_empty() { "" } else { MASKED_SECRET_SENTINEL }),
+                json!(if os_key.is_empty() {
+                    ""
+                } else {
+                    MASKED_SECRET_SENTINEL
+                }),
             );
             obj.insert(
                 "hasOpensubtitlesApiKey".to_string(),

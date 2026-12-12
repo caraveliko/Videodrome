@@ -42,13 +42,7 @@ async fn test_delete_media_paths_rejects_local_nas_root_when_nfs_required() {
 
     let res = delete_media_paths_from_storage(
         Vec::new(),
-        Some((
-            series_root,
-            "Serie Protegida".to_string(),
-            None,
-            None,
-            None,
-        )),
+        Some((series_root, "Serie Protegida".to_string(), None, None, None)),
         tmp.path().to_path_buf(),
         true,
         false,

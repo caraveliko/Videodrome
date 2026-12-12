@@ -699,9 +699,7 @@ pub async fn auto_recover_server_list(state: &AppState, configured_path: &str) -
         let params = json!({ "filePath": backup_path.to_string_lossy() });
         match handle_servers_import_met(state, Some(params)).await {
             Ok(v) => {
-                tracing::info!(
-                    "[SERVERLIST] lista restaurada desde copia de seguridad local: {v}"
-                );
+                tracing::info!("[SERVERLIST] lista restaurada desde copia de seguridad local: {v}");
                 return true;
             }
             Err(e) => {

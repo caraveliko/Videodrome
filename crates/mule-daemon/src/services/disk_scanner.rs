@@ -453,7 +453,9 @@ impl DiskScanner {
         match mount_check {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                tracing::warn!("[DISK_SCANNER] Escaneo de filmoteca omitido por montaje NAS no listo: {e}");
+                tracing::warn!(
+                    "[DISK_SCANNER] Escaneo de filmoteca omitido por montaje NAS no listo: {e}"
+                );
                 return json!({
                     "ok": false,
                     "skipped": true,
@@ -464,7 +466,9 @@ impl DiskScanner {
                 });
             }
             Err(e) => {
-                tracing::warn!("[DISK_SCANNER] Error verificando montaje NAS antes de escanear: {e}");
+                tracing::warn!(
+                    "[DISK_SCANNER] Error verificando montaje NAS antes de escanear: {e}"
+                );
                 return json!({
                     "ok": false,
                     "skipped": true,

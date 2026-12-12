@@ -170,7 +170,8 @@ pub fn unmark_part_verified(
 }
 
 pub fn get_verified_parts(conn: &Connection, download_id: &Uuid) -> Result<Vec<u32>, CoreError> {
-    let mut stmt = conn.prepare_cached("SELECT part_index FROM verified_parts WHERE download_id = ?1 ORDER BY part_index ASC",
+    let mut stmt = conn.prepare_cached(
+        "SELECT part_index FROM verified_parts WHERE download_id = ?1 ORDER BY part_index ASC",
     )?;
     let mut rows = stmt.query(params![download_id.to_string()])?;
     let mut parts = Vec::new();
@@ -193,7 +194,8 @@ pub fn store_part_hashes(
         params![file_hash],
     )?;
     {
-        let mut stmt = tx.prepare_cached("INSERT INTO file_part_hashes (file_hash, part_index, hash) VALUES (?1, ?2, ?3)",
+        let mut stmt = tx.prepare_cached(
+            "INSERT INTO file_part_hashes (file_hash, part_index, hash) VALUES (?1, ?2, ?3)",
         )?;
         for (i, h) in part_hashes.iter().enumerate() {
             stmt.execute(params![file_hash, i as i64, h.as_slice()])?;

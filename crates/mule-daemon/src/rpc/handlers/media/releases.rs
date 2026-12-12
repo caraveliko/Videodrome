@@ -99,8 +99,8 @@ pub async fn handle_media_search_releases(
         } else {
             let clean_item_title = crate::services::scorer::strip_trailing_year_suffix(&item.title);
             let is_ep = ep_coords.is_some();
-            let ep_tags: Option<(String, String)> = ep_coords
-                .map(|(s, e)| (format!("S{s:02}E{e:02}"), format!("{s}x{e:02}")));
+            let ep_tags: Option<(String, String)> =
+                ep_coords.map(|(s, e)| (format!("S{s:02}E{e:02}"), format!("{s}x{e:02}")));
 
             let mut add_title_variants = |title_str: &str, include_x_ep: bool| {
                 if let Some((ref ep_std, ref ep_x)) = ep_tags {

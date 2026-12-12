@@ -21,20 +21,22 @@ impl AutoGrabber {
             let today_str = format!("{today}");
             let current_year = today.year() as u32;
 
-            let has_no_dates =
-                effective_item.release_date.is_none() && effective_item.digital_release_date.is_none();
-            let refresh_interval = crate::services::media_metadata::compute_unreleased_refresh_interval_ms(
-                effective_item.release_date.as_deref(),
-                effective_item.digital_release_date.as_deref(),
-                today,
-            );
+            let has_no_dates = effective_item.release_date.is_none()
+                && effective_item.digital_release_date.is_none();
+            let refresh_interval =
+                crate::services::media_metadata::compute_unreleased_refresh_interval_ms(
+                    effective_item.release_date.as_deref(),
+                    effective_item.digital_release_date.as_deref(),
+                    today,
+                );
 
-            let prev_had_date =
-                effective_item.release_date.is_some() || effective_item.digital_release_date.is_some();
+            let prev_had_date = effective_item.release_date.is_some()
+                || effective_item.digital_release_date.is_some();
 
             let needs_refresh = effective_item.tmdb_id.is_some()
                 && ((effective_item.status == "unreleased"
-                    && (force || now.saturating_sub(effective_item.updated_at) >= refresh_interval))
+                    && (force
+                        || now.saturating_sub(effective_item.updated_at) >= refresh_interval))
                     || (has_no_dates && effective_item.year.is_none_or(|y| y >= current_year)));
 
             let mut metadata_updated = false;
@@ -103,10 +105,7 @@ impl AutoGrabber {
                             state,
                             &effective_item.id,
                             &effective_item.title,
-                            format!(
-                                "{} ya tiene fecha confirmada: {dt}",
-                                effective_item.title
-                            ),
+                            format!("{} ya tiene fecha confirmada: {dt}", effective_item.title),
                             "date_confirmed",
                         )
                         .await;
@@ -371,11 +370,9 @@ impl AutoGrabber {
                 continue;
             }
             if let Some((_, _, current_score)) = upgrade_ctx {
-                if let Some(reason) = movie_upgrade_rejection_reason(
-                    &r,
-                    &item.quality_profile,
-                    current_score,
-                ) {
+                if let Some(reason) =
+                    movie_upgrade_rejection_reason(&r, &item.quality_profile, current_score)
+                {
                     *rejection_counts.entry(reason.to_string()).or_insert(0) += 1;
                     continue;
                 }
@@ -539,7 +536,9 @@ fn movie_upgrade_rejection_reason(
     let profile_lower = quality_profile.to_lowercase();
     let wants_4k = profile_lower.contains("4k") || profile_lower.contains("2160p");
     let is_acceptable_hd = release.quality == "1080p" || (wants_4k && release.quality == "2160p");
-    if !is_better_lang || !is_acceptable_hd || release.score < current_score + MIN_UPGRADE_SCORE_DELTA
+    if !is_better_lang
+        || !is_acceptable_hd
+        || release.score < current_score + MIN_UPGRADE_SCORE_DELTA
     {
         return Some("No supera la versión actual para Upgrade");
     }

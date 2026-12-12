@@ -1070,8 +1070,9 @@ pub async fn handle_settings_set(
                 continue;
             }
             if camel != "jellyfinApiKey" && !s.is_empty() {
-                mule_network_policy::parse_service_url(s)
-                    .map_err(|e| JsonRpcError::invalid_params(&format!("Invalid '{camel}': {e}")))?;
+                mule_network_policy::parse_service_url(s).map_err(|e| {
+                    JsonRpcError::invalid_params(&format!("Invalid '{camel}': {e}"))
+                })?;
             }
             state.downloads.lock().await.set_setting(snake, s)?;
             keys.push(camel);

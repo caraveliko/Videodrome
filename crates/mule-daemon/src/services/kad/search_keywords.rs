@@ -244,7 +244,11 @@ pub fn select_best_kad_keyword(term: &str) -> (String, KadId) {
 }
 
 /// Comprueba si algún nombre de archivo devuelto coincide con al menos `min_hits` palabras clave.
-fn entry_matches_min_keywords(file_name: &str, ranked: &[(String, KadId)], min_hits: usize) -> bool {
+fn entry_matches_min_keywords(
+    file_name: &str,
+    ranked: &[(String, KadId)],
+    min_hits: usize,
+) -> bool {
     let normalized = file_name.to_lowercase();
     let hits = ranked
         .iter()

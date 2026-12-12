@@ -164,7 +164,13 @@ fn test_skips_sd_pack_when_hd_episodes_exist_in_pool() {
     );
 }
 
-fn make_test_episode(id: &str, season: u32, ep: u32, status: &str, air_date: Option<&str>) -> EpisodeItem {
+fn make_test_episode(
+    id: &str,
+    season: u32,
+    ep: u32,
+    status: &str,
+    air_date: Option<&str>,
+) -> EpisodeItem {
     EpisodeItem {
         id: id.to_string(),
         media_id: "series-1".to_string(),
@@ -232,7 +238,14 @@ fn test_summarize_series_queue_need_distinguishes_finale_and_cooldown() {
         make_test_episode("e4", 5, 11, "wanted", Some("2026-12-16")),
     ];
     assert_eq!(
-        series::summarize_series_queue_need(&item, &eps_finale_or_future, &ag_state, today, 2026, now),
+        series::summarize_series_queue_need(
+            &item,
+            &eps_finale_or_future,
+            &ag_state,
+            today,
+            2026,
+            now
+        ),
         (2, false)
     );
 
@@ -246,7 +259,14 @@ fn test_summarize_series_queue_need_distinguishes_finale_and_cooldown() {
         },
     );
     assert_eq!(
-        series::summarize_series_queue_need(&item, &eps_needs_refill, &ag_cooldown, today, 2026, now),
+        series::summarize_series_queue_need(
+            &item,
+            &eps_needs_refill,
+            &ag_cooldown,
+            today,
+            2026,
+            now
+        ),
         (2, false)
     );
 }

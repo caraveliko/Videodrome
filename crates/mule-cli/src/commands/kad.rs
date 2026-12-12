@@ -80,10 +80,24 @@ pub async fn execute_kad(
                 Some(p) => json!({ "udpPort": p }),
                 None => json!({}),
             };
-            simple_rpc(&client, "kad.startUdp", params, json_mode, "Kad UDP iniciado").await?;
+            simple_rpc(
+                &client,
+                "kad.startUdp",
+                params,
+                json_mode,
+                "Kad UDP iniciado",
+            )
+            .await?;
         }
         KadAction::Stop => {
-            simple_rpc(&client, "kad.stopUdp", json!({}), json_mode, "Kad UDP detenido").await?;
+            simple_rpc(
+                &client,
+                "kad.stopUdp",
+                json!({}),
+                json_mode,
+                "Kad UDP detenido",
+            )
+            .await?;
         }
         KadAction::Bootstrap { ip, port } => {
             simple_rpc(

@@ -830,7 +830,10 @@ UUID=1234 / ext4 defaults 0 1
         assert_eq!(status.wsize_bytes, Some(131_072));
         assert!(status.mount_warnings.iter().any(|w| w.contains("'sync'")));
         assert!(status.mount_warnings.iter().any(|w| w.contains("'soft'")));
-        assert!(status.mount_warnings.iter().any(|w| w.contains("rsize NFS bajo")));
+        assert!(status
+            .mount_warnings
+            .iter()
+            .any(|w| w.contains("rsize NFS bajo")));
     }
 
     #[test]

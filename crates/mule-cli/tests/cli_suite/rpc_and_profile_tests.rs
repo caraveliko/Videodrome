@@ -51,8 +51,7 @@ fn test_cli_profile_lifecycle_and_connection_resolution() {
 #[tokio::test]
 async fn test_cli_rpc_http_and_websocket_loopback() {
     let (addr, token, tmp) =
-        spawn_test_daemon("cli_rpc_secret_0123456789abcdef0123456789abcdef0123456789abcdef")
-            .await;
+        spawn_test_daemon("cli_rpc_secret_0123456789abcdef0123456789abcdef0123456789abcdef").await;
     let base_url = format!("http://{addr}");
 
     let conn = resolve_connection(Some(&base_url), Some(&token), None, tmp.path())

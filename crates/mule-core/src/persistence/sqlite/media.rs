@@ -4,9 +4,7 @@
 use rusqlite::{params, Connection};
 
 use crate::error::CoreError;
-use crate::model::{
-    CalendarEpisode, EpisodeItem, ExternalIndexer, MediaEpisodeSummary, MediaItem,
-};
+use crate::model::{CalendarEpisode, EpisodeItem, ExternalIndexer, MediaEpisodeSummary, MediaItem};
 
 pub fn insert_media_item(conn: &Connection, item: &MediaItem) -> Result<(), CoreError> {
     conn.execute(
@@ -95,7 +93,8 @@ pub fn find_media_by_download_id(
     conn: &Connection,
     download_id: &str,
 ) -> Result<Option<MediaItem>, CoreError> {
-    let mut stmt = conn.prepare_cached("SELECT id, tmdb_id, imdb_id, tvdb_id, media_type, title, original_title, year,
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, tmdb_id, imdb_id, tvdb_id, media_type, title, original_title, year,
                 overview, poster_path, backdrop_path, status, monitored,
                 quality_profile, root_folder, file_path, original_release_name,
                 release_date, digital_release_date, release_status,
@@ -164,7 +163,8 @@ pub fn delete_media_item(conn: &Connection, id: &str) -> Result<bool, CoreError>
 }
 
 pub fn get_media_item(conn: &Connection, id: &str) -> Result<Option<MediaItem>, CoreError> {
-    let mut stmt = conn.prepare_cached("SELECT id, tmdb_id, imdb_id, tvdb_id, media_type, title, original_title, year,
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, tmdb_id, imdb_id, tvdb_id, media_type, title, original_title, year,
                 overview, poster_path, backdrop_path, status, monitored,
                 quality_profile, root_folder, file_path, original_release_name,
                 release_date, digital_release_date, release_status,
@@ -183,7 +183,8 @@ pub fn get_media_by_tmdb_id(
     conn: &Connection,
     tmdb_id: u64,
 ) -> Result<Option<MediaItem>, CoreError> {
-    let mut stmt = conn.prepare_cached("SELECT id, tmdb_id, imdb_id, tvdb_id, media_type, title, original_title, year,
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, tmdb_id, imdb_id, tvdb_id, media_type, title, original_title, year,
                 overview, poster_path, backdrop_path, status, monitored,
                 quality_profile, root_folder, file_path, original_release_name,
                 release_date, digital_release_date, release_status,
@@ -202,7 +203,8 @@ pub fn get_media_by_tvdb_id(
     conn: &Connection,
     tvdb_id: u64,
 ) -> Result<Option<MediaItem>, CoreError> {
-    let mut stmt = conn.prepare_cached("SELECT id, tmdb_id, imdb_id, tvdb_id, media_type, title, original_title, year,
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, tmdb_id, imdb_id, tvdb_id, media_type, title, original_title, year,
                 overview, poster_path, backdrop_path, status, monitored,
                 quality_profile, root_folder, file_path, original_release_name,
                 release_date, digital_release_date, release_status,
@@ -793,8 +795,9 @@ pub fn list_subtitle_blacklist(
     conn: &Connection,
     media_key: &str,
 ) -> Result<Vec<(String, String)>, CoreError> {
-    let mut stmt = conn
-        .prepare_cached("SELECT provider, provider_sub_id FROM subtitle_blacklist WHERE media_key = ?1")?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT provider, provider_sub_id FROM subtitle_blacklist WHERE media_key = ?1",
+    )?;
     let rows = stmt.query_map(params![media_key], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;

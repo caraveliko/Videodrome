@@ -220,7 +220,8 @@ pub fn add_share_uploaded_bytes(
 pub fn list_share_uploaded_bytes(
     conn: &Connection,
 ) -> Result<std::collections::HashMap<String, u64>, CoreError> {
-    let mut stmt = conn.prepare_cached("SELECT file_hash, uploaded_bytes FROM share_upload_stats")?;
+    let mut stmt =
+        conn.prepare_cached("SELECT file_hash, uploaded_bytes FROM share_upload_stats")?;
     let rows = stmt.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
     })?;

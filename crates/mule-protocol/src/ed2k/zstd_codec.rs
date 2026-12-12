@@ -99,8 +99,7 @@ pub fn decompress_zstd_bounded(data: &[u8], max_out: usize) -> Result<Vec<u8>, Z
                         .map_err(|e| ZstdCodecError::Io(e.to_string()));
                 }
             }
-            zstd::bulk::decompress(data, target_len)
-                .map_err(|e| ZstdCodecError::Io(e.to_string()))
+            zstd::bulk::decompress(data, target_len).map_err(|e| ZstdCodecError::Io(e.to_string()))
         });
     }
 

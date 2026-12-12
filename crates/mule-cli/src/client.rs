@@ -172,7 +172,12 @@ pub fn resolve_connection(
     let active_profile = profile_name
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .or_else(|| env_profile.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+        .or_else(|| {
+            env_profile
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
 
     let loaded_profile = if let Some(name) = active_profile {
         let store = ProfileStore::load(data_dir)?;
@@ -243,10 +248,7 @@ pub struct DaemonHttpClient {
 
 impl DaemonHttpClient {
     /// Construye un cliente HTTP sin proxy (aislado para loopback y LAN).
-    pub fn new(
-        base_url: impl Into<String>,
-        token: Option<String>,
-    ) -> Result<Self, CliClientError> {
+    pub fn new(base_url: impl Into<String>, token: Option<String>) -> Result<Self, CliClientError> {
         let base_url = base_url.into().trim_end_matches('/').to_string();
         if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
             return Err(CliClientError::InvalidUrl(base_url));

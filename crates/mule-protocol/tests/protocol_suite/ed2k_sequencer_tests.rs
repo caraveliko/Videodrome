@@ -1290,7 +1290,10 @@ fn test_sequencer_large_file_2000_parts_normalized_and_pruned() {
     // Rangos completados desordenados y adyacentes para ejercitar normalización + búsqueda binaria.
     let part_1337_start = 1337u64 * ED2K_PART_SIZE as u64;
     let completed = vec![
-        (part_1337_start + ED2K_BLOCK_SIZE as u64, part_1337_start + 2 * ED2K_BLOCK_SIZE as u64),
+        (
+            part_1337_start + ED2K_BLOCK_SIZE as u64,
+            part_1337_start + 2 * ED2K_BLOCK_SIZE as u64,
+        ),
         (part_1337_start, part_1337_start + ED2K_BLOCK_SIZE as u64),
         (0, ED2K_PART_SIZE as u64),
     ];

@@ -69,7 +69,11 @@ pub async fn execute_search(
     let search_kad = matches!(net.as_str(), "kad" | "both" | "all");
     let search_server = matches!(net.as_str(), "server" | "both" | "all");
     if !search_kad && !search_server {
-        return Err(format!("Red de búsqueda no válida: «{}» (usa kad, server o both)", args.network).into());
+        return Err(format!(
+            "Red de búsqueda no válida: «{}» (usa kad, server o both)",
+            args.network
+        )
+        .into());
     }
 
     let min_bytes = args.min_size_mb.map(|m| m * MIB_BYTES);

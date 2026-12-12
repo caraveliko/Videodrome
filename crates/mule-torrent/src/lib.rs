@@ -709,7 +709,11 @@ impl TorrentEngine {
         }
         self.session.with_torrents(|torrents| {
             for (_id, handle) in torrents {
-                if handle.info_hash().as_string().eq_ignore_ascii_case(target_hash) {
+                if handle
+                    .info_hash()
+                    .as_string()
+                    .eq_ignore_ascii_case(target_hash)
+                {
                     return handle
                         .with_metadata(|meta| {
                             meta.file_infos
