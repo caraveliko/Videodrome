@@ -1151,10 +1151,11 @@ impl KadService {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .is_some();
+        // Recuperar el lock envenenado de la IP pública observada (coherente con `has_high_id`).
         let Some(advertised_ip) = self
             .public_ipv4
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .or(fw_observed_ip)
             .or(bind_ip)
         else {

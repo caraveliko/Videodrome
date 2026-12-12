@@ -158,10 +158,11 @@ impl UploadManager {
                 cur.transferred_bytes = cur.transferred_bytes.saturating_add(bytes_sent);
                 self.total_uploaded_bytes
                     .fetch_add(bytes_sent, Ordering::SeqCst);
+                // Recuperar el lock envenenado: los contadores acumulados siguen siendo válidos tras un pánico ajeno.
                 *self
                     .file_upload_totals
                     .write()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .entry(cur.file_hash.to_lowercase())
                     .or_default() += bytes_sent;
                 let now = std::time::SystemTime::now()
