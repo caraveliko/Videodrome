@@ -579,6 +579,153 @@ pub async fn handle_media_add(
         .map_err(|e| JsonRpcError::business(format!("Serialization error: {e}")))
 }
 
+/// Comprueba que el punto de montaje NFS/red esté listo si la ruta pertenece al almacenamiento NAS o a `/etc/fstab`.
+fn verify_mount_for_media_path(
+    path: &std::path::Path,
+    nas_root: &std::path::Path,
+    require_nfs: bool,
+) -> Result<(), String> {
+    let enforce_network = require_nfs && !nas_root.as_os_str().is_empty() && path.starts_with(nas_root);
+    crate::services::nfs_mount::verify_destination_mount_ready(path, enforce_network)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+type RootFolderMatch = (
+    std::path::PathBuf,
+    String,
+    Option<u32>,
+    Option<u64>,
+    Option<u64>,
+);
+
+/// Verifica el montaje NFS y elimina de disco/NAS los archivos y carpetas multimedia indicados,
+/// devolviendo un error explícito si algún borrado falla (en lugar de silenciarlo).
+async fn delete_media_paths_from_storage(
+    mut files_to_delete: Vec<std::path::PathBuf>,
+    root_match: Option<RootFolderMatch>,
+    nas_root: std::path::PathBuf,
+    require_nfs: bool,
+    cleanup_empty_parents: bool,
+) -> Result<usize, JsonRpcError> {
+    tokio::task::spawn_blocking(move || -> Result<usize, String> {
+        let mut checked_dirs: std::collections::HashSet<std::path::PathBuf> =
+            std::collections::HashSet::new();
+
+        if let Some((root_p, title, year, tvdb, tmdb)) = root_match {
+            verify_mount_for_media_path(&root_p, &nas_root, require_nfs)?;
+            checked_dirs.insert(root_p.clone());
+
+            let title_norm = title.trim().to_lowercase();
+            let title_year_norm = year.map(|y| format!("{title_norm} ({y})"));
+            let tvdb_marker = tvdb.map(|id| format!("[tvdbid-{id}]"));
+            let tmdb_marker = tmdb.map(|id| format!("[tmdbid-{id}]"));
+            if root_p.is_dir() {
+                let entries = std::fs::read_dir(&root_p).map_err(|e| {
+                    tracing::error!(path = %root_p.display(), error = %e, "No se pudo leer la carpeta raíz multimedia al borrar");
+                    format!("{}: {e}", root_p.display())
+                })?;
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        let name = path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .trim()
+                            .to_lowercase();
+                        let exact_match = name == title_norm
+                            || title_year_norm.as_deref() == Some(name.as_str())
+                            || name.starts_with(&format!("{title_norm} ["))
+                            || title_year_norm
+                                .as_deref()
+                                .is_some_and(|ty| name.starts_with(&format!("{ty} [")))
+                            || tvdb_marker.as_deref().is_some_and(|m| name.contains(m))
+                            || tmdb_marker.as_deref().is_some_and(|m| name.contains(m));
+                        if exact_match {
+                            files_to_delete.push(path);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut seen_targets: std::collections::HashSet<std::path::PathBuf> =
+            std::collections::HashSet::new();
+        let mut parent_dirs: std::collections::HashSet<std::path::PathBuf> =
+            std::collections::HashSet::new();
+        let mut deleted_count = 0usize;
+        let mut errors: Vec<String> = Vec::new();
+
+        for f in files_to_delete {
+            if !seen_targets.insert(f.clone()) {
+                continue;
+            }
+            let check_dir = f.parent().unwrap_or(&f).to_path_buf();
+            if checked_dirs.insert(check_dir.clone()) {
+                if let Err(err) = verify_mount_for_media_path(&check_dir, &nas_root, require_nfs) {
+                    tracing::error!(path = %f.display(), error = %err, "Montaje NFS/red no disponible para borrar archivos");
+                    errors.push(err);
+                    continue;
+                }
+            }
+            if let Some(parent) = f.parent() {
+                parent_dirs.insert(parent.to_path_buf());
+            }
+            let meta = match std::fs::symlink_metadata(&f) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    tracing::error!(path = %f.display(), error = %e, "No se pudo inspeccionar el archivo/directorio antes de borrar");
+                    errors.push(format!("{}: {e}", f.display()));
+                    continue;
+                }
+            };
+            let res = if meta.is_dir() {
+                std::fs::remove_dir_all(&f)
+            } else {
+                std::fs::remove_file(&f)
+            };
+            match res {
+                Ok(()) => deleted_count += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    tracing::error!(path = %f.display(), error = %e, "Error eliminando archivo/directorio multimedia del almacenamiento");
+                    errors.push(format!("{}: {e}", f.display()));
+                }
+            }
+        }
+
+        if cleanup_empty_parents {
+            // Limpiar carpeta de temporada si quedó vacía tras eliminar sus capítulos.
+            for dir in parent_dirs {
+                if dir.is_dir() {
+                    if let Ok(mut entries) = std::fs::read_dir(&dir) {
+                        if entries.next().is_none() {
+                            if let Err(e) = std::fs::remove_dir(&dir) {
+                                if e.kind() != std::io::ErrorKind::NotFound {
+                                    tracing::warn!(path = %dir.display(), error = %e, "No se pudo limpiar la carpeta vacía tras borrar temporada");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !errors.is_empty() {
+            return Err(format!(
+                "No se pudieron eliminar algunos archivos del almacenamiento: {}",
+                errors.join("; ")
+            ));
+        }
+
+        Ok(deleted_count)
+    })
+    .await
+    .map_err(|e| JsonRpcError::business(format!("Error interno al borrar archivos: {e}")))?
+    .map_err(JsonRpcError::business)
+}
+
 /// Elimina una película o serie de TV de la biblioteca (con cancelación opcional de descargas y limpieza de archivos)
 pub async fn handle_media_delete(
     state: &AppState,
@@ -639,53 +786,21 @@ pub async fn handle_media_delete(
     }
 
     if delete_files {
-        if let Some((_, ref title, year, tvdb, tmdb, ref root_folder)) = item_info {
-            let root_p = std::path::PathBuf::from(root_folder);
-            let title_norm = title.trim().to_lowercase();
-            let title_year_norm = year.map(|y| format!("{title_norm} ({y})"));
-            let tvdb_marker = tvdb.map(|id| format!("[tvdbid-{id}]"));
-            let tmdb_marker = tmdb.map(|id| format!("[tmdbid-{id}]"));
-            if root_p.is_dir() {
-                if let Ok(entries) = std::fs::read_dir(&root_p) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if path.is_dir() {
-                            let name = path
-                                .file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .trim()
-                                .to_lowercase();
-                            let exact_match = name == title_norm
-                                || title_year_norm.as_deref() == Some(name.as_str())
-                                || name.starts_with(&format!("{title_norm} ["))
-                                || title_year_norm
-                                    .as_deref()
-                                    .is_some_and(|ty| name.starts_with(&format!("{ty} [")))
-                                || tvdb_marker.as_deref().is_some_and(|m| name.contains(m))
-                                || tmdb_marker.as_deref().is_some_and(|m| name.contains(m));
-                            if exact_match {
-                                files_to_delete.push(path);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if delete_files && !files_to_delete.is_empty() {
-        tokio::task::spawn_blocking(move || {
-            for f in files_to_delete {
-                if f.is_file() {
-                    let _ = std::fs::remove_file(&f);
-                } else if f.is_dir() {
-                    let _ = std::fs::remove_dir_all(&f);
-                }
-            }
-        })
-        .await
-        .ok();
+        let nas_root = state.effective_nas_root_dir().await;
+        let require_nfs = state.nas_require_network_mount().await;
+        let root_match = item_info
+            .as_ref()
+            .map(|(_, title, year, tvdb, tmdb, root_folder)| {
+                (
+                    std::path::PathBuf::from(root_folder),
+                    title.clone(),
+                    *year,
+                    *tvdb,
+                    *tmdb,
+                )
+            });
+        delete_media_paths_from_storage(files_to_delete, root_match, nas_root, require_nfs, false)
+            .await?;
     }
 
     let mut dl_svc = state.downloads.lock().await;
@@ -1458,35 +1573,13 @@ pub async fn handle_media_delete_season(
         }
     }
 
-    let mut deleted_files_count = 0usize;
-    if delete_files && !files_to_delete.is_empty() {
-        deleted_files_count = tokio::task::spawn_blocking(move || {
-            let mut count = 0usize;
-            let mut parent_dirs: std::collections::HashSet<std::path::PathBuf> =
-                std::collections::HashSet::new();
-            for f in files_to_delete {
-                if let Some(parent) = f.parent() {
-                    parent_dirs.insert(parent.to_path_buf());
-                }
-                if f.is_file() && std::fs::remove_file(&f).is_ok() {
-                    count += 1;
-                }
-            }
-            // Limpiar carpeta de temporada si quedó vacía tras eliminar sus capítulos.
-            for dir in parent_dirs {
-                if dir.is_dir() {
-                    if let Ok(mut entries) = std::fs::read_dir(&dir) {
-                        if entries.next().is_none() {
-                            let _ = std::fs::remove_dir(&dir);
-                        }
-                    }
-                }
-            }
-            count
-        })
-        .await
-        .unwrap_or(0);
-    }
+    let deleted_files_count = if delete_files && !files_to_delete.is_empty() {
+        let nas_root = state.effective_nas_root_dir().await;
+        let require_nfs = state.nas_require_network_mount().await;
+        delete_media_paths_from_storage(files_to_delete, None, nas_root, require_nfs, true).await?
+    } else {
+        0
+    };
 
     let deleted_episodes = {
         let dl_svc = state.downloads.lock().await;
@@ -2217,4 +2310,65 @@ pub async fn handle_media_refresh_unreleased(
         "promoted": promoted,
         "item": last_item_json,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_delete_media_paths_removes_series_folder_by_root_match() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let series_root = tmp.path().join("Series");
+        let show_dir = series_root.join("Mi Serie (2024) [tvdbid-99999]");
+        let season_dir = show_dir.join("Season 01");
+        std::fs::create_dir_all(&season_dir).expect("create_dir_all");
+        let ep_file = season_dir.join("Mi Serie S01E01.mkv");
+        std::fs::write(&ep_file, b"video").expect("write");
+
+        let count = delete_media_paths_from_storage(
+            vec![ep_file.clone()],
+            Some((
+                series_root.clone(),
+                "Mi Serie".to_string(),
+                Some(2024),
+                Some(99999),
+                None,
+            )),
+            tmp.path().to_path_buf(),
+            false,
+            false,
+        )
+        .await
+        .expect("delete_media_paths_from_storage");
+
+        assert_eq!(count, 2);
+        assert!(!show_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn test_delete_media_paths_rejects_local_nas_root_when_nfs_required() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let series_root = tmp.path().join("Series");
+        let show_dir = series_root.join("Serie Protegida");
+        std::fs::create_dir_all(&show_dir).expect("create_dir_all");
+
+        let res = delete_media_paths_from_storage(
+            Vec::new(),
+            Some((
+                series_root,
+                "Serie Protegida".to_string(),
+                None,
+                None,
+                None,
+            )),
+            tmp.path().to_path_buf(),
+            true,
+            false,
+        )
+        .await;
+
+        assert!(res.is_err());
+        assert!(show_dir.exists());
+    }
 }
