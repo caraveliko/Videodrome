@@ -13,7 +13,7 @@ use serde_json::json;
 
 #[test]
 fn test_tui_state_navigation_bandwidth_and_poster_cache() {
-    let picker = Picker::from_fontsize((8, 16));
+    let picker = Picker::halfblocks();
     let mut state = TuiState::new(Some(picker));
 
     // 1. Anillo de ancho de banda acotado
@@ -50,7 +50,7 @@ fn test_tui_state_navigation_bandwidth_and_poster_cache() {
 
 #[test]
 fn test_tui_renders_all_tabs_and_modal_without_panicking() {
-    let picker = Picker::from_fontsize((8, 16));
+    let picker = Picker::halfblocks();
     let mut state = TuiState::new(Some(picker));
     state.system_status = json!({
         "version": "0.5.5",

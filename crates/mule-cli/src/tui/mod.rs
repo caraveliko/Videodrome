@@ -33,9 +33,6 @@ const TELEMETRY_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Tiempo máximo de espera al descargar una carátula/póster para la vista de biblioteca.
 const POSTER_FETCH_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// Tamaño máximo en píxeles de caché por defecto para el detector gráfico si falla el sondeo stdio.
-const FALLBACK_FONT_SIZE: (u16, u16) = (8, 16);
-
 /// Guardia RAII para restaurar siempre el terminal al salir (incluso ante errores).
 struct TerminalGuard;
 
@@ -69,8 +66,7 @@ async fn execute_ui(conn: &ConnectionConfig) -> Result<(), Box<dyn std::error::E
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
     let _guard = TerminalGuard;
 
-    let picker = Picker::from_query_stdio()
-        .unwrap_or_else(|_| Picker::from_fontsize(FALLBACK_FONT_SIZE));
+    let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
     let mut state = TuiState::new(Some(picker));
 
     let backend = CrosstermBackend::new(stdout);
