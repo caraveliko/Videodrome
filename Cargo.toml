@@ -29,7 +29,7 @@ md4 = "0.11"
 md-5 = "0.11"
 num-bigint = "0.5"
 sha1 = "0.11"
-sha2 = "0.10"
+sha2 = "0.11"
 data-encoding = "2"
 url = "2"
 percent-encoding = "2"
@@ -43,7 +43,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["ws"] }
-tower-http = { version = "0.6", features = ["fs"] }
+tower-http = { version = "0.7", features = ["fs"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 tracing = "0.1"
@@ -71,9 +71,9 @@ zstd = { version = "0.14", default-features = false }
 tokio-util = "0.7"
 rsa = { version = "0.10.0", features = ["pkcs1v15", "hazmat"] }
 getrandom = "0.4"
-ratatui = "0.29"
-crossterm = { version = "0.28", features = ["event-stream"] }
-ratatui-image = { version = "4", default-features = false, features = ["crossterm"] }
+ratatui = "0.30"
+crossterm = { version = "0.29", features = ["event-stream"] }
+ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 
 [profile.release]
