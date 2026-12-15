@@ -200,6 +200,11 @@
     }
     lastSyncedRoute = route;
 
+    // La barra superior solo puede ocultarse automáticamente en Filmoteca; en el resto permanece estática
+    if (route !== 'media-library') {
+      document.querySelector('.app-topbar')?.classList.remove('topbar-hidden');
+    }
+
     document.querySelectorAll('#app-sidebar .sidebar-nav-btn').forEach((btn) => {
       const shellTarget = btn.getAttribute('data-shell-nav');
       const tabTarget = btn.getAttribute('data-tab');
@@ -221,8 +226,16 @@
   }
   window.syncShellNavigationState = syncShellNavigationState;
 
+  // Umbrales y enfriamiento para la ocultación automática de la barra superior en Filmoteca
+  const TOPBAR_SHOW_TOP_PX = 16;
+  const TOPBAR_HIDE_MIN_TOP_PX = 72;
+  const TOPBAR_SCROLL_DELTA_PX = 8;
+  const TOPBAR_MIN_SCROLLABLE_PX = 160;
+  const TOPBAR_TOGGLE_COOLDOWN_MS = 320;
+
   let lastScrollTop = 0;
   let lastScrollEl = null;
+  let lastTopbarToggleAt = 0;
 
   /**
    * Desplaza suavemente el contenedor activo hasta arriba del todo.
@@ -256,17 +269,31 @@
 
     const topbarEl = document.querySelector('.app-topbar');
     if (topbarEl) {
-      const hasOpenMenu = Boolean(
-        document.querySelector('#topbar-add-split.open') ||
-        document.querySelector('#notif-popover.visible')
-      );
-      const delta = top - lastScrollTop;
-      if (top <= 16 || hasOpenMenu) {
+      const isFilmoteca = getCurrentShellRoute() === 'media-library';
+      if (!isFilmoteca) {
         topbarEl.classList.remove('topbar-hidden');
-      } else if (top > 72 && delta > 8) {
-        topbarEl.classList.add('topbar-hidden');
-      } else if (delta < -8) {
-        topbarEl.classList.remove('topbar-hidden');
+      } else {
+        const hasOpenMenu = Boolean(
+          document.querySelector('#topbar-add-split.open') ||
+          document.querySelector('#notif-popover.visible')
+        );
+        const delta = top - lastScrollTop;
+        const isHidden = topbarEl.classList.contains('topbar-hidden');
+        const now = Date.now();
+        if (top <= TOPBAR_SHOW_TOP_PX || hasOpenMenu) {
+          if (isHidden) {
+            topbarEl.classList.remove('topbar-hidden');
+            lastTopbarToggleAt = now;
+          }
+        } else if (now - lastTopbarToggleAt >= TOPBAR_TOGGLE_COOLDOWN_MS) {
+          if (!isHidden && top > TOPBAR_HIDE_MIN_TOP_PX && maxScroll >= TOPBAR_MIN_SCROLLABLE_PX && delta > TOPBAR_SCROLL_DELTA_PX) {
+            topbarEl.classList.add('topbar-hidden');
+            lastTopbarToggleAt = now;
+          } else if (isHidden && delta < -TOPBAR_SCROLL_DELTA_PX) {
+            topbarEl.classList.remove('topbar-hidden');
+            lastTopbarToggleAt = now;
+          }
+        }
       }
     }
     lastScrollTop = top;
@@ -296,6 +323,7 @@
     }
     lastScrollTop = 0;
     lastScrollEl = contentEl;
+    lastTopbarToggleAt = 0;
     document.querySelector('.app-topbar')?.classList.remove('topbar-hidden');
     syncScrollUi(contentEl);
 
@@ -807,6 +835,9 @@
     document.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {
         closeAllShellSheets();
+        if (typeof window.closeUsageModeModal === 'function') {
+          window.closeUsageModeModal();
+        }
         if (document.body.classList.contains('sidebar-expanded-overlay')) {
           document.body.classList.remove('sidebar-expanded-overlay');
           syncLiveStatusIndicators();
@@ -979,32 +1010,15 @@
       }, true);
     }
 
-    // Perfil de Uso Dinámico colapsable en móvil y sincronización de etiqueta activa
-    const usageBanner = document.getElementById('usage-mode-banner');
-    const syncUsageActiveLabel = () => {
-      const activeTitle = document.querySelector('#usage-mode-banner .usage-mode-card.active .usage-mode-title');
-      const lbl = document.getElementById('usage-mode-active-label');
-      if (activeTitle && lbl) lbl.textContent = activeTitle.textContent.trim();
-    };
-    if (usageBanner) {
-      syncUsageActiveLabel();
-      usageBanner.addEventListener('click', (ev) => {
-        if (ev.target.closest('.usage-mode-card')) {
-          setTimeout(syncUsageActiveLabel, 0);
-        }
-      });
-    }
   }
 
   /**
-   * Expande o colapsa el selector de Perfil de Uso Dinámico en móvil.
+   * Abre el selector de Perfil de Uso Dinámico (mantiene compatibilidad con llamadas previas).
    */
   window.toggleUsageModeBanner = function toggleUsageModeBanner() {
-    const banner = document.getElementById('usage-mode-banner');
-    const btn = document.getElementById('btn-toggle-usage-mode');
-    if (!banner) return;
-    const collapsed = banner.classList.toggle('is-collapsed-mobile');
-    if (btn) btn.textContent = collapsed ? 'Cambiar' : 'Ocultar';
+    if (typeof window.openUsageModeModal === 'function') {
+      window.openUsageModeModal();
+    }
   };
 
   if (document.readyState === 'loading') {

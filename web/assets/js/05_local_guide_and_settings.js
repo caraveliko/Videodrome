@@ -899,58 +899,264 @@ if (nasModal) {
   };
 }
 
-let activeOptionsTabId = 'opt-folders';
+// Mapeo de secciones unificadas (5 grupos) y alias heredados de subpaneles
+const OPTIONS_GROUP_MAP = {
+  general: 'general',
+  network: 'network',
+  media: 'media',
+  integrations: 'integrations',
+  system: 'system',
+  'opt-folders': 'general',
+  'opt-connection': 'network',
+  'opt-network': 'network',
+  'opt-servarr': 'media',
+  'opt-integration': 'integrations',
+  'opt-mcp': 'integrations',
+  'opt-notifications': 'integrations',
+  'opt-security': 'system',
+  'opt-updates': 'system',
+};
+
+// Etiquetas legibles para cada una de las 5 secciones de Opciones
+const OPTIONS_GROUP_LABELS = {
+  general: 'General y Almacenamiento',
+  network: 'Red y Velocidad',
+  media: 'Filmoteca y Automatización',
+  integrations: 'Integraciones y Notificaciones',
+  system: 'Seguridad y Sistema',
+};
+
+// Etiquetas legibles para el botón de perfil rápido en la cabecera de Opciones
+const USAGE_MODE_LABELS = {
+  direct: 'Descarga Directa',
+  kodi: 'Kodi / Local / DLNA',
+  mediaserver: 'Servidor Jellyfin',
+  server247: 'Servidor 24/7 / NAS',
+};
+
+let activeOptionsGroup = 'general';
+
+/**
+ * Restaura los detalles desplegados automáticamente durante una búsqueda de opciones.
+ */
+function restoreSearchOpenedAccordions() {
+  document.querySelectorAll('#tab-settings details[data-search-auto-opened="true"]').forEach((det) => {
+    det.open = false;
+    delete det.dataset.searchAutoOpened;
+  });
+}
+
+/**
+ * Limpia el buscador transversal de Opciones y restaura la vista por sección.
+ */
+function clearOptionsSearch() {
+  const searchInput = document.getElementById('opt-search-input');
+  if (searchInput) searchInput.value = '';
+  const clearBtn = document.getElementById('opt-search-clear');
+  if (clearBtn) clearBtn.classList.remove('visible');
+  const section = document.getElementById('tab-settings');
+  if (section) delete section.dataset.optSearching;
+  document.getElementById('opt-search-status')?.classList.remove('visible');
+  document.getElementById('opt-search-empty')?.classList.remove('visible');
+  document.querySelectorAll('#tab-settings .opt-search-hidden').forEach((el) => {
+    el.classList.remove('opt-search-hidden');
+  });
+  restoreSearchOpenedAccordions();
+  switchOptionsTab(activeOptionsGroup || 'general');
+}
+window.clearOptionsSearch = clearOptionsSearch;
 
 function switchOptionsTab(tabId) {
-  activeOptionsTabId = tabId;
+  const group = OPTIONS_GROUP_MAP[tabId] || 'general';
+  activeOptionsGroup = group;
   const searchInput = document.getElementById('opt-search-input');
   if (searchInput && searchInput.value) {
     searchInput.value = '';
+    document.getElementById('opt-search-clear')?.classList.remove('visible');
     const section = document.getElementById('tab-settings');
     if (section) delete section.dataset.optSearching;
-    document.querySelectorAll('#tab-settings .opt-card').forEach(c => c.style.display = '');
+    document.getElementById('opt-search-status')?.classList.remove('visible');
+    document.getElementById('opt-search-empty')?.classList.remove('visible');
+    document.querySelectorAll('#tab-settings .opt-search-hidden').forEach((el) => {
+      el.classList.remove('opt-search-hidden');
+    });
+    restoreSearchOpenedAccordions();
   }
-  document.querySelectorAll('.opt-subpanel').forEach(p => p.style.display = 'none');
+  document.querySelectorAll('#tab-settings .opt-subpanel').forEach((panel) => {
+    const matchesGroup = panel.dataset.settingsGroup === group;
+    const isHiddenByUsage = panel.dataset.usageHidden === 'true';
+    panel.style.display = (matchesGroup && !isHiddenByUsage) ? 'block' : 'none';
+  });
   document.querySelectorAll('#options-nav-cluster .settings-nav-btn, #options-nav-cluster .filter-btn').forEach(b => b.classList.remove('active'));
-  const target = document.getElementById(tabId);
-  if (target) target.style.display = 'block';
-  const btn = document.getElementById('btn-' + tabId);
+  const btn = document.getElementById('btn-opt-group-' + group);
   if (btn) btn.classList.add('active');
-  if (tabId === 'opt-notifications' && typeof loadNotificationConfig === 'function') {
+  if (group === 'integrations' && typeof loadNotificationConfig === 'function') {
     loadNotificationConfig();
   }
+  if ((group === 'general' || group === 'network') && typeof window.syncSettingsDiagnostics === 'function') {
+    window.syncSettingsDiagnostics();
+  }
+  if (typeof tabId === 'string' && tabId.startsWith('opt-')) {
+    const anchorPanel = document.getElementById(tabId);
+    if (anchorPanel && anchorPanel.style.display !== 'none') {
+      anchorPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+}
+
+/**
+ * Envuelve los ajustes avanzados en acordeones colapsables y etiqueta cada tarjeta con su sección.
+ */
+function initAdvancedOptionAccordions() {
+  const settingsEl = document.getElementById('tab-settings');
+  if (!settingsEl || settingsEl.dataset.advAccordionsReady === 'true') return;
+  settingsEl.dataset.advAccordionsReady = 'true';
+
+  const groups = new Map();
+  settingsEl.querySelectorAll('.opt-advanced-only').forEach((el) => {
+    if (el.tagName === 'DETAILS' || el.closest('.opt-advanced-accordion')) return;
+    const parent = el.parentElement;
+    if (!parent) return;
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push(el);
+  });
+
+  groups.forEach((items, parent) => {
+    if (!items.length) return;
+    const isSectionScope = parent.classList.contains('opt-subpanel');
+    const details = document.createElement('details');
+    details.className = isSectionScope
+      ? 'opt-advanced-accordion opt-advanced-accordion--section'
+      : 'opt-advanced-accordion';
+    details.dataset.advScope = isSectionScope ? 'section' : 'card';
+
+    const summary = document.createElement('summary');
+    summary.className = 'opt-advanced-summary';
+    const labelText = isSectionScope ? 'Ajustes avanzados de esta sección' : 'Ajustes avanzados';
+    summary.innerHTML = `
+      <span class="opt-advanced-summary-left">
+        <span class="opt-advanced-chevron" aria-hidden="true">▸</span>
+        <span>${labelText}</span>
+      </span>
+      <span class="opt-advanced-count">${items.length}</span>
+    `;
+
+    const body = document.createElement('div');
+    body.className = 'opt-advanced-body';
+
+    parent.insertBefore(details, items[0]);
+    details.appendChild(summary);
+    details.appendChild(body);
+    items.forEach((item) => {
+      item.classList.remove('opt-advanced-only');
+      body.appendChild(item);
+    });
+  });
+
+  // Añadir insignia de sección a cada tarjeta para la búsqueda transversal
+  settingsEl.querySelectorAll('.opt-subpanel[data-settings-group]').forEach((panel) => {
+    const groupKey = panel.dataset.settingsGroup;
+    const groupLabel = OPTIONS_GROUP_LABELS[groupKey];
+    if (!groupLabel) return;
+    panel.querySelectorAll('.opt-card').forEach((card) => {
+      const header = card.querySelector('.opt-card-header');
+      if (!header || header.querySelector('.opt-card-section-badge')) return;
+      const badge = document.createElement('span');
+      badge.className = 'opt-card-section-badge';
+      badge.textContent = groupLabel;
+      header.appendChild(badge);
+    });
+  });
 }
 
 function setOptionsViewMode(mode) {
   const normalized = mode === 'advanced' ? 'advanced' : 'essential';
   try { localStorage.setItem('pulsecore_opt_view_mode', normalized); } catch (err) { console.debug('[Videodrome] localStorage no disponible:', err); }
   const section = document.getElementById('tab-settings');
-  if (section) section.dataset.optView = normalized;
-  document.querySelectorAll('#opt-mode-toggle .opt-mode-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.getAttribute('data-opt-mode') === normalized);
-  });
+  if (section) {
+    section.dataset.optView = normalized;
+    section.querySelectorAll('.opt-advanced-accordion').forEach((acc) => {
+      acc.open = normalized === 'advanced';
+    });
+  }
 }
 
 function filterOptionsBySearch(rawQuery) {
   const q = String(rawQuery || '').trim().toLowerCase();
   const section = document.getElementById('tab-settings');
+  const clearBtn = document.getElementById('opt-search-clear');
+  const statusEl = document.getElementById('opt-search-status');
+  const statusTextEl = document.getElementById('opt-search-status-text');
+  const emptyEl = document.getElementById('opt-search-empty');
+
+  if (clearBtn) {
+    clearBtn.classList.toggle('visible', Boolean(q));
+  }
+
   if (!q) {
-    if (section) delete section.dataset.optSearching;
-    document.querySelectorAll('#tab-settings .opt-card').forEach(c => c.style.display = '');
-    switchOptionsTab(activeOptionsTabId || 'opt-folders');
+    clearOptionsSearch();
     return;
   }
+
   if (section) section.dataset.optSearching = 'true';
-  document.querySelectorAll('.opt-subpanel').forEach(panel => {
+  let matchCount = 0;
+
+  document.querySelectorAll('#tab-settings .opt-subpanel').forEach((panel) => {
+    if (panel.dataset.usageHidden === 'true') {
+      panel.style.display = 'none';
+      return;
+    }
+
     let anyCardVisible = false;
-    panel.querySelectorAll('.opt-card').forEach(card => {
+    panel.querySelectorAll('.opt-card').forEach((card) => {
+      const hiddenByProfile = card.style.display === 'none';
       const text = (card.textContent || '').toLowerCase();
-      const match = text.includes(q);
-      card.style.display = match ? '' : 'none';
-      if (match) anyCardVisible = true;
+      const match = !hiddenByProfile && text.includes(q);
+      card.classList.toggle('opt-search-hidden', !match);
+      if (match) {
+        anyCardVisible = true;
+        matchCount += 1;
+        card.querySelectorAll('details.opt-advanced-accordion, details.lib-custom-dirs').forEach((det) => {
+          const detText = (det.textContent || '').toLowerCase();
+          if (detText.includes(q)) {
+            if (!det.open) {
+              det.open = true;
+              det.dataset.searchAutoOpened = 'true';
+            }
+          } else if (det.dataset.searchAutoOpened === 'true') {
+            det.open = false;
+            delete det.dataset.searchAutoOpened;
+          }
+        });
+      }
     });
+
+    panel.querySelectorAll('.opt-advanced-accordion--section').forEach((secAcc) => {
+      const hasVisibleChild = Boolean(secAcc.querySelector('.opt-card:not(.opt-search-hidden)'));
+      secAcc.classList.toggle('opt-search-hidden', !hasVisibleChild);
+      if (hasVisibleChild) {
+        if (!secAcc.open) {
+          secAcc.open = true;
+          secAcc.dataset.searchAutoOpened = 'true';
+        }
+      } else if (secAcc.dataset.searchAutoOpened === 'true') {
+        secAcc.open = false;
+        delete secAcc.dataset.searchAutoOpened;
+      }
+    });
+
     panel.style.display = anyCardVisible ? 'block' : 'none';
   });
+
+  if (statusEl && statusTextEl) {
+    statusEl.classList.add('visible');
+    statusTextEl.textContent = matchCount === 1
+      ? '1 bloque coincidente en todas las secciones'
+      : `${matchCount} bloques coincidentes en todas las secciones`;
+  }
+  if (emptyEl) {
+    emptyEl.classList.toggle('visible', matchCount === 0);
+  }
 }
 
 function setStorageLocationMode(mode) {
@@ -980,42 +1186,102 @@ function setStorageLocationMode(mode) {
   }
 }
 
+const dirtyPreferenceFields = new Set();
+
 /**
- * Actualiza el estado visual y funcional del botón Guardar Opciones y los avisos de cambios.
+ * Actualiza el estado visual y funcional de la barra flotante de cambios pendientes.
  */
 function setPreferencesDirtyState(isDirty) {
+  if (!isDirty) {
+    dirtyPreferenceFields.clear();
+  }
+  const bar = document.getElementById('settings-dirty-bar');
   const unsaved = document.getElementById('pref-unsaved-badge');
   const saved = document.getElementById('pref-saved-badge');
   const btn = document.getElementById('btn-save-preferences');
-  if (unsaved) unsaved.style.display = isDirty ? 'inline-flex' : 'none';
+  const discardBtn = document.getElementById('btn-discard-preferences');
+
+  if (bar) {
+    bar.classList.toggle('visible', isDirty);
+  }
+  if (unsaved) {
+    const count = dirtyPreferenceFields.size;
+    if (count > 1) {
+      unsaved.textContent = `${count} cambios sin guardar`;
+    } else if (count === 1) {
+      unsaved.textContent = '1 cambio sin guardar';
+    } else {
+      unsaved.textContent = 'Cambios sin guardar';
+    }
+  }
   if (isDirty && saved) saved.style.display = 'none';
   if (btn) {
     btn.disabled = !isDirty;
     btn.classList.toggle('is-dirty', isDirty);
     btn.setAttribute('aria-disabled', isDirty ? 'false' : 'true');
   }
+  if (discardBtn) {
+    discardBtn.disabled = !isDirty;
+    discardBtn.setAttribute('aria-disabled', isDirty ? 'false' : 'true');
+  }
 }
 
-function markPreferencesDirty() {
+function markPreferencesDirty(fieldKey) {
+  if (fieldKey) {
+    dirtyPreferenceFields.add(String(fieldKey));
+  }
   setPreferencesDirtyState(true);
 }
 
+/**
+ * Descarta los cambios locales sin guardar recargando la configuración desde el daemon.
+ */
+async function discardPreferences() {
+  const discardBtn = document.getElementById('btn-discard-preferences');
+  if (discardBtn) discardBtn.disabled = true;
+  try {
+    if (typeof loadPreferences === 'function') {
+      await loadPreferences();
+    }
+    if (typeof loadNotificationConfig === 'function') {
+      await loadNotificationConfig();
+    }
+    setPreferencesDirtyState(false);
+    if (typeof appNotify === 'function') {
+      appNotify('Cambios descartados', 'info', '↩');
+    }
+  } catch (err) {
+    appNotify('No se pudieron descartar los cambios: ' + (err.message || err), 'error', '❌');
+  }
+}
+window.discardPreferences = discardPreferences;
+
 (function initOptionsEnhancements() {
+  initAdvancedOptionAccordions();
   try {
     const savedMode = localStorage.getItem('pulsecore_opt_view_mode');
     setOptionsViewMode(savedMode === 'advanced' ? 'advanced' : 'essential');
   } catch (err) { console.debug('[Videodrome] localStorage no disponible:', err); }
+  const searchInput = document.getElementById('opt-search-input');
+  if (searchInput) {
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && searchInput.value) {
+        e.stopPropagation();
+        clearOptionsSearch();
+      }
+    });
+  }
   const settingsEl = document.getElementById('tab-settings');
   if (settingsEl) {
     settingsEl.addEventListener('input', (e) => {
       const id = e.target && e.target.id;
       if (id === 'opt-search-input' || id === 'mcp-tool-search') return;
-      markPreferencesDirty();
+      markPreferencesDirty(id || e.target?.name || '');
     });
     settingsEl.addEventListener('change', (e) => {
       const id = e.target && e.target.id;
       if (id === 'opt-search-input' || id === 'mcp-tool-search') return;
-      markPreferencesDirty();
+      markPreferencesDirty(id || e.target?.name || '');
     });
   }
 })();
@@ -1321,10 +1587,124 @@ async function loadPreferences() {
     updateMcpSnippets();
     renderMcpTools();
     setPreferencesDirtyState(false);
+    if (typeof window.syncSettingsDiagnostics === 'function') {
+      window.syncSettingsDiagnostics();
+    }
   } catch (e) {
     console.error('Error loading preferences:', e);
   }
 }
+
+// Umbrales de uso de disco para el diagnóstico inline de almacenamiento
+const STORAGE_WARN_PCT = 85;
+const STORAGE_CRIT_PCT = 94;
+
+/**
+ * Actualiza el diagnóstico inline de espacio en disco dentro de Opciones -> Almacenamiento.
+ */
+function syncSettingsStorageHealth() {
+  const textEl = document.getElementById('opt-storage-health-text');
+  const pctEl = document.getElementById('opt-storage-health-pct');
+  const fillEl = document.getElementById('opt-storage-health-fill');
+  if (!textEl || !pctEl || !fillEl) return;
+
+  const info = typeof lastDiskSpaceInfo !== 'undefined' ? lastDiskSpaceInfo : null;
+  const vol = (info?.incoming && info.incoming.freeBytes != null) ? info.incoming : info?.dataDir;
+  if (!vol || vol.freeBytes == null) {
+    textEl.textContent = 'Espacio en disco pendiente de telemetría';
+    pctEl.textContent = '--';
+    fillEl.style.width = '0%';
+    fillEl.className = 'opt-diag-bar-fill is-ok';
+    return;
+  }
+
+  const freeBytes = Number(vol.freeBytes) || 0;
+  const totalBytes = Number(vol.totalBytes) || 0;
+  const usedPct = totalBytes > 0 ? Math.min(100, Math.max(0, Math.round(((totalBytes - freeBytes) / totalBytes) * 100))) : 0;
+  const fmt = typeof formatBytes === 'function' ? formatBytes : (b) => `${(b / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  const nasMounted = Boolean(info?.nas?.nfs?.isNetworkMount);
+
+  textEl.textContent = totalBytes > 0
+    ? `${fmt(freeBytes)} libres de ${fmt(totalBytes)}${nasMounted ? ' · NAS montado' : ''}`
+    : `${fmt(freeBytes)} libres${nasMounted ? ' · NAS montado' : ''}`;
+  pctEl.textContent = totalBytes > 0 ? `${usedPct} % usado` : 'Disponible';
+  fillEl.style.width = `${usedPct}%`;
+
+  let cls = 'is-ok';
+  if (usedPct >= STORAGE_CRIT_PCT) cls = 'is-crit';
+  else if (usedPct >= STORAGE_WARN_PCT) cls = 'is-warn';
+  fillEl.className = `opt-diag-bar-fill ${cls}`;
+}
+
+/**
+ * Actualiza los indicadores vivos de red eD2k, Kad y UPnP dentro de Opciones -> Red y Velocidad.
+ */
+async function refreshSettingsNetworkHealth(forceFetch = false) {
+  const ed2kPill = document.getElementById('opt-net-pill-ed2k');
+  const kadPill = document.getElementById('opt-net-pill-kad');
+  const upnpPill = document.getElementById('opt-net-pill-upnp');
+  const recheckBtn = document.getElementById('btn-opt-net-recheck');
+  if (!ed2kPill || !kadPill || !upnpPill) return;
+
+  const ed2kTxt = document.getElementById('ed2k-status')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+  const kadTxt = document.getElementById('kad-status')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+
+  const ed2kLow = ed2kTxt.toLowerCase();
+  ed2kPill.textContent = ed2kTxt ? `eD2k: ${ed2kTxt}` : 'eD2k: Desconectado';
+  ed2kPill.className = 'opt-diag-pill ' + (
+    ed2kLow.includes('highid') || ed2kLow.includes('conectado') && !ed2kLow.includes('desconectado')
+      ? (ed2kLow.includes('lowid') ? 'is-warn' : 'is-ok')
+      : (ed2kLow.includes('lowid') ? 'is-warn' : 'is-muted')
+  );
+
+  const kadLow = kadTxt.toLowerCase();
+  kadPill.textContent = kadTxt ? `Kad: ${kadTxt}` : 'Kad: Desconectado';
+  kadPill.className = 'opt-diag-pill ' + (
+    kadLow.includes('firewalled')
+      ? 'is-warn'
+      : ((kadLow.includes('abierto') || kadLow.includes('conectado')) && !kadLow.includes('desconectado') ? 'is-ok' : 'is-muted')
+  );
+
+  if (typeof client === 'undefined' || !client || typeof client.call !== 'function') return;
+  if (forceFetch && recheckBtn) recheckBtn.disabled = true;
+  try {
+    const snap = await client.call('upnp.status', {});
+    if (snap) {
+      if (snap.cgnatDetected) {
+        upnpPill.textContent = 'UPnP: CGNAT detectado';
+        upnpPill.className = 'opt-diag-pill is-warn';
+      } else if (!snap.enabled) {
+        upnpPill.textContent = 'UPnP: Desactivado';
+        upnpPill.className = 'opt-diag-pill is-muted';
+      } else if (snap.tcpMapped && snap.udpMapped) {
+        upnpPill.textContent = `UPnP: TCP ${snap.tcpPort} + UDP ${snap.udpPort} mapeados`;
+        upnpPill.className = 'opt-diag-pill is-ok';
+      } else if (snap.tcpMapped || snap.udpMapped) {
+        upnpPill.textContent = 'UPnP: Mapeo parcial';
+        upnpPill.className = 'opt-diag-pill is-warn';
+      } else if (snap.available) {
+        upnpPill.textContent = 'UPnP: Router detectado sin mapeo';
+        upnpPill.className = 'opt-diag-pill is-warn';
+      } else {
+        upnpPill.textContent = 'UPnP: No detectado';
+        upnpPill.className = 'opt-diag-pill is-muted';
+      }
+    }
+  } catch (err) {
+    console.debug('[Videodrome] upnp.status no disponible:', err);
+  } finally {
+    if (forceFetch && recheckBtn) recheckBtn.disabled = false;
+  }
+}
+window.refreshSettingsNetworkHealth = refreshSettingsNetworkHealth;
+
+/**
+ * Sincroniza los bloques de diagnóstico inline de Opciones.
+ */
+window.syncSettingsDiagnostics = function syncSettingsDiagnostics() {
+  syncSettingsStorageHealth();
+  refreshSettingsNetworkHealth(false);
+};
 
 function selectOrganizeMode(enabled) {
   const isMediaCenter = !!enabled;
@@ -1362,10 +1742,26 @@ function selectPlayerProfile(profile, applyPreset = false) {
     } else if (normalized === 'jellyfin' && curMode === 'kodi') {
       selectUsageMode('mediaserver', false);
     }
-    markPreferencesDirty();
+    markPreferencesDirty('pref-media-server-profile');
   }
 }
 window.selectPlayerProfile = selectPlayerProfile;
+
+/**
+ * Abre el modal compacto de selección de perfil de uso rápido.
+ */
+function openUsageModeModal() {
+  document.getElementById('usage-mode-modal')?.classList.add('active');
+}
+window.openUsageModeModal = openUsageModeModal;
+
+/**
+ * Cierra el modal de selección de perfil de uso rápido.
+ */
+function closeUsageModeModal() {
+  document.getElementById('usage-mode-modal')?.classList.remove('active');
+}
+window.closeUsageModeModal = closeUsageModeModal;
 
 function selectUsageMode(mode, applyPresets = false) {
   const validMode = ['direct', 'kodi', 'mediaserver', 'server247'].includes(mode) ? mode : 'mediaserver';
@@ -1382,6 +1778,9 @@ function selectUsageMode(mode, applyPresets = false) {
   const tabSettings = document.getElementById('tab-settings');
   if (tabSettings) tabSettings.dataset.usageMode = validMode;
 
+  const activeLabel = document.getElementById('usage-mode-active-label');
+  if (activeLabel) activeLabel.textContent = USAGE_MODE_LABELS[validMode] || 'Servidor Jellyfin';
+
   ['direct', 'kodi', 'mediaserver', 'server247'].forEach(m => {
     document.getElementById(`usage-card-${m}`)?.classList.toggle('active', m === validMode);
   });
@@ -1391,18 +1790,24 @@ function selectUsageMode(mode, applyPresets = false) {
   const isMediaServer = validMode === 'mediaserver';
   const isServer247 = validMode === 'server247';
 
-  // Visibilidad de tarjetas, pestañas y bloques contextuales
+  // Visibilidad de tarjetas, secciones y bloques contextuales según el perfil
   const libCard = document.getElementById('opt-card-library-location');
   if (libCard) libCard.style.display = isDirect ? 'none' : '';
 
-  const btnServarr = document.getElementById('btn-opt-servarr');
-  if (btnServarr) btnServarr.style.display = isDirect ? 'none' : '';
+  const btnMediaGroup = document.getElementById('btn-opt-group-media');
+  if (btnMediaGroup) btnMediaGroup.style.display = isDirect ? 'none' : '';
 
-  const btnInteg = document.getElementById('btn-opt-integration');
-  if (btnInteg) btnInteg.style.display = (isDirect || isKodi) ? 'none' : '';
+  const integPanel = document.getElementById('opt-integration');
+  if (integPanel) {
+    if (isDirect || isKodi) integPanel.dataset.usageHidden = 'true';
+    else delete integPanel.dataset.usageHidden;
+  }
 
-  const btnMcp = document.getElementById('btn-opt-mcp');
-  if (btnMcp) btnMcp.style.display = isDirect ? 'none' : '';
+  const mcpPanel = document.getElementById('opt-mcp');
+  if (mcpPanel) {
+    if (isDirect) mcpPanel.dataset.usageHidden = 'true';
+    else delete mcpPanel.dataset.usageHidden;
+  }
 
   const streamRow = document.getElementById('opt-row-streaming-cap');
   if (streamRow) {
@@ -1414,12 +1819,13 @@ function selectUsageMode(mode, applyPresets = false) {
     playerPills.style.display = isDirect ? 'none' : 'flex';
   }
 
-  // Si la pestaña activa quedó oculta al cambiar de modo, volver a Almacenamiento
-  const activePanel = document.querySelector('#tab-settings .opt-subpanel[style*="display: block"]');
-  if (activePanel) {
-    const id = activePanel.id;
-    if ((isDirect && (id === 'opt-servarr' || id === 'opt-integration' || id === 'opt-mcp')) || (isKodi && id === 'opt-integration')) {
-      if (typeof switchOptionsTab === 'function') switchOptionsTab('opt-folders');
+  // Reaplicar visibilidad del grupo activo si no hay una búsqueda en curso
+  const searchInput = document.getElementById('opt-search-input');
+  if (!searchInput || !searchInput.value.trim()) {
+    if (isDirect && activeOptionsGroup === 'media') {
+      switchOptionsTab('general');
+    } else {
+      switchOptionsTab(activeOptionsGroup || 'general');
     }
   }
 
@@ -1462,7 +1868,7 @@ function selectUsageMode(mode, applyPresets = false) {
         if (grab) grab.checked = true;
       }
     }
-    if (typeof markOptionsDirty === 'function') markOptionsDirty();
+    markPreferencesDirty('pref-usage-mode');
   }
 }
 window.selectUsageMode = selectUsageMode;
@@ -1682,7 +2088,7 @@ async function savePreferences() {
     appNotify('Error al guardar opciones: ' + (e.message || JSON.stringify(e)), 'error', '❌');
   } finally {
     if (btn) {
-      if (btnLabel) btnLabel.textContent = 'Guardar Opciones';
+      if (btnLabel) btnLabel.textContent = 'Guardar cambios';
       if (!savedOk) {
         setPreferencesDirtyState(true);
       }

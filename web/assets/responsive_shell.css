@@ -643,6 +643,8 @@ body.sidebar-collapsed:not(.sidebar-expanded-overlay) .app-sidebar .sidebar-foot
   overflow: visible;
   transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1),
               min-height 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+              padding-top 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+              padding-bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1),
               opacity 0.2s ease,
               transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
               border-bottom-color 0.2s ease;
@@ -675,14 +677,26 @@ body.sidebar-collapsed:not(.sidebar-expanded-overlay) .app-sidebar .sidebar-foot
   height: 30px;
 }
 
+/* Colapsar realmente la cabecera (sobrescribiendo reglas !important de header) para aprovechar el espacio en scroll */
 .app-topbar.topbar-hidden {
-  height: 0;
-  min-height: 0;
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin: 0 !important;
   opacity: 0;
   transform: translateY(-100%);
-  border-bottom-color: transparent;
-  overflow: hidden;
+  border-bottom-width: 0 !important;
+  border-bottom-color: transparent !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
   pointer-events: none;
+}
+
+.app-topbar.topbar-hidden::after {
+  opacity: 0 !important;
+  display: none;
 }
 
 /* Botón flotante «Subir arriba» con anillo SVG de progreso */
@@ -4958,28 +4972,23 @@ body.sidebar-collapsed:not(.sidebar-expanded-overlay) .sidebar-footer .smart-sta
     display: none !important;
   }
 
-  /* Perfil de Uso Dinámico colapsable en móvil */
-  .usage-mode-mobile-bar {
-    display: flex;
-    align-items: center;
+  /* Adaptación móvil del selector de perfil y barra flotante de cambios */
+  .settings-profile-pill {
+    width: 100%;
     justify-content: space-between;
-    gap: 10px;
   }
 
-  #usage-mode-banner.is-collapsed-mobile {
+  .settings-dirty-bar {
+    bottom: calc(var(--bottom-nav-height) + 8px + var(--safe-bottom));
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
     padding: 10px 12px;
   }
 
-  #usage-mode-banner.is-collapsed-mobile .usage-mode-head,
-  #usage-mode-banner.is-collapsed-mobile .usage-mode-grid,
-  #usage-mode-banner.is-collapsed-mobile .usage-mode-context-bar {
-    display: none;
-  }
-
-  #usage-mode-banner:not(.is-collapsed-mobile) .usage-mode-mobile-bar {
-    margin-bottom: 12px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--border-subtle);
+  .dirty-bar-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 
   /* Conmutador Tabla/Tarjetas redundante oculto en móvil */

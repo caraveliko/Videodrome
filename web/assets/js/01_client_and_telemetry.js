@@ -542,6 +542,9 @@ async function refreshStorage() {
   if (typeof window.applyNasUiVisibility === 'function') {
     window.applyNasUiVisibility();
   }
+  if (typeof window.syncSettingsDiagnostics === 'function') {
+    window.syncSettingsDiagnostics();
+  }
 }
 
 window.isNasConfiguredOrActive = () => {

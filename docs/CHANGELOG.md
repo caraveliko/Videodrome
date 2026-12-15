@@ -3,6 +3,16 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/), y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+- **Barra superior en Filmoteca (`web`)**:
+  - Colapso real de altura, relleno y borde de `.app-topbar.topbar-hidden` para aprovechar todo el espacio vertical durante el scroll en las tarjetas.
+  - Ocultación automática restringida exclusivamente a la vista **Filmoteca** (`media-library`), manteniéndose estática en el resto de pestañas y con enfriamiento anti-rebote.
+- **Reformulación integral del menú de Opciones (`web`)**:
+  - **Fase 1 (Estructura)**: selector compacto de perfil rápido con modal (`#usage-mode-modal`), reagrupación de las 9 subpestañas en 5 secciones manteniendo compatibilidad con alias heredados y barra flotante inferior de cambios pendientes (`#settings-dirty-bar`) con contador y acción **Descartar**.
+  - **Fase 2 (Búsqueda y acordeones)**: acordeones colapsables de *Ajustes avanzados* por tarjeta/sección y búsqueda transversal con etiquetas de sección, apertura automática de bloques coincidentes y estado vacío.
+  - **Fase 3 (Pulido y diagnósticos)**: iconografía unificada con `pulse-icons.svg` (sin emojis en cabeceras ni botones de Opciones) y diagnósticos inline en vivo de espacio en disco (`#opt-storage-health`) y red/puertos eD2k, Kad y UPnP (`#opt-network-health`).
+
 ## [0.5.6] - 2026-12-12
 
 - **Plano de control completo y Cockpit TUI (`mule-cli`, `wiki`)**:

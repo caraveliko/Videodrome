@@ -17,8 +17,8 @@
 
   <script src="/session-config.js"></script>
   <link rel="stylesheet" href="/assets/base.css?v=3">
-  <link rel="stylesheet" href="/assets/theme.css?v=23">
-  <link rel="stylesheet" href="/assets/responsive_shell.css?v=4">
+  <link rel="stylesheet" href="/assets/theme.css?v=26">
+  <link rel="stylesheet" href="/assets/responsive_shell.css?v=6">
   <link rel="stylesheet" href="/assets/pulse-icons.css?v=1">
   <link rel="stylesheet" href="/assets/video_player.css?v=1">
 </head>
@@ -1379,10 +1379,16 @@
 
     <!-- VISTA: OPCIONES -->
     <section id="tab-settings" class="view-panel" data-opt-view="essential">
-      <!-- Cabecera Unificada con Buscador, Vista Esencial/Avanzada y Guardado -->
+      <input type="hidden" id="pref-usage-mode" value="mediaserver">
+      <!-- Cabecera Unificada con Perfil Rápido, Buscador y Vista Esencial/Avanzada -->
       <div class="settings-header-bar">
-        <div class="settings-header-status" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-          <span id="pref-unsaved-badge" class="badge badge-completing" style="display: none;">● Cambios sin guardar</span>
+        <div class="settings-header-status">
+          <button type="button" class="settings-profile-pill" id="btn-open-usage-mode-modal" onclick="openUsageModeModal()" title="Cambiar el perfil de uso rápido">
+            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-sliders"></use></svg>
+            <span class="settings-profile-pill-label">Perfil:</span>
+            <strong id="usage-mode-active-label">Servidor Jellyfin</strong>
+            <span class="settings-profile-pill-action">Cambiar</span>
+          </button>
           <span id="pref-saved-badge" class="badge badge-completed" style="display: none;">✓ Opciones guardadas</span>
           <span id="pref-docker-env-badge" class="badge" style="display: none; background: rgba(36, 150, 237, 0.16); color: #60a5fa; border: 1px solid rgba(36, 150, 237, 0.4);">🐳 Docker</span>
         </div>
@@ -1391,127 +1397,74 @@
           <div class="settings-search-wrap">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             <input type="text" id="opt-search-input" class="form-control" placeholder="Buscar ajuste (puerto, carpeta, subtítulos...)" oninput="filterOptionsBySearch(this.value)">
+            <button type="button" id="opt-search-clear" class="settings-search-clear" onclick="clearOptionsSearch()" aria-label="Limpiar búsqueda" title="Limpiar búsqueda">
+              <svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-close"></use></svg>
+            </button>
           </div>
-
-          <div class="opt-mode-segmented" id="opt-mode-toggle" role="group" aria-label="Nivel de detalle de opciones">
-            <button type="button" class="opt-mode-btn active" data-opt-mode="essential" onclick="setOptionsViewMode('essential')">Esencial</button>
-            <button type="button" class="opt-mode-btn" data-opt-mode="advanced" onclick="setOptionsViewMode('advanced')">Avanzado</button>
-          </div>
-
-          <button class="btn btn-primary btn-save-prefs" id="btn-save-preferences" onclick="savePreferences()" disabled aria-disabled="true" style="padding: 7px 18px; font-weight: 600; display: inline-flex; align-items: center; gap: 7px;">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
-            <span class="btn-save-prefs-label">Guardar Opciones</span>
-          </button>
         </div>
       </div>
 
-      <!-- Selector Global de Modo de Uso Dinámico -->
-      <div class="usage-mode-banner is-collapsed-mobile" id="usage-mode-banner">
-        <input type="hidden" id="pref-usage-mode" value="mediaserver">
-        <div class="usage-mode-mobile-bar">
-          <div class="usage-mode-mobile-copy">
-            <span class="usage-mode-eyebrow">PERFIL ACTIVO</span>
-            <strong id="usage-mode-active-label">Servidor Jellyfin</strong>
-          </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-usage-mode" onclick="toggleUsageModeBanner()">Cambiar</button>
-        </div>
-        <div class="usage-mode-head">
-          <div>
-            <div class="usage-mode-eyebrow">PERFIL DE USO DINÁMICO</div>
-            <div class="usage-mode-heading">Adapta las opciones a tu forma de ver contenido</div>
-          </div>
-          <div class="usage-player-pills" id="usage-player-pills">
-            <span class="usage-player-label">Reproductor libre:</span>
-            <button type="button" class="usage-player-pill active" id="usage-player-jellyfin" onclick="selectPlayerProfile('jellyfin', true)"><span class="usage-player-dot" style="background: #a855f7;"></span> Jellyfin</button>
-            <button type="button" class="usage-player-pill" id="usage-player-kodi" onclick="selectPlayerProfile('kodi', true)"><span class="usage-player-dot" style="background: #38bdf8;"></span> Kodi</button>
-            <button type="button" class="usage-player-pill" id="usage-player-local" onclick="selectPlayerProfile('local', true)"><svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg> Local / DLNA</button>
-          </div>
-        </div>
-        <div class="usage-mode-grid">
-          <button type="button" class="usage-mode-card" id="usage-card-direct" onclick="selectUsageMode('direct', true)">
-            <span class="usage-mode-icon is-direct" aria-hidden="true">
-              <svg class="usage-mode-svg" width="38" height="38"><use href="/assets/section-emblems.svg?v=1#mode-direct"></use></svg>
-            </span>
-            <div>
-              <div class="usage-mode-title">Descarga Directa</div>
-              <div class="usage-mode-sub">P2P clásico: baja archivos tal cual a tu carpeta, sin Mediateca ni .nfo.</div>
-            </div>
-          </button>
-          <button type="button" class="usage-mode-card" id="usage-card-kodi" onclick="selectUsageMode('kodi', true)">
-            <span class="usage-mode-icon is-kodi" aria-hidden="true">
-              <svg class="usage-mode-svg" width="38" height="38"><use href="/assets/section-emblems.svg?v=1#mode-kodi"></use></svg>
-            </span>
-            <div>
-              <div class="usage-mode-title">Kodi / Local / DLNA</div>
-              <div class="usage-mode-sub">Carpetas limpias, .nfo + carátulas opcionales y subtítulos para Kodi, VLC, mpv o MiniDLNA.</div>
-            </div>
-          </button>
-          <button type="button" class="usage-mode-card active" id="usage-card-mediaserver" onclick="selectUsageMode('mediaserver', true)">
-            <span class="usage-mode-icon is-jellyfin" aria-hidden="true">
-              <svg class="usage-mode-svg" width="38" height="38"><use href="/assets/section-emblems.svg?v=1#mode-jellyfin"></use></svg>
-            </span>
-            <div>
-              <div class="usage-mode-title">Servidor Jellyfin</div>
-              <div class="usage-mode-sub">Experiencia tipo Netflix 100 % libre: etiquetas TMDB, Auto-Grabber y recorte en streaming.</div>
-            </div>
-          </button>
-          <button type="button" class="usage-mode-card" id="usage-card-server247" onclick="selectUsageMode('server247', true)">
-            <span class="usage-mode-icon is-server247" aria-hidden="true">
-              <svg class="usage-mode-svg" width="38" height="38"><use href="/assets/section-emblems.svg?v=1#mode-server247"></use></svg>
-            </span>
-            <div>
-              <div class="usage-mode-title">Servidor 24/7 / NAS + Arr</div>
-              <div class="usage-mode-sub">Panel completo: protección NFS, autoactualización, *Arr, MCP y cuotas.</div>
-            </div>
-          </button>
-        </div>
-        <div class="usage-mode-context-bar" id="usage-mode-context-bar">
-          <span id="usage-mode-summary-text">Mostrando opciones de Servidor Multimedia (Jellyfin) y automatización de Filmoteca.</span>
-        </div>
-      </div>
-
-      <!-- Espacio de trabajo en 2 columnas: Menú Lateral + Área de Contenido -->
+      <!-- Espacio de trabajo en 2 columnas: Menú Lateral (5 secciones) + Área de Contenido -->
       <div class="settings-workspace">
         <aside class="settings-sidebar" id="options-nav-cluster">
-          <div class="settings-nav-group-title">Uso diario</div>
-          <button type="button" class="settings-nav-btn active" id="btn-opt-folders" onclick="switchOptionsTab('opt-folders')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg><span>Almacenamiento y Bibliotecas</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-connection" onclick="switchOptionsTab('opt-connection')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg><span>Velocidad y Conexiones</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-servarr" onclick="switchOptionsTab('opt-servarr')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-cinema"></use></svg><span>Cine, Series y Subtítulos</span></button>
-
-          <div class="settings-nav-group-title">Red y privacidad</div>
-          <button type="button" class="settings-nav-btn" id="btn-opt-network" onclick="switchOptionsTab('opt-network')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg><span>Redes P2P (eD2k / Kad)</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-security" onclick="switchOptionsTab('opt-security')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-sliders"></use></svg><span>Privacidad y Acceso</span></button>
-
-          <div class="settings-nav-group-title">Sistema y avanzado</div>
-          <button type="button" class="settings-nav-btn" id="btn-opt-notifications" onclick="switchOptionsTab('opt-notifications')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bell"></use></svg><span>Notificaciones</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-integration" onclick="switchOptionsTab('opt-integration')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg><span>Integraciones (Arr / Media)</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-mcp" onclick="switchOptionsTab('opt-mcp')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-terminal"></use></svg><span>Agentes IA (MCP)</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-updates" onclick="switchOptionsTab('opt-updates')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-update"></use></svg><span>Actualizaciones</span></button>
+          <div class="settings-nav-group-title">Configuración</div>
+          <button type="button" class="settings-nav-btn active" id="btn-opt-group-general" onclick="switchOptionsTab('general')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg><span>General y Almacenamiento</span></button>
+          <button type="button" class="settings-nav-btn" id="btn-opt-group-network" onclick="switchOptionsTab('network')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg><span>Red y Velocidad</span></button>
+          <button type="button" class="settings-nav-btn" id="btn-opt-group-media" onclick="switchOptionsTab('media')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-cinema"></use></svg><span>Filmoteca y Automatización</span></button>
+          <button type="button" class="settings-nav-btn" id="btn-opt-group-integrations" onclick="switchOptionsTab('integrations')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg><span>Integraciones y Notificaciones</span></button>
+          <button type="button" class="settings-nav-btn" id="btn-opt-group-system" onclick="switchOptionsTab('system')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-sliders"></use></svg><span>Seguridad y Sistema</span></button>
         </aside>
 
         <div class="settings-content-area">
+          <!-- Resumen y estado vacío para búsqueda transversal -->
+          <div id="opt-search-status" class="opt-search-status" role="status" aria-live="polite">
+            <span id="opt-search-status-text"></span>
+            <button type="button" class="btn btn-sm" onclick="clearOptionsSearch()">Limpiar</button>
+          </div>
+          <div id="opt-search-empty" class="opt-search-empty">
+            <div class="opt-search-empty-title">Sin coincidencias en Opciones</div>
+            <div class="opt-search-empty-sub">Prueba con otro término como «puerto», «carpeta», «subtítulos» o «proxy».</div>
+            <button type="button" class="btn btn-sm btn-primary" onclick="clearOptionsSearch()">Limpiar búsqueda</button>
+          </div>
+
           <!-- CONTENEDOR 1: 📁 ALMACENAMIENTO Y BIBLIOTECAS -->
-          <div id="opt-folders" class="opt-subpanel" style="display: block;">
+          <div id="opt-folders" class="opt-subpanel" data-settings-group="general" style="display: block;">
             <div id="docker-folders-notice" style="display: none; margin-bottom: 12px; padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(36, 150, 237, 0.4); background: rgba(36, 150, 237, 0.10); font-size: 0.8rem; color: #dbeafe; line-height: 1.45;">
               🐳 <strong>Entorno Docker detectado:</strong> las rutas mostradas son rutas <strong>internas del contenedor</strong> (<code>/config</code>, <code>/data/downloads</code>, <code>/data/media</code>). Para apuntar a otros discos o carpetas del servidor, edita los volúmenes en <code>docker-compose.yml</code>.
             </div>
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>📥</span> <span>Carpetas de Descarga</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-downloads"></use></svg> <span>Carpetas de Descarga</span></h4>
+              </div>
+              <div id="opt-storage-health" class="opt-diag-strip">
+                <div class="opt-diag-head">
+                  <span class="opt-diag-label">
+                    <svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-database"></use></svg>
+                    <span id="opt-storage-health-text">Consultando espacio en disco…</span>
+                  </span>
+                  <span id="opt-storage-health-pct" class="opt-diag-pct">--</span>
+                </div>
+                <div class="opt-diag-bar">
+                  <div id="opt-storage-health-fill" class="opt-diag-bar-fill is-ok" style="width: 0%;"></div>
+                </div>
               </div>
               <div class="opt-row-stack">
                 <div class="opt-row-title">Carpeta de descargas completadas</div>
-                <div style="display: flex; gap: 8px; align-items: center;">
+                <div class="opt-path-row">
                   <input type="text" class="form-control opt-path-input" id="pref-download-dir" placeholder="Ej. /home/usuario/Descargas o D:\Descargas" style="flex: 1;">
-                  <button type="button" class="btn btn-sm" onclick="openFolderBrowser('pref-download-dir', 'Carpeta de descargas completadas')" title="Abrir explorador de carpetas" aria-label="Examinar carpeta de descargas" style="padding: 7px 11px; flex-shrink: 0;">📂</button>
+                  <button type="button" class="btn btn-sm opt-folder-pick-btn" onclick="openFolderBrowser('pref-download-dir', 'Carpeta de descargas completadas')" title="Abrir explorador de carpetas" aria-label="Examinar carpeta de descargas">
+                    <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg>
+                  </button>
                 </div>
                 <div class="opt-row-desc">Destino donde se guardan los archivos terminados y verificados.</div>
               </div>
               <div class="opt-row-stack">
                 <div class="opt-row-title">Carpeta de archivos temporales</div>
-                <div style="display: flex; gap: 8px; align-items: center;">
+                <div class="opt-path-row">
                   <input type="text" class="form-control opt-path-input" id="pref-temp-dir" placeholder="Ej. /home/usuario/.mule/temp" style="flex: 1;">
-                  <button type="button" class="btn btn-sm" onclick="openFolderBrowser('pref-temp-dir', 'Carpeta de archivos temporales')" title="Abrir explorador de carpetas" aria-label="Examinar carpeta temporal" style="padding: 7px 11px; flex-shrink: 0;">📂</button>
+                  <button type="button" class="btn btn-sm opt-folder-pick-btn" onclick="openFolderBrowser('pref-temp-dir', 'Carpeta de archivos temporales')" title="Abrir explorador de carpetas" aria-label="Examinar carpeta temporal">
+                    <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg>
+                  </button>
                 </div>
                 <div class="opt-row-desc">Almacena las descargas en curso (.part). Recomendado en un SSD rápido.</div>
               </div>
@@ -1602,10 +1555,10 @@
           </div>
 
           <!-- CONTENEDOR 2: ⚡ VELOCIDAD Y CONEXIONES -->
-          <div id="opt-connection" class="opt-subpanel" style="display: none;">
+          <div id="opt-connection" class="opt-subpanel" data-settings-group="network" style="display: none;">
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🧠</span> <span>Asistente y Perfiles Inteligentes de Velocidad</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg> <span>Asistente y Perfiles Inteligentes de Velocidad</span></h4>
                 <span id="smart-profile-active-badge" class="badge badge-dl" style="display: none; font-size: 0.72rem;">Perfil aplicado</span>
               </div>
               <div class="bw-scanner-box">
@@ -1640,7 +1593,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>📶</span> <span>Límites de Velocidad</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pulse"></use></svg> <span>Límites de Velocidad</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -1727,7 +1680,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>👥</span> <span>Cola de Descargas y Capacidad</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-sliders"></use></svg> <span>Cola de Descargas y Capacidad</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -1794,10 +1747,21 @@
           </div>
 
           <!-- CONTENEDOR 3: 🌐 REDES P2P (eD2K / KAD) -->
-          <div id="opt-network" class="opt-subpanel" style="display: none;">
+          <div id="opt-network" class="opt-subpanel" data-settings-group="network" style="display: none;">
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🔌</span> <span>Puertos y Conectividad</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg> <span>Puertos y Conectividad</span></h4>
+              </div>
+              <div id="opt-network-health" class="opt-diag-strip opt-diag-strip--network">
+                <div class="opt-diag-pills">
+                  <span id="opt-net-pill-ed2k" class="opt-diag-pill is-muted">eD2k: Desconectado</span>
+                  <span id="opt-net-pill-kad" class="opt-diag-pill is-muted">Kad: Desconectado</span>
+                  <span id="opt-net-pill-upnp" class="opt-diag-pill is-muted">UPnP: Consultando…</span>
+                </div>
+                <button type="button" class="btn btn-sm opt-diag-recheck-btn" id="btn-opt-net-recheck" onclick="refreshSettingsNetworkHealth(true)" title="Comprobar estado de puertos y UPnP">
+                  <svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-refresh"></use></svg>
+                  <span>Comprobar</span>
+                </button>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -1842,7 +1806,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🖥️</span> <span>Servidores eD2k</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-proto-ed2k"></use></svg> <span>Servidores eD2k</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -1888,10 +1852,10 @@
           </div>
 
           <!-- CONTENEDOR 4: 🎬 CINE, SERIES Y SUBTÍTULOS -->
-          <div id="opt-servarr" class="opt-subpanel" style="display: none;">
+          <div id="opt-servarr" class="opt-subpanel" data-settings-group="media" style="display: none;">
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>📺</span> <span>Modo de Descarga y Compatibilidad Media Center</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-tv"></use></svg> <span>Modo de Descarga y Compatibilidad Media Center</span></h4>
               </div>
               <input type="hidden" id="pref-organize-enabled" value="true">
               <div class="storage-mode-grid">
@@ -1953,7 +1917,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🤖</span> <span>Automatización de Filmoteca</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg> <span>Automatización de Filmoteca</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -1977,7 +1941,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>✨</span> <span>Mejora de Calidad y Duplicados</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-cinema"></use></svg> <span>Mejora de Calidad y Duplicados</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -2024,7 +1988,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>💬</span> <span>Subtítulos Automáticos (OpenSubtitles)</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-search"></use></svg> <span>Subtítulos Automáticos (OpenSubtitles)</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -2054,10 +2018,10 @@
           </div>
 
           <!-- CONTENEDOR 5: 🛡️ PRIVACIDAD Y ACCESO -->
-          <div id="opt-security" class="opt-subpanel" style="display: none;">
+          <div id="opt-security" class="opt-subpanel" data-settings-group="system" style="display: none;">
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🔑</span> <span>Contraseña de Acceso (Red Local)</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-sliders"></use></svg> <span>Contraseña de Acceso (Red Local)</span></h4>
                 <span id="webui-pass-status-badge" style="font-size: 0.72rem; padding: 3px 8px; border-radius: 12px; background: rgba(148, 163, 184, 0.14); color: var(--text-muted); border: 1px solid var(--border);">Sin contraseña</span>
               </div>
               <div class="opt-row-stack">
@@ -2072,7 +2036,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🔒</span> <span>Cifrado y Privacidad P2P</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg> <span>Cifrado y Privacidad P2P</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -2127,7 +2091,7 @@
 
             <div class="opt-card opt-advanced-only">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🩺</span> <span>Integridad de Archivos e Historial</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-database"></use></svg> <span>Integridad de Archivos e Historial</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -2178,7 +2142,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>📦</span> <span>Copia de Seguridad y Migración</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg> <span>Copia de Seguridad y Migración</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -2196,10 +2160,10 @@
           </div>
 
           <!-- CONTENEDOR 6: 🔌 INTEGRACIONES & API EXTERNA -->
-          <div id="opt-integration" class="opt-subpanel" style="display: none;">
+          <div id="opt-integration" class="opt-subpanel" data-settings-group="integrations" style="display: none;">
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🎬</span> <span>Reproductor de Vídeo Nativo (Hardware / Software)</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-play"></use></svg> <span>Reproductor de Vídeo Nativo (Hardware / Software)</span></h4>
                 <span class="badge" id="player-hw-status-badge" style="font-size: 0.72rem;">Detectando…</span>
               </div>
               <div class="opt-row">
@@ -2311,7 +2275,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🍿</span> <span>Reproductor Multimedia e Identidad</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-tv"></use></svg> <span>Reproductor Multimedia e Identidad</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -2345,7 +2309,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>⚡</span> <span>Puente Transmission RPC (Sonarr / Radarr / Prowlarr)</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg> <span>Puente Transmission RPC (Sonarr / Radarr / Prowlarr)</span></h4>
                 <span class="badge badge-completed">● Activo en puerto 4660</span>
               </div>
               <p style="font-size: 0.8rem; color: var(--text-muted); line-height: 1.4; margin-bottom: 12px;">
@@ -2389,11 +2353,11 @@
           </div>
 
           <!-- CONTENEDOR 7: 🤖 PROTOCOLO MCP & AGENTES IA -->
-          <div id="opt-mcp" class="opt-subpanel" style="display: none;">
+          <div id="opt-mcp" class="opt-subpanel" data-settings-group="integrations" style="display: none;">
             <div class="opt-card">
               <div class="opt-card-header">
                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                  <h4 class="opt-card-title"><span>🤖</span> <span>Model Context Protocol (MCP)</span></h4>
+                  <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-terminal"></use></svg> <span>Model Context Protocol (MCP)</span></h4>
                   <span id="mcp-status-pill" class="badge badge-completed">● Activo (mule-mcp)</span>
                   <span id="mcp-profile-badge" class="badge" style="background: rgba(94, 106, 210, 0.22); color: #a5b4fc; border: 1px solid rgba(94, 106, 210, 0.35);">Perfil: Safe</span>
                 </div>
@@ -2426,7 +2390,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header" style="flex-wrap: wrap;">
-                <h4 class="opt-card-title"><span>🔌</span> <span>Integración Rápida con Clientes</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg> <span>Integración Rápida con Clientes</span></h4>
                 <div class="filter-group" id="mcp-client-tabs" style="margin-bottom: 0;">
                   <button class="filter-btn active" id="mcp-tab-claude" onclick="switchMcpClientSnippet('claude')" style="padding: 3px 8px; font-size: 0.72rem;">Claude Desktop</button>
                   <button class="filter-btn" id="mcp-tab-cursor" onclick="switchMcpClientSnippet('cursor')" style="padding: 3px 8px; font-size: 0.72rem;">Cursor</button>
@@ -2446,7 +2410,7 @@
 
             <div class="opt-card opt-advanced-only">
               <div class="opt-card-header" style="flex-wrap: wrap;">
-                <h4 class="opt-card-title"><span>🛠️</span> <span>Catálogo de Capacidades MCP</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-sliders"></use></svg> <span>Catálogo de Capacidades MCP</span></h4>
                 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                   <span class="badge" style="background: rgba(255,255,255,0.06); color: #fff;" id="mcp-count-total">Total: 92</span>
                   <span class="badge" style="background: rgba(34, 197, 94, 0.15); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3);" id="mcp-count-read">37 Lectura</span>
@@ -2470,11 +2434,11 @@
           </div>
 
           <!-- CONTENEDOR 8: 🔄 ACTUALIZACIONES DEL SISTEMA -->
-          <div id="opt-updates" class="opt-subpanel" style="display: none;">
+          <div id="opt-updates" class="opt-subpanel" data-settings-group="system" style="display: none;">
             <div class="opt-card">
               <div class="opt-card-header" style="flex-wrap: wrap;">
                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                  <h4 class="opt-card-title"><span>🚀</span> <span>Actualizaciones de Videodrome</span></h4>
+                  <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-update"></use></svg> <span>Actualizaciones de Videodrome</span></h4>
                   <span id="update-status-pill" class="badge" style="background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.4);">● En espera</span>
                   <span id="update-current-ver-badge" class="badge" style="background: rgba(255,255,255,0.06); color: #fff;">Versión: detectando...</span>
                 </div>
@@ -2530,11 +2494,11 @@
           </div>
 
           <!-- CONTENEDOR 9: 🔔 NOTIFICACIONES Y CANALES PUSH -->
-          <div id="opt-notifications" class="opt-subpanel" style="display: none;">
+          <div id="opt-notifications" class="opt-subpanel" data-settings-group="integrations" style="display: none;">
             <div class="opt-card">
               <div class="opt-card-header" style="flex-wrap: wrap;">
                 <div>
-                  <h4 class="opt-card-title"><span>🔔</span> <span>Centro de Notificaciones y Alertas</span></h4>
+                  <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bell"></use></svg> <span>Centro de Notificaciones y Alertas</span></h4>
                   <div id="notif-hero-summary" style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">Avisos en la WebUI, navegador o móvil (Telegram, ntfy, Discord, Webhook).</div>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -2575,7 +2539,7 @@
 
             <div class="opt-card">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>🎯</span> <span>Eventos que generan aviso</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pulse"></use></svg> <span>Eventos que generan aviso</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info"><div class="opt-row-title">Descarga completada (eD2k y BitTorrent)</div></div>
@@ -2619,7 +2583,7 @@
 
             <div class="opt-card opt-advanced-only">
               <div class="opt-card-header">
-                <h4 class="opt-card-title"><span>📱</span> <span>Canales Externos y Horario Silencioso</span></h4>
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bell"></use></svg> <span>Canales Externos y Horario Silencioso</span></h4>
               </div>
               <div class="opt-row">
                 <div class="opt-row-info">
@@ -2651,7 +2615,7 @@
               <!-- Telegram -->
               <div class="opt-card" style="margin-bottom: 0;">
                 <div class="opt-card-header">
-                  <h4 class="opt-card-title"><span>✈️</span> <span>Telegram Bot</span></h4>
+                  <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg> <span>Telegram Bot</span></h4>
                   <input type="checkbox" class="opt-switch" id="notif-tg-enabled">
                 </div>
                 <div class="form-group">
@@ -2666,16 +2630,16 @@
                   <label for="notif-tg-chat-id">Chat ID (@userinfobot)</label>
                   <input type="text" class="form-control" id="notif-tg-chat-id" placeholder="Ej. 123456789 o -100...">
                 </div>
-                <div style="margin-top: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <span id="notif-tg-status" style="font-size: 0.73rem; color: var(--text-muted);">Sin pruebas recientes</span>
-                  <button type="button" class="btn btn-sm" onclick="testNotificationChannel('telegram', this)">🧪 Probar</button>
+                <div class="opt-test-row">
+                  <span id="notif-tg-status" class="opt-test-status">Sin pruebas recientes</span>
+                  <button type="button" class="btn btn-sm opt-test-btn" onclick="testNotificationChannel('telegram', this)"><svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pulse"></use></svg><span>Probar</span></button>
                 </div>
               </div>
 
               <!-- ntfy -->
               <div class="opt-card" style="margin-bottom: 0;">
                 <div class="opt-card-header">
-                  <h4 class="opt-card-title"><span>📲</span> <span>ntfy Push</span></h4>
+                  <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg> <span>ntfy Push</span></h4>
                   <input type="checkbox" class="opt-switch" id="notif-ntfy-enabled">
                 </div>
                 <div class="form-group">
@@ -2690,16 +2654,16 @@
                     <button type="button" class="btn btn-sm" id="btn-notif-ntfy-clear" onclick="clearNotificationSecret('ntfy')" style="padding: 2px 7px; font-size: 0.7rem;">Borrar</button>
                   </div>
                 </div>
-                <div style="margin-top: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <span id="notif-ntfy-status" style="font-size: 0.73rem; color: var(--text-muted);">Sin pruebas recientes</span>
-                  <button type="button" class="btn btn-sm" onclick="testNotificationChannel('ntfy', this)">🧪 Probar</button>
+                <div class="opt-test-row">
+                  <span id="notif-ntfy-status" class="opt-test-status">Sin pruebas recientes</span>
+                  <button type="button" class="btn btn-sm opt-test-btn" onclick="testNotificationChannel('ntfy', this)"><svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pulse"></use></svg><span>Probar</span></button>
                 </div>
               </div>
 
               <!-- Discord -->
               <div class="opt-card" style="margin-bottom: 0;">
                 <div class="opt-card-header">
-                  <h4 class="opt-card-title"><span>💬</span> <span>Discord Webhook</span></h4>
+                  <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg> <span>Discord Webhook</span></h4>
                   <input type="checkbox" class="opt-switch" id="notif-discord-enabled">
                 </div>
                 <div class="form-group">
@@ -2710,16 +2674,16 @@
                     <button type="button" class="btn btn-sm" id="btn-notif-discord-clear" onclick="clearNotificationSecret('discord')" style="padding: 2px 7px; font-size: 0.7rem;">Borrar</button>
                   </div>
                 </div>
-                <div style="margin-top: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <span id="notif-discord-status" style="font-size: 0.73rem; color: var(--text-muted);">Sin pruebas recientes</span>
-                  <button type="button" class="btn btn-sm" onclick="testNotificationChannel('discord', this)">🧪 Probar</button>
+                <div class="opt-test-row">
+                  <span id="notif-discord-status" class="opt-test-status">Sin pruebas recientes</span>
+                  <button type="button" class="btn btn-sm opt-test-btn" onclick="testNotificationChannel('discord', this)"><svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pulse"></use></svg><span>Probar</span></button>
                 </div>
               </div>
 
               <!-- Webhook genérico -->
               <div class="opt-card opt-advanced-only" style="margin-bottom: 0;">
                 <div class="opt-card-header">
-                  <h4 class="opt-card-title"><span>🪝</span> <span>Webhook JSON Genérico</span></h4>
+                  <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg> <span>Webhook JSON Genérico</span></h4>
                   <input type="checkbox" class="opt-switch" id="notif-webhook-enabled">
                 </div>
                 <div class="form-group">
@@ -2734,18 +2698,29 @@
                     <button type="button" class="btn btn-sm" id="btn-notif-webhook-clear" onclick="clearNotificationSecret('webhook')" style="padding: 2px 7px; font-size: 0.7rem;">Borrar</button>
                   </div>
                 </div>
-                <div style="margin-top: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <span id="notif-webhook-status" style="font-size: 0.73rem; color: var(--text-muted);">Sin pruebas recientes</span>
-                  <button type="button" class="btn btn-sm" onclick="testNotificationChannel('webhook', this)">🧪 Probar</button>
+                <div class="opt-test-row">
+                  <span id="notif-webhook-status" class="opt-test-status">Sin pruebas recientes</span>
+                  <button type="button" class="btn btn-sm opt-test-btn" onclick="testNotificationChannel('webhook', this)"><svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pulse"></use></svg><span>Probar</span></button>
                 </div>
               </div>
             </div>
           </div>
 
-          <div class="opt-essential-footer-hint">
-            <span>Mostrando los ajustes esenciales más habituales.</span>
-            <button type="button" class="btn btn-sm" onclick="setOptionsViewMode('advanced')">Mostrar todos los parámetros avanzados ➔</button>
-          </div>
+        </div>
+      </div>
+
+      <!-- Barra flotante inferior de cambios pendientes -->
+      <div id="settings-dirty-bar" class="settings-dirty-bar" role="status" aria-live="polite">
+        <div class="dirty-bar-info">
+          <span class="dirty-bar-dot" aria-hidden="true"></span>
+          <span id="pref-unsaved-badge" class="dirty-bar-text">Cambios sin guardar</span>
+        </div>
+        <div class="dirty-bar-actions">
+          <button type="button" class="btn btn-sm" id="btn-discard-preferences" onclick="discardPreferences()" disabled aria-disabled="true">Descartar</button>
+          <button type="button" class="btn btn-primary btn-save-prefs" id="btn-save-preferences" onclick="savePreferences()" disabled aria-disabled="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+            <span class="btn-save-prefs-label">Guardar cambios</span>
+          </button>
         </div>
       </div>
     </section>
@@ -3011,6 +2986,74 @@
         <svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg>
         <span>Pegar enlace eD2k o Magnet</span>
       </button>
+    </div>
+  </div>
+
+  <!-- MODAL: PERFIL DE USO RÁPIDO EN OPCIONES -->
+  <div class="modal-overlay" id="usage-mode-modal" onclick="if(event.target===this) closeUsageModeModal()">
+    <div class="modal usage-mode-modal-dialog">
+      <div class="usage-mode-modal-head">
+        <div>
+          <div class="usage-mode-eyebrow">PERFIL DE USO DINÁMICO</div>
+          <h3 style="margin: 2px 0 4px;">Perfil de uso rápido</h3>
+          <div style="font-size: 0.78rem; color: var(--text-muted);">Adapta las opciones y los valores recomendados a tu forma de ver contenido.</div>
+        </div>
+        <button type="button" class="btn btn-sm" onclick="closeUsageModeModal()" aria-label="Cerrar selector de perfil">
+          <svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-close"></use></svg>
+        </button>
+      </div>
+      <div class="usage-mode-head">
+        <div class="usage-player-pills" id="usage-player-pills">
+          <span class="usage-player-label">Reproductor libre:</span>
+          <button type="button" class="usage-player-pill active" id="usage-player-jellyfin" onclick="selectPlayerProfile('jellyfin', true)"><span class="usage-player-dot" style="background: #a855f7;"></span> Jellyfin</button>
+          <button type="button" class="usage-player-pill" id="usage-player-kodi" onclick="selectPlayerProfile('kodi', true)"><span class="usage-player-dot" style="background: #38bdf8;"></span> Kodi</button>
+          <button type="button" class="usage-player-pill" id="usage-player-local" onclick="selectPlayerProfile('local', true)"><svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg> Local / DLNA</button>
+        </div>
+      </div>
+      <div class="usage-mode-grid">
+        <button type="button" class="usage-mode-card" id="usage-card-direct" onclick="selectUsageMode('direct', true)">
+          <span class="usage-mode-icon is-direct" aria-hidden="true">
+            <svg class="usage-mode-svg" width="38" height="38"><use href="/assets/section-emblems.svg?v=1#mode-direct"></use></svg>
+          </span>
+          <div>
+            <div class="usage-mode-title">Descarga Directa</div>
+            <div class="usage-mode-sub">P2P clásico: baja archivos tal cual a tu carpeta, sin Mediateca ni .nfo.</div>
+          </div>
+        </button>
+        <button type="button" class="usage-mode-card" id="usage-card-kodi" onclick="selectUsageMode('kodi', true)">
+          <span class="usage-mode-icon is-kodi" aria-hidden="true">
+            <svg class="usage-mode-svg" width="38" height="38"><use href="/assets/section-emblems.svg?v=1#mode-kodi"></use></svg>
+          </span>
+          <div>
+            <div class="usage-mode-title">Kodi / Local / DLNA</div>
+            <div class="usage-mode-sub">Carpetas limpias, .nfo + carátulas opcionales y subtítulos para Kodi, VLC, mpv o MiniDLNA.</div>
+          </div>
+        </button>
+        <button type="button" class="usage-mode-card active" id="usage-card-mediaserver" onclick="selectUsageMode('mediaserver', true)">
+          <span class="usage-mode-icon is-jellyfin" aria-hidden="true">
+            <svg class="usage-mode-svg" width="38" height="38"><use href="/assets/section-emblems.svg?v=1#mode-jellyfin"></use></svg>
+          </span>
+          <div>
+            <div class="usage-mode-title">Servidor Jellyfin</div>
+            <div class="usage-mode-sub">Experiencia tipo Netflix 100 % libre: etiquetas TMDB, Auto-Grabber y recorte en streaming.</div>
+          </div>
+        </button>
+        <button type="button" class="usage-mode-card" id="usage-card-server247" onclick="selectUsageMode('server247', true)">
+          <span class="usage-mode-icon is-server247" aria-hidden="true">
+            <svg class="usage-mode-svg" width="38" height="38"><use href="/assets/section-emblems.svg?v=1#mode-server247"></use></svg>
+          </span>
+          <div>
+            <div class="usage-mode-title">Servidor 24/7 / NAS + Arr</div>
+            <div class="usage-mode-sub">Panel completo: protección NFS, autoactualización, *Arr, MCP y cuotas.</div>
+          </div>
+        </button>
+      </div>
+      <div class="usage-mode-context-bar" id="usage-mode-context-bar">
+        <span id="usage-mode-summary-text">Mostrando opciones de Servidor Multimedia (Jellyfin) y automatización de Filmoteca.</span>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" onclick="closeUsageModeModal()">Listo</button>
+      </div>
     </div>
   </div>
 
@@ -4425,16 +4468,16 @@
     </div>
   </div>
 
-  <script src="/assets/js/01_client_and_telemetry.js?v=2"></script>
+  <script src="/assets/js/01_client_and_telemetry.js?v=3"></script>
   <script src="/assets/js/02_downloads_and_bandwidth.js?v=2"></script>
   <script src="/assets/js/03_inspector_servers_kad.js?v=3"></script>
   <script src="/assets/js/04_actions_and_onboarding.js?v=3"></script>
-  <script src="/assets/js/05_local_guide_and_settings.js?v=4"></script>
+  <script src="/assets/js/05_local_guide_and_settings.js?v=7"></script>
   <script src="/assets/js/06_updates_notifications_scheduler.js?v=2"></script>
   <script src="/assets/js/07_media_core.js?v=8"></script>
   <script src="/assets/js/08_media_servarr_and_subtitles.js?v=3"></script>
   <script src="/assets/js/09_spotlight_and_mcp.js?v=3"></script>
-  <script src="/assets/js/11_shell_and_ux.js?v=2"></script>
+  <script src="/assets/js/11_shell_and_ux.js?v=4"></script>
   <script src="/assets/js/12_video_player_core.js?v=1"></script>
   <script src="/assets/js/13_video_player_ui.js?v=1"></script>
   <script src="/assets/js/14_system_control.js?v=1"></script>
