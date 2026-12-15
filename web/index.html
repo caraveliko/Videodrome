@@ -17,7 +17,7 @@
 
   <script src="/session-config.js"></script>
   <link rel="stylesheet" href="/assets/base.css?v=3">
-  <link rel="stylesheet" href="/assets/theme.css?v=26">
+  <link rel="stylesheet" href="/assets/theme.css?v=28">
   <link rel="stylesheet" href="/assets/responsive_shell.css?v=6">
   <link rel="stylesheet" href="/assets/pulse-icons.css?v=1">
   <link rel="stylesheet" href="/assets/video_player.css?v=1">
@@ -1408,14 +1408,71 @@
       <div class="settings-workspace">
         <aside class="settings-sidebar" id="options-nav-cluster">
           <div class="settings-nav-group-title">Configuración</div>
-          <button type="button" class="settings-nav-btn active" id="btn-opt-group-general" onclick="switchOptionsTab('general')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg><span>General y Almacenamiento</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-group-network" onclick="switchOptionsTab('network')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg><span>Red y Velocidad</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-group-media" onclick="switchOptionsTab('media')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-cinema"></use></svg><span>Filmoteca y Automatización</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-group-integrations" onclick="switchOptionsTab('integrations')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg><span>Integraciones y Notificaciones</span></button>
-          <button type="button" class="settings-nav-btn" id="btn-opt-group-system" onclick="switchOptionsTab('system')"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-sliders"></use></svg><span>Seguridad y Sistema</span></button>
+          <button type="button" class="settings-nav-btn active" id="btn-opt-group-general" onclick="switchOptionsTab('general')">
+            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg>
+            <span class="settings-nav-copy">
+              <span class="settings-nav-title">General y Almacenamiento</span>
+              <small class="settings-nav-sub">Carpetas, NAS y perfil</small>
+            </span>
+            <span class="settings-nav-indicators">
+              <span class="settings-nav-dirty-dot" aria-hidden="true" title="Cambios sin guardar en esta sección"></span>
+            </span>
+          </button>
+          <button type="button" class="settings-nav-btn" id="btn-opt-group-network" onclick="switchOptionsTab('network')">
+            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-network"></use></svg>
+            <span class="settings-nav-copy">
+              <span class="settings-nav-title">Red y Velocidad</span>
+              <small class="settings-nav-sub">Puertos, UPnP y límites</small>
+            </span>
+            <span class="settings-nav-indicators">
+              <span id="nav-dot-network" class="settings-nav-status-dot is-muted" aria-hidden="true" title="Estado de red P2P"></span>
+              <span class="settings-nav-dirty-dot" aria-hidden="true" title="Cambios sin guardar en esta sección"></span>
+            </span>
+          </button>
+          <button type="button" class="settings-nav-btn" id="btn-opt-group-media" onclick="switchOptionsTab('media')">
+            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-cinema"></use></svg>
+            <span class="settings-nav-copy">
+              <span class="settings-nav-title">Filmoteca y Automatización</span>
+              <small class="settings-nav-sub">TMDB, subtítulos y calidad</small>
+            </span>
+            <span class="settings-nav-indicators">
+              <span class="settings-nav-dirty-dot" aria-hidden="true" title="Cambios sin guardar en esta sección"></span>
+            </span>
+          </button>
+          <button type="button" class="settings-nav-btn" id="btn-opt-group-integrations" onclick="switchOptionsTab('integrations')">
+            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg>
+            <span class="settings-nav-copy">
+              <span class="settings-nav-title">Integraciones y Notificaciones</span>
+              <small class="settings-nav-sub">Arr, MCP y alertas</small>
+            </span>
+            <span class="settings-nav-indicators">
+              <span class="settings-nav-dirty-dot" aria-hidden="true" title="Cambios sin guardar en esta sección"></span>
+            </span>
+          </button>
+          <button type="button" class="settings-nav-btn" id="btn-opt-group-system" onclick="switchOptionsTab('system')">
+            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-sliders"></use></svg>
+            <span class="settings-nav-copy">
+              <span class="settings-nav-title">Seguridad y Sistema</span>
+              <small class="settings-nav-sub">Acceso, copias y versiones</small>
+            </span>
+            <span class="settings-nav-indicators">
+              <span class="settings-nav-dirty-dot" aria-hidden="true" title="Cambios sin guardar en esta sección"></span>
+            </span>
+          </button>
         </aside>
 
         <div class="settings-content-area">
+          <!-- Cabecera contextual de la sección activa -->
+          <div id="opt-section-hero" class="opt-section-hero" data-section-group="general">
+            <span class="opt-section-hero-ico" aria-hidden="true">
+              <svg class="pc-ico pc-ico--md"><use id="opt-section-hero-ico-use" href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg>
+            </span>
+            <div class="opt-section-hero-copy">
+              <h3 id="opt-section-hero-title">General y Almacenamiento</h3>
+              <p id="opt-section-hero-sub">Carpetas de descarga, mediateca, montaje NAS y perfil rápido.</p>
+            </div>
+          </div>
+
           <!-- Resumen y estado vacío para búsqueda transversal -->
           <div id="opt-search-status" class="opt-search-status" role="status" aria-live="polite">
             <span id="opt-search-status-text"></span>
@@ -4472,7 +4529,7 @@
   <script src="/assets/js/02_downloads_and_bandwidth.js?v=2"></script>
   <script src="/assets/js/03_inspector_servers_kad.js?v=3"></script>
   <script src="/assets/js/04_actions_and_onboarding.js?v=3"></script>
-  <script src="/assets/js/05_local_guide_and_settings.js?v=7"></script>
+  <script src="/assets/js/05_local_guide_and_settings.js?v=9"></script>
   <script src="/assets/js/06_updates_notifications_scheduler.js?v=2"></script>
   <script src="/assets/js/07_media_core.js?v=8"></script>
   <script src="/assets/js/08_media_servarr_and_subtitles.js?v=3"></script>

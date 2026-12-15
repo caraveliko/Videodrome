@@ -12,6 +12,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
   - **Fase 1 (Estructura)**: selector compacto de perfil rápido con modal (`#usage-mode-modal`), reagrupación de las 9 subpestañas en 5 secciones manteniendo compatibilidad con alias heredados y barra flotante inferior de cambios pendientes (`#settings-dirty-bar`) con contador y acción **Descartar**.
   - **Fase 2 (Búsqueda y acordeones)**: acordeones colapsables de *Ajustes avanzados* por tarjeta/sección y búsqueda transversal con etiquetas de sección, apertura automática de bloques coincidentes y estado vacío.
   - **Fase 3 (Pulido y diagnósticos)**: iconografía unificada con `pulse-icons.svg` (sin emojis en cabeceras ni botones de Opciones) y diagnósticos inline en vivo de espacio en disco (`#opt-storage-health`) y red/puertos eD2k, Kad y UPnP (`#opt-network-health`).
+  - **Acabado visual y perfiles de velocidad**: cabecera contextual con acentos cromáticos por sección (`#opt-section-hero`), menú lateral enriquecido con subtítulos e indicadores vivos de red y cambios pendientes, cápsulas de icono, unidades integradas en campos numéricos, marcado de fila modificada, paridad en modo claro (`daylight`) y rediseño en cuadrícula 2×2 de los Perfiles Inteligentes de Velocidad.
 
 ## [0.5.6] - 2026-12-12
 

@@ -917,6 +917,107 @@ const OPTIONS_GROUP_MAP = {
   'opt-updates': 'system',
 };
 
+// Metadatos de cabecera contextual por sección en Opciones
+const OPTIONS_SECTION_META = {
+  general: {
+    title: 'General y Almacenamiento',
+    sub: 'Carpetas de descarga, mediateca, montaje NAS y perfil rápido.',
+    icon: 'pc-folder',
+  },
+  network: {
+    title: 'Red y Velocidad',
+    sub: 'Puertos TCP/UDP, UPnP, límites de ancho de banda y conexiones.',
+    icon: 'pc-network',
+  },
+  media: {
+    title: 'Filmoteca y Automatización',
+    sub: 'TMDB, Auto-Grabber, calidad preferida, reproductores y subtítulos.',
+    icon: 'pc-cinema',
+  },
+  integrations: {
+    title: 'Integraciones y Notificaciones',
+    sub: 'Puente *Arr, protocolo MCP para agentes IA y canales de aviso.',
+    icon: 'pc-link',
+  },
+  system: {
+    title: 'Seguridad y Sistema',
+    sub: 'Acceso remoto, cifrado P2P, copias de seguridad y actualizaciones.',
+    icon: 'pc-sliders',
+  },
+};
+
+// Unidades mostradas dentro de los campos numéricos de Opciones
+const OPT_INPUT_UNITS = {
+  'pref-cap-down': 'KB/s',
+  'pref-cap-up': 'KB/s',
+  'pref-idle-upload-cap': 'KB/s',
+  'pref-streaming-upload-cap': 'KB/s',
+  'pref-smart-slot-target': 'KB/s',
+  'pref-min-upload': 'KB/s',
+  'pref-quota-eco-upload': 'KB/s',
+  'pref-daily-quota': 'GB',
+  'notif-cfg-disk-gb': 'GB',
+  'pref-ed2k-port': 'TCP',
+  'pref-kad-port': 'UDP',
+  'pref-max-conn-min': '/min',
+  'pref-identity-rotation': 'h',
+  'pref-retention-days': 'días',
+};
+
+/**
+ * Sincroniza la cabecera contextual y el acento cromático de la sección activa.
+ */
+function syncSectionHero(group) {
+  const meta = OPTIONS_SECTION_META[group] || OPTIONS_SECTION_META.general;
+  const settingsEl = document.getElementById('tab-settings');
+  if (settingsEl) {
+    settingsEl.dataset.activeOptGroup = group;
+  }
+  const heroEl = document.getElementById('opt-section-hero');
+  if (heroEl) {
+    heroEl.dataset.sectionGroup = group;
+  }
+  const titleEl = document.getElementById('opt-section-hero-title');
+  if (titleEl) titleEl.textContent = meta.title;
+  const subEl = document.getElementById('opt-section-hero-sub');
+  if (subEl) subEl.textContent = meta.sub;
+  const icoUse = document.getElementById('opt-section-hero-ico-use');
+  if (icoUse) icoUse.setAttribute('href', `/assets/pulse-icons.svg?v=1#${meta.icon}`);
+}
+
+/**
+ * Aplica cápsulas de icono en tarjetas e insignias de unidad en campos numéricos.
+ */
+function initSettingsVisualPolish() {
+  const settingsEl = document.getElementById('tab-settings');
+  if (!settingsEl || settingsEl.dataset.visualPolishReady === 'true') return;
+  settingsEl.dataset.visualPolishReady = 'true';
+
+  settingsEl.querySelectorAll('.opt-card-title').forEach((titleEl) => {
+    const firstSvg = titleEl.querySelector(':scope > svg.pc-ico');
+    if (!firstSvg || titleEl.querySelector('.opt-card-ico-box')) return;
+    const box = document.createElement('span');
+    box.className = 'opt-card-ico-box';
+    box.setAttribute('aria-hidden', 'true');
+    titleEl.insertBefore(box, firstSvg);
+    box.appendChild(firstSvg);
+  });
+
+  Object.entries(OPT_INPUT_UNITS).forEach(([id, unit]) => {
+    const input = document.getElementById(id);
+    if (!input || input.closest('.opt-unit-wrap')) return;
+    const wrap = document.createElement('span');
+    wrap.className = 'opt-unit-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const tag = document.createElement('span');
+    tag.className = 'opt-unit-tag';
+    tag.setAttribute('aria-hidden', 'true');
+    tag.textContent = unit;
+    wrap.appendChild(tag);
+  });
+}
+
 // Etiquetas legibles para cada una de las 5 secciones de Opciones
 const OPTIONS_GROUP_LABELS = {
   general: 'General y Almacenamiento',
@@ -985,11 +1086,18 @@ function switchOptionsTab(tabId) {
   document.querySelectorAll('#tab-settings .opt-subpanel').forEach((panel) => {
     const matchesGroup = panel.dataset.settingsGroup === group;
     const isHiddenByUsage = panel.dataset.usageHidden === 'true';
-    panel.style.display = (matchesGroup && !isHiddenByUsage) ? 'block' : 'none';
+    const shouldShow = matchesGroup && !isHiddenByUsage;
+    panel.style.display = shouldShow ? 'block' : 'none';
+    if (shouldShow) {
+      panel.classList.remove('is-entering');
+      void panel.offsetWidth;
+      panel.classList.add('is-entering');
+    }
   });
   document.querySelectorAll('#options-nav-cluster .settings-nav-btn, #options-nav-cluster .filter-btn').forEach(b => b.classList.remove('active'));
   const btn = document.getElementById('btn-opt-group-' + group);
   if (btn) btn.classList.add('active');
+  syncSectionHero(group);
   if (group === 'integrations' && typeof loadNotificationConfig === 'function') {
     loadNotificationConfig();
   }
@@ -1194,6 +1302,12 @@ const dirtyPreferenceFields = new Set();
 function setPreferencesDirtyState(isDirty) {
   if (!isDirty) {
     dirtyPreferenceFields.clear();
+    document.querySelectorAll('#tab-settings .is-field-dirty').forEach((el) => {
+      el.classList.remove('is-field-dirty');
+    });
+    document.querySelectorAll('#options-nav-cluster .settings-nav-btn.has-dirty').forEach((btn) => {
+      btn.classList.remove('has-dirty');
+    });
   }
   const bar = document.getElementById('settings-dirty-bar');
   const unsaved = document.getElementById('pref-unsaved-badge');
@@ -1228,7 +1342,18 @@ function setPreferencesDirtyState(isDirty) {
 
 function markPreferencesDirty(fieldKey) {
   if (fieldKey) {
-    dirtyPreferenceFields.add(String(fieldKey));
+    const key = String(fieldKey);
+    dirtyPreferenceFields.add(key);
+    const fieldEl = document.getElementById(key);
+    if (fieldEl) {
+      const row = fieldEl.closest('.opt-row, .opt-row-stack, .form-group');
+      if (row) row.classList.add('is-field-dirty');
+      const panel = fieldEl.closest('.opt-subpanel[data-settings-group]');
+      const group = panel?.dataset?.settingsGroup;
+      if (group) {
+        document.getElementById('btn-opt-group-' + group)?.classList.add('has-dirty');
+      }
+    }
   }
   setPreferencesDirtyState(true);
 }
@@ -1257,7 +1382,9 @@ async function discardPreferences() {
 window.discardPreferences = discardPreferences;
 
 (function initOptionsEnhancements() {
+  initSettingsVisualPolish();
   initAdvancedOptionAccordions();
+  syncSectionHero(activeOptionsGroup || 'general');
   try {
     const savedMode = localStorage.getItem('pulsecore_opt_view_mode');
     setOptionsViewMode(savedMode === 'advanced' ? 'advanced' : 'essential');
@@ -1694,6 +1821,16 @@ async function refreshSettingsNetworkHealth(forceFetch = false) {
     console.debug('[Videodrome] upnp.status no disponible:', err);
   } finally {
     if (forceFetch && recheckBtn) recheckBtn.disabled = false;
+  }
+
+  // Sincronizar el indicador de estado en el menú lateral de Opciones
+  const navDot = document.getElementById('nav-dot-network');
+  if (navDot) {
+    const hasWarn = ed2kPill.classList.contains('is-warn') ||
+      kadPill.classList.contains('is-warn') ||
+      upnpPill.classList.contains('is-warn');
+    const hasOk = ed2kPill.classList.contains('is-ok') || kadPill.classList.contains('is-ok');
+    navDot.className = 'settings-nav-status-dot ' + (hasWarn ? 'is-warn' : (hasOk ? 'is-ok' : 'is-muted'));
   }
 }
 window.refreshSettingsNetworkHealth = refreshSettingsNetworkHealth;
@@ -2146,7 +2283,7 @@ function buildSmartSpeedProfiles(ctx) {
   return [
     {
       id: 'eco',
-      icon: '🌱',
+      icon: 'pc-turtle',
       title: 'Eco · 24/7 Silencioso',
       tag: isLowRam ? 'Ideal RPi / NAS' : 'Bajo consumo',
       desc: 'Prioriza estabilidad térmica, disco/NAS y navegación sin saturación.',
@@ -2166,7 +2303,7 @@ function buildSmartSpeedProfiles(ctx) {
     },
     {
       id: 'balanced',
-      icon: '⚖️',
+      icon: 'pc-sliders',
       title: 'Equilibrado Inteligente',
       tag: 'Recomendado',
       desc: 'Máxima bajada con USS/LEDBAT++ controlando la latencia de subida.',
@@ -2186,7 +2323,7 @@ function buildSmartSpeedProfiles(ctx) {
     },
     {
       id: 'streaming',
-      icon: '🎬',
+      icon: 'pc-tv',
       title: 'Prioridad Streaming',
       tag: 'Latencia cero',
       desc: 'Recorta la subida automáticamente al reproducir en Jellyfin o Kodi.',
@@ -2206,7 +2343,7 @@ function buildSmartSpeedProfiles(ctx) {
     },
     {
       id: 'turbo',
-      icon: '🚀',
+      icon: 'pc-bolt',
       title: 'Turbo Fibra · Enjambre',
       tag: 'Máximo caudal',
       desc: 'Exprime toda la línea para descargas grandes y compartición agresiva.',
@@ -2227,6 +2364,13 @@ function buildSmartSpeedProfiles(ctx) {
   ];
 }
 
+// Etiquetas en español para el perfil de memoria de los perfiles inteligentes
+const SMART_RAM_LABELS = {
+  low: 'RAM baja',
+  balanced: 'RAM media',
+  high: 'RAM alta',
+};
+
 function renderSmartSpeedProfiles() {
   const grid = document.getElementById('smart-profile-grid');
   if (!grid) return;
@@ -2237,18 +2381,24 @@ function renderSmartSpeedProfiles() {
     const isActive = selectedSmartProfileId === p.id;
     const dlText = p.dlLimitKbs === 0 ? 'Ilimitada' : `${(p.dlLimitKbs / 1024).toFixed(1)} MB/s`;
     const ulText = `${(p.ulLimitKbs / 1024).toFixed(1)} MB/s`;
+    const ramLabel = SMART_RAM_LABELS[p.ramProfile] || 'RAM media';
     return `
-      <button type="button" class="smart-profile-card ${isActive ? 'active' : ''}" onclick="applySmartSpeedProfile('${p.id}')">
+      <button type="button" class="smart-profile-card ${isActive ? 'active' : ''}" data-profile="${p.id}" onclick="applySmartSpeedProfile('${p.id}')">
         <div class="smart-profile-head">
-          <span class="smart-profile-title">${p.icon} ${p.title}</span>
+          <span class="smart-profile-title-wrap">
+            <span class="smart-profile-ico-box" data-profile="${p.id}" aria-hidden="true">
+              <svg class="pc-ico pc-ico--xs"><use href="/assets/pulse-icons.svg?v=1#${p.icon}"></use></svg>
+            </span>
+            <span class="smart-profile-title">${p.title}</span>
+          </span>
           <span class="smart-profile-tag">${p.tag}</span>
         </div>
         <div class="smart-profile-desc">${p.desc}</div>
         <div class="smart-profile-specs">
-          <span>⬇ ${dlText}</span>
-          <span>⬆ ${ulText}</span>
-          <span>🔌 ${p.maxGlobal} conns</span>
-          <span>🧠 RAM: ${p.ramProfile}</span>
+          <span class="smart-spec-chip"><span class="smart-spec-down" aria-hidden="true">↓</span> ${dlText}</span>
+          <span class="smart-spec-chip"><span class="smart-spec-up" aria-hidden="true">↑</span> ${ulText}</span>
+          <span class="smart-spec-chip">${p.maxGlobal} conex.</span>
+          <span class="smart-spec-chip">${ramLabel}</span>
         </div>
       </button>
     `;
