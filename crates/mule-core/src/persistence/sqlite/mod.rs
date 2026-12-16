@@ -601,6 +601,16 @@ impl Database {
         shares::add_share_uploaded_bytes(&mut self.conn, file_hash, delta)
     }
 
+    /// Establece de forma idempotente el total subido persistido al máximo
+    /// entre el valor existente y `total`.
+    pub fn set_share_uploaded_bytes_max(
+        &mut self,
+        file_hash: &str,
+        total: u64,
+    ) -> Result<(), CoreError> {
+        shares::set_share_uploaded_bytes_max(&mut self.conn, file_hash, total)
+    }
+
     /// Persiste en una única transacción SQLite los totales acumulados de
     /// descarga/subida y los deltas por archivo compartido (evita N transacciones
     /// individuales por pulso en `statsTick`).

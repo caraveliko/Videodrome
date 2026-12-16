@@ -216,6 +216,22 @@ pub fn add_share_uploaded_bytes(
     Ok(())
 }
 
+/// Establece de forma idempotente el total subido persistido al máximo entre el
+/// valor almacenado y `total` (evita duplicar bytes al re-importar `known.met`).
+pub fn set_share_uploaded_bytes_max(
+    conn: &mut Connection,
+    file_hash: &str,
+    total: u64,
+) -> Result<(), CoreError> {
+    conn.execute(
+        "INSERT INTO share_upload_stats (file_hash, uploaded_bytes) VALUES (?1, ?2)
+         ON CONFLICT(file_hash) DO UPDATE SET
+            uploaded_bytes = MAX(uploaded_bytes, excluded.uploaded_bytes)",
+        params![file_hash.to_lowercase(), total.min(i64::MAX as u64) as i64],
+    )?;
+    Ok(())
+}
+
 /// Totales subidos persistidos por hash de archivo (claves en minúsculas).
 pub fn list_share_uploaded_bytes(
     conn: &Connection,
@@ -231,4 +247,23 @@ pub fn list_share_uploaded_bytes(
         map.insert(hash.to_lowercase(), bytes.max(0) as u64);
     }
     Ok(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::persistence::sqlite::Database;
+
+    #[test]
+    fn set_share_uploaded_bytes_max_is_idempotent() {
+        let mut db = Database::open_in_memory().unwrap();
+        db.set_share_uploaded_bytes_max("ABCD1234", 5_000).unwrap();
+        db.set_share_uploaded_bytes_max("abcd1234", 5_000).unwrap();
+        db.set_share_uploaded_bytes_max("abcd1234", 3_000).unwrap();
+        let totals = db.list_share_uploaded_bytes().unwrap();
+        assert_eq!(totals.get("abcd1234").copied(), Some(5_000));
+
+        db.set_share_uploaded_bytes_max("abcd1234", 9_000).unwrap();
+        let totals = db.list_share_uploaded_bytes().unwrap();
+        assert_eq!(totals.get("abcd1234").copied(), Some(9_000));
+    }
 }

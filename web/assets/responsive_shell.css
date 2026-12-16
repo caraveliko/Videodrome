@@ -60,9 +60,10 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 6px 14px 6px;
-  border-bottom: 1px solid var(--border-subtle);
-  min-height: 84px;
+  padding: 8px 6px 12px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  min-height: 80px;
+  overflow: visible;
 }
 
 .sidebar-brand-row .brand-section {
@@ -72,16 +73,22 @@ html, body {
   min-width: 0;
   padding-right: 0 !important;
   border-right: none !important;
+  overflow: visible;
 }
 
 .app-sidebar .brand-mark-wrap {
-  width: 72px;
-  height: 72px;
+  width: 68px;
+  height: 70px;
+}
+
+.app-sidebar .brand-stage-plate {
+  width: 54px;
+  height: 42px;
 }
 
 .app-sidebar .brand-mark-img {
-  width: 64px;
-  height: 64px;
+  width: 54px;
+  height: 70px;
 }
 
 nav.sidebar-nav-scroll {
@@ -512,14 +519,20 @@ body.sidebar-collapsed:not(.sidebar-expanded-overlay) .app-sidebar .sidebar-bran
 }
 
 body.sidebar-collapsed:not(.sidebar-expanded-overlay) .app-sidebar .brand-mark-wrap {
-  width: 48px;
-  height: 48px;
+  width: 56px;
+  height: 62px;
   margin: 0 auto;
 }
 
+body.sidebar-collapsed:not(.sidebar-expanded-overlay) .app-sidebar .brand-stage-plate {
+  width: 46px;
+  height: 36px;
+  border-radius: 11px;
+}
+
 body.sidebar-collapsed:not(.sidebar-expanded-overlay) .app-sidebar .brand-mark-img {
-  width: 42px;
-  height: 42px;
+  width: 46px;
+  height: 62px;
 }
 
 body.sidebar-collapsed:not(.sidebar-expanded-overlay) .app-sidebar .brand-wordmark,
@@ -2693,14 +2706,20 @@ body.sidebar-collapsed:not(.sidebar-expanded-overlay) .telemetry-sheet {
   }
 
   body:not(.sidebar-expanded-overlay) .app-sidebar .brand-mark-wrap {
-    width: 48px;
-    height: 48px;
+    width: 56px;
+    height: 62px;
     margin: 0 auto;
   }
 
+  body:not(.sidebar-expanded-overlay) .app-sidebar .brand-stage-plate {
+    width: 46px;
+    height: 36px;
+    border-radius: 11px;
+  }
+
   body:not(.sidebar-expanded-overlay) .app-sidebar .brand-mark-img {
-    width: 42px;
-    height: 42px;
+    width: 46px;
+    height: 62px;
   }
 
   body:not(.sidebar-expanded-overlay) .app-sidebar .brand-wordmark,

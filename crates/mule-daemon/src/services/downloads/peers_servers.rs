@@ -170,6 +170,17 @@ pub fn add_share_uploaded_bytes(
         .map_err(db_err("adding share uploaded bytes"))
 }
 
+/// Establece de forma idempotente el total subido persistido del archivo
+/// compartido al máximo entre el valor guardado y `total`.
+pub fn set_share_uploaded_bytes_max(
+    db: &mut Database,
+    file_hash: &str,
+    total: u64,
+) -> Result<(), DaemonError> {
+    db.set_share_uploaded_bytes_max(file_hash, total)
+        .map_err(db_err("setting share uploaded bytes max"))
+}
+
 /// Totales subidos persistidos por hash de archivo (claves en minúsculas).
 pub fn list_share_uploaded_bytes(
     db: &Database,

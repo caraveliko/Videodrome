@@ -144,7 +144,7 @@ pub async fn import_known_met(
                 dl.add_shared_file(&sf)?;
             }
             if rec.transferred_bytes > 0 {
-                dl.add_share_uploaded_bytes(&hash_hex, rec.transferred_bytes)?;
+                dl.set_share_uploaded_bytes_max(&hash_hex, rec.transferred_bytes)?;
             }
             report.enriched += 1;
             continue;
@@ -168,7 +168,7 @@ pub async fn import_known_met(
             let _ = dl.store_part_hashes_by_hash(&hash_hex, &parts);
         }
         if rec.transferred_bytes > 0 {
-            dl.add_share_uploaded_bytes(&hash_hex, rec.transferred_bytes)?;
+            dl.set_share_uploaded_bytes_max(&hash_hex, rec.transferred_bytes)?;
         }
         report.imported += 1;
         tracing::info!("[KNOWNMET] imported {} ({}) as {hash_hex}", file_name, size);

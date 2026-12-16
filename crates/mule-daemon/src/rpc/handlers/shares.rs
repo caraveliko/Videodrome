@@ -1,10 +1,93 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Laurent Geynet "Loulach"
 
+use std::sync::atomic::Ordering;
+
+use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::error::JsonRpcError;
 use crate::state::AppState;
+
+/// Ratio P2P mínimo considerado saludable en la red (subido >= descargado).
+const P2P_RATIO_HEALTHY_MIN: f64 = 1.0;
+
+/// Ratio P2P mínimo de advertencia antes de marcar nivel bajo.
+const P2P_RATIO_WARN_MIN: f64 = 0.5;
+
+/// Umbral de subida de eMule por debajo del cual se aplica el límite anti-leech (20 KiB/s).
+const EMULE_UD_RATIO_THRESHOLD_BPS: u64 = 20 * 1024;
+
+/// Resumen autoritativo del ratio P2P y de biblioteca devuelto por `shares.list`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct P2pRatioSummary {
+    pub p2p_ratio: Option<f64>,
+    pub library_ratio: f64,
+    pub uploaded_bytes: u64,
+    pub downloaded_bytes: u64,
+    pub library_uploaded_bytes: u64,
+    pub library_size_bytes: u64,
+    pub health: &'static str,
+    pub ud_ratio_limit_active: bool,
+    pub upload_cap_bps: u64,
+    pub effective_download_cap_bps: u64,
+}
+
+/// Calcula el resumen de ratio P2P a partir de los totales acumulados y compartidos.
+pub fn compute_p2p_ratio_summary(
+    shared_files: &[mule_core::model::SharedFile],
+    lifetime_uploaded_bytes: u64,
+    lifetime_downloaded_bytes: u64,
+    upload_cap_bps: u64,
+    effective_download_cap_bps: u64,
+) -> P2pRatioSummary {
+    let mut library_uploaded_bytes = 0u64;
+    let mut library_size_bytes = 0u64;
+    for f in shared_files {
+        library_uploaded_bytes = library_uploaded_bytes.saturating_add(f.uploaded_bytes);
+        library_size_bytes = library_size_bytes.saturating_add(f.file_size);
+    }
+
+    let library_ratio = if library_size_bytes > 0 {
+        library_uploaded_bytes as f64 / library_size_bytes as f64
+    } else {
+        0.0
+    };
+
+    let uploaded_bytes = lifetime_uploaded_bytes.max(library_uploaded_bytes);
+    let downloaded_bytes = lifetime_downloaded_bytes;
+    let p2p_ratio = if downloaded_bytes > 0 {
+        Some(uploaded_bytes as f64 / downloaded_bytes as f64)
+    } else {
+        None
+    };
+
+    let effective_ratio = p2p_ratio.unwrap_or(library_ratio);
+    let health = if effective_ratio >= P2P_RATIO_HEALTHY_MIN {
+        "healthy"
+    } else if effective_ratio >= P2P_RATIO_WARN_MIN {
+        "warning"
+    } else {
+        "low"
+    };
+
+    let ud_ratio_limit_active =
+        upload_cap_bps > 0 && upload_cap_bps < EMULE_UD_RATIO_THRESHOLD_BPS;
+
+    P2pRatioSummary {
+        p2p_ratio,
+        library_ratio,
+        uploaded_bytes,
+        downloaded_bytes,
+        library_uploaded_bytes,
+        library_size_bytes,
+        health,
+        ud_ratio_limit_active,
+        upload_cap_bps,
+        effective_download_cap_bps,
+    }
+}
 
 /// Notificación `shares.changed` — los clientes vuelven a consultar `shares.list` (incluida
 /// la insignia de la barra lateral) tras cada mutación, incluidas las iniciadas fuera
@@ -33,7 +116,24 @@ pub async fn handle_shares_list(state: &AppState) -> Result<Value, JsonRpcError>
         f.upload_rate_bps = rates.get(&key).copied().unwrap_or(0);
         f.uploaded_bytes = totals.get(&key).copied().unwrap_or(0);
     }
-    Ok(json!({ "sharedFiles": list }))
+
+    let limiters = state.network_policy.rate_limiters();
+    let upload_cap_bps = limiters.upload_bucket.rate_per_sec();
+    let effective_download_cap_bps = limiters.download_bucket.rate_per_sec();
+    let lifetime_ul = state.lifetime_uploaded_bytes.load(Ordering::SeqCst);
+    let lifetime_dl = state.lifetime_downloaded_bytes.load(Ordering::SeqCst);
+    let p2p_ratio = compute_p2p_ratio_summary(
+        &list,
+        lifetime_ul,
+        lifetime_dl,
+        upload_cap_bps,
+        effective_download_cap_bps,
+    );
+
+    Ok(json!({
+        "sharedFiles": list,
+        "p2pRatio": p2p_ratio,
+    }))
 }
 
 pub async fn handle_shares_add(
@@ -190,6 +290,14 @@ pub async fn handle_shares_import_known_met(
     )
     .await?;
     if report.imported + report.enriched > 0 {
+        let totals = {
+            let dl = state.downloads.lock().await;
+            dl.list_share_uploaded_bytes().unwrap_or_default()
+        };
+        state
+            .inbound_listener
+            .upload_manager()
+            .set_file_upload_totals(totals);
         emit_shares_changed(state);
     }
     Ok(crate::rpc::handlers::json_value(&report))
@@ -507,4 +615,47 @@ pub async fn handle_credits_import_clients_met(
         .await
         .import_clients_met(std::path::Path::new(met_path))?;
     Ok(crate::rpc::handlers::json_value(&report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mule_core::model::SharedFile;
+
+    #[test]
+    fn compute_p2p_ratio_healthy_and_ud_limit() {
+        let mut sf = SharedFile::new("hash1", "pelicula.mkv", 2_000, "/tmp/pelicula.mkv");
+        sf.uploaded_bytes = 3_000;
+        let summary = compute_p2p_ratio_summary(&[sf], 4_000, 2_000, 10 * 1024, 40 * 1024);
+        assert_eq!(summary.p2p_ratio, Some(2.0));
+        assert!((summary.library_ratio - 1.5).abs() < f64::EPSILON);
+        assert_eq!(summary.health, "healthy");
+        assert!(summary.ud_ratio_limit_active);
+    }
+
+    #[test]
+    fn compute_p2p_ratio_warning_and_low_tiers() {
+        let mut sf = SharedFile::new("hash2", "serie.mkv", 2_000, "/tmp/serie.mkv");
+        sf.uploaded_bytes = 1_200;
+
+        let warn = compute_p2p_ratio_summary(&[sf.clone()], 1_200, 2_000, 25 * 1024, 0);
+        assert_eq!(warn.health, "warning");
+        assert!(!warn.ud_ratio_limit_active);
+
+        sf.uploaded_bytes = 400;
+        let low = compute_p2p_ratio_summary(&[sf], 400, 2_000, 0, 0);
+        assert_eq!(low.health, "low");
+        assert!(!low.ud_ratio_limit_active);
+    }
+
+    #[test]
+    fn compute_p2p_ratio_falls_back_to_library_when_no_downloads() {
+        let mut sf = SharedFile::new("hash3", "doc.mkv", 1_000, "/tmp/doc.mkv");
+        sf.uploaded_bytes = 1_270;
+        let summary = compute_p2p_ratio_summary(&[sf], 0, 0, 0, 0);
+        assert_eq!(summary.p2p_ratio, None);
+        assert_eq!(summary.uploaded_bytes, 1_270);
+        assert!((summary.library_ratio - 1.27).abs() < 1e-6);
+        assert_eq!(summary.health, "healthy");
+    }
 }

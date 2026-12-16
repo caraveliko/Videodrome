@@ -418,7 +418,7 @@ async function triggerScanDisk() {
   const origHtml = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span>⏳</span> <span>Escaneando...</span>'; }
 
-  startMediaOperation('Escaneando carpetas locales...', 'Buscando archivos de vídeo en /Peliculas y /Series del disco/NAS...', '📁');
+  startMediaOperation('Escaneando carpetas locales...', 'Buscando archivos de vídeo en /Peliculas y /Series del almacenamiento...', '📁');
   updateMediaOperation(35, 'Analizando nombres de ficheros e identificando temporadas y capítulos...');
 
   try {
@@ -798,7 +798,7 @@ async function executeMediaDeletion() {
     updateProgress(35, cancelDownloads ? 'Cancelando descargas activas y colas asociadas...' : 'Verificando enjambres...', 'Descargas');
     await new Promise(r => setTimeout(r, 250));
 
-    updateProgress(65, deleteFiles ? 'Eliminando registros y borrando archivos de vídeo del disco/NAS...' : 'Eliminando registros de episodios y biblioteca SQLite...', 'Base de datos');
+    updateProgress(65, deleteFiles ? 'Eliminando registros y borrando archivos de vídeo del almacenamiento...' : 'Eliminando registros de episodios y biblioteca SQLite...', 'Base de datos');
 
     const res = await client.call('media.delete', {
       id,

@@ -61,9 +61,9 @@ const AST_CATEGORY_INTROS = {
     icon: '⚙️',
     title: 'Sistema, Seguridad e Integraciones',
     color: '#c084fc',
-    desc: 'Protege tus discos con el filtro <b>Solo Vídeo</b> y Guardián NAS, configura alertas push, gestiona copias <code>.zip</code> o conecta asistentes vía MCP.',
+    desc: 'Protege tus discos con el filtro <b>Solo Vídeo</b> y el Guardián de Almacenamiento, configura alertas push, gestiona copias <code>.zip</code> o conecta asistentes vía MCP.',
     actions: [
-      { icon: '🛡️', title: 'Solo Vídeo y NAS', sub: 'Filtro y discos de red', prompt: 'tutorial:solovideo' },
+      { icon: '🛡️', title: 'Solo Vídeo y Almacenamiento', sub: 'Filtro y discos de red', prompt: 'tutorial:solovideo' },
       { icon: '🔒', title: 'Privacidad e IPFilter', sub: 'Loopback y Kill Switch', prompt: 'tutorial:seguridad' },
       { icon: '🔔', title: 'Notificaciones', sub: 'Telegram, Discord, ntfy', prompt: 'tutorial:notificaciones' },
       { icon: '🤖', title: 'IA y MCP', sub: 'Integrar mule-mcp', prompt: 'tutorial:mcp' }
@@ -380,7 +380,7 @@ async function handleAutonomousAssistantTurn(query) {
         <div style="font-weight: 700; color: #38bdf8; margin-bottom: 6px;">🧹 Limpieza de Cola de Descargas</div>
         <div>
           Se han retirado las descargas completadas de la lista para mantener la interfaz limpia.
-          Tus archivos permanecen intactos en la carpeta de destino o NAS.
+          Tus archivos permanecen intactos en la carpeta de destino o almacenamiento.
         </div>
       `;
     }
@@ -529,14 +529,14 @@ async function handleAutonomousAssistantTurn(query) {
     const body = ensureAssistantMessageBubble();
     if (body) {
       body.innerHTML = `
-        <div style="font-weight: 700; color: #34d399; margin-bottom: 6px;">🛡️ Política «Solo Vídeo» y Guardián NAS/NFS</div>
+        <div style="font-weight: 700; color: #34d399; margin-bottom: 6px;">🛡️ Política «Solo Vídeo» y Guardián de Almacenamiento</div>
         <ul style="margin: 6px 0 8px 16px; padding: 0;">
           <li><b>Solo Vídeo fijo en compilación:</b> bloquea ejecutables, comprimidos y dobles extensiones engañosas (<code>pelicula.exe.mkv</code>) tanto por nombre como inspeccionando en memoria la cabecera binaria real de la parte 0.</li>
-          <li><b>Guardián NAS / NFS:</b> antes de mover archivos a un montaje de red, comprueba que el NAS siga montado y accesible para no llenar por accidente el disco local o la tarjeta SD de una Raspberry Pi.</li>
+          <li><b>Guardián de Almacenamiento / NFS:</b> antes de mover archivos a un montaje de red, comprueba que el almacenamiento siga montado y accesible para no llenar por accidente el disco local o la tarjeta SD de una Raspberry Pi.</li>
           <li><b>Anti-SSRF y Kill Switch:</b> aísla tu red local frente a peticiones maliciosas.</li>
         </ul>
         <div style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px;">
-          <button class="btn btn-sm btn-primary" onclick="toggleTelemetrySheet(undefined, 'storage')" style="font-size: 0.74rem;">💾 Ver Estado de Discos / NAS</button>
+          <button class="btn btn-sm btn-primary" onclick="toggleTelemetrySheet(undefined, 'storage')" style="font-size: 0.74rem;">💾 Ver Estado de Almacenamiento</button>
           <button class="btn btn-sm" onclick="nickiGoTo('tab-settings', 'opt-folders')" style="font-size: 0.74rem;">⚙️ Ver Carpetas</button>
         </div>
       `;
@@ -701,7 +701,7 @@ async function handleAutonomousAssistantTurn(query) {
         <button class="btn btn-sm" onclick="sendQuickPrompt('tutorial:links')" style="text-align: left; font-size: 0.75rem;">📥 <b>Cómo descargar:</b> Enlaces eD2k, magnets y buscador</button>
         <button class="btn btn-sm" onclick="sendQuickPrompt('tutorial:router')" style="text-align: left; font-size: 0.75rem;">🌐 <b>Puertos y HighID:</b> Guía del router y UPnP automático</button>
         <button class="btn btn-sm" onclick="sendQuickPrompt('tutorial:espanol')" style="text-align: left; font-size: 0.75rem;">🇪🇸 <b>Idioma es-ES:</b> Filtro estricto para Castellano de España</button>
-        <button class="btn btn-sm" onclick="sendQuickPrompt('tutorial:solovideo')" style="text-align: left; font-size: 0.75rem;">🛡️ <b>Solo Vídeo y Guardián NAS:</b> Protección de descargas y discos</button>
+        <button class="btn btn-sm" onclick="sendQuickPrompt('tutorial:solovideo')" style="text-align: left; font-size: 0.75rem;">🛡️ <b>Solo Vídeo y Almacenamiento:</b> Protección de descargas y discos</button>
         <button class="btn btn-sm" onclick="sendQuickPrompt('tutorial:notificaciones')" style="text-align: left; font-size: 0.75rem;">🔔 <b>Notificaciones Push:</b> Telegram, Discord, Gotify y ntfy</button>
         <button class="btn btn-sm" onclick="sendQuickPrompt('tutorial:updates')" style="text-align: left; font-size: 0.75rem;">🚀 <b>Actualizaciones y Backup:</b> Rollback O(1) y copias .zip</button>
         <button class="btn btn-sm" onclick="sendQuickPrompt('estado general')" style="text-align: left; font-size: 0.75rem;">📊 <b>Diagnóstico en vivo:</b> Estado de redes y transferencias</button>
@@ -887,7 +887,7 @@ const btnRefreshNasModal = document.getElementById('btn-refresh-nas-modal');
 if (btnRefreshNasModal) {
   btnRefreshNasModal.onclick = async () => {
     btnRefreshNasModal.disabled = true;
-    btnRefreshNasModal.textContent = '⏳ Leyendo NAS...';
+    btnRefreshNasModal.textContent = '⏳ Leyendo almacenamiento...';
     await refreshNasTelemetry(true);
     btnRefreshNasModal.disabled = false;
     btnRefreshNasModal.textContent = '🔄 Actualizar datos';
@@ -921,7 +921,7 @@ const OPTIONS_GROUP_MAP = {
 const OPTIONS_SECTION_META = {
   general: {
     title: 'General y Almacenamiento',
-    sub: 'Carpetas de descarga, mediateca, montaje NAS y perfil rápido.',
+    sub: 'Carpetas de descarga, mediateca, almacenamiento en red y perfil rápido.',
     icon: 'pc-folder',
   },
   network: {
@@ -1446,7 +1446,7 @@ function renderHardlinkStatus(hardlinkCapable) {
   } else if (hardlinkCapable === false) {
     box.style.display = 'flex';
     box.className = 'lib-copy-notice is-warn';
-    box.innerHTML = '<span class="lib-status-dot is-warn"></span><div><strong>Descargas y filmoteca en discos distintos:</strong> al terminar, los vídeos se copiarán al NAS en lugar de moverse al instante. <span class="lib-notice-tip" title="Error EXDEV entre volúmenes: para mover al instante con enlaces duros, monta descargas y mediateca dentro del mismo volumen (p. ej. /data).">¿Por qué?</span></div>';
+    box.innerHTML = '<span class="lib-status-dot is-warn"></span><div><strong>Descargas y filmoteca en discos distintos:</strong> al terminar, los vídeos se copiarán al almacenamiento destino en lugar de moverse al instante. <span class="lib-notice-tip" title="Error EXDEV entre volúmenes: para mover al instante con enlaces duros, monta descargas y mediateca dentro del mismo volumen (p. ej. /data).">¿Por qué?</span></div>';
   } else {
     box.style.display = 'none';
     box.className = 'lib-copy-notice';
@@ -1473,7 +1473,7 @@ function renderNfsMountStatus(nfsStatus, discoveredMounts) {
       dotCls = 'is-err';
       titleColor = '#f87171';
       const host = nfsStatus.serverHost ? `${escapeHtml(nfsStatus.serverHost)}:2049` : 'puerto 2049';
-      title = `Servidor NFS sin respuesta en ${host} — transferencias al NAS pausadas`;
+      title = `Servidor NFS sin respuesta en ${host} — transferencias al almacenamiento pausadas`;
     } else if (nfsStatus.isNetworkMount) {
       dotCls = 'is-ok';
       titleColor = '#4ade80';
@@ -1573,7 +1573,7 @@ async function loadPreferences() {
     setVal('pref-series-dir', s.seriesDir || '');
     const movEl = document.getElementById('pref-movies-dir');
     if (movEl) {
-      movEl.placeholder = s.effectiveMoviesDir || 'Autodetectada dentro de la raíz del NAS';
+      movEl.placeholder = s.effectiveMoviesDir || 'Autodetectada dentro de la raíz del almacenamiento';
       movEl.classList.toggle('is-effective-default', !s.moviesDir && Boolean(s.effectiveMoviesDir));
     }
     const serEl = document.getElementById('pref-series-dir');
@@ -1752,8 +1752,8 @@ function syncSettingsStorageHealth() {
   const nasMounted = Boolean(info?.nas?.nfs?.isNetworkMount);
 
   textEl.textContent = totalBytes > 0
-    ? `${fmt(freeBytes)} libres de ${fmt(totalBytes)}${nasMounted ? ' · NAS montado' : ''}`
-    : `${fmt(freeBytes)} libres${nasMounted ? ' · NAS montado' : ''}`;
+    ? `${fmt(freeBytes)} libres de ${fmt(totalBytes)}${nasMounted ? ' · Almacenamiento en red' : ''}`
+    : `${fmt(freeBytes)} libres${nasMounted ? ' · Almacenamiento en red' : ''}`;
   pctEl.textContent = totalBytes > 0 ? `${usedPct} % usado` : 'Disponible';
   fillEl.style.width = `${usedPct}%`;
 
@@ -2286,7 +2286,7 @@ function buildSmartSpeedProfiles(ctx) {
       icon: 'pc-turtle',
       title: 'Eco · 24/7 Silencioso',
       tag: isLowRam ? 'Ideal RPi / NAS' : 'Bajo consumo',
-      desc: 'Prioriza estabilidad térmica, disco/NAS y navegación sin saturación.',
+      desc: 'Prioriza estabilidad térmica, almacenamiento y navegación sin saturación.',
       capDownKbs,
       capUpKbs,
       dlLimitKbs: Math.max(512, Math.round(capDownKbs * 0.75)),

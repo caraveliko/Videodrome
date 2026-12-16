@@ -296,7 +296,7 @@ function updateTurtleModeUI() {
       badge.style.border = 'none';
     }
     if (desc) {
-      desc.textContent = 'Limita temporalmente la velocidad para no saturar tu conexión ni el NAS. Haz clic para activar.';
+      desc.textContent = 'Limita temporalmente la velocidad para no saturar tu conexión ni tu almacenamiento. Haz clic para activar.';
     }
   }
 }
@@ -584,7 +584,7 @@ async function refreshNasTelemetry(forceModalUpdate = false) {
       const totalStr = formatBytes(res.volume.totalBytes);
       const pct = res.volume.usedPct != null ? res.volume.usedPct : (res.volume.totalBytes ? Math.round(((res.volume.totalBytes - res.volume.freeBytes) / res.volume.totalBytes) * 100) : 0);
       const lblEl = document.getElementById('sidebar-storage-label');
-      if (lblEl) lblEl.textContent = 'NAS';
+      if (lblEl) lblEl.textContent = 'Almacenamiento';
       const sbFree = document.getElementById('sidebar-nas-free');
       if (sbFree) sbFree.textContent = `${freeStr} libre`;
       const sbTotal = document.getElementById('sidebar-nas-total');
@@ -604,7 +604,7 @@ async function refreshNasTelemetry(forceModalUpdate = false) {
       const freeGb = res.volume ? formatBytes(res.volume.freeBytes) : '--';
       if (pillVal) {
         pillVal.dataset.hasTelemetry = 'true';
-        pillVal.textContent = `NAS: ${freeGb} libre`;
+        pillVal.textContent = `Almacenamiento: ${freeGb} libre`;
         pillVal.style.color = '#e2e8f0';
       }
       const alertBadge = document.getElementById('nas-cpu-alert');
@@ -620,7 +620,7 @@ async function refreshNasTelemetry(forceModalUpdate = false) {
       if (res.volume && res.volume.freeBytes) {
         if (pillVal) {
           pillVal.dataset.hasTelemetry = 'true';
-          pillVal.textContent = `NAS: ${formatBytes(res.volume.freeBytes)} lib (NFS)`;
+          pillVal.textContent = `Almacenamiento: ${formatBytes(res.volume.freeBytes)} lib (NFS)`;
         }
       }
     }

@@ -17,8 +17,8 @@
 
   <script src="/session-config.js"></script>
   <link rel="stylesheet" href="/assets/base.css?v=3">
-  <link rel="stylesheet" href="/assets/theme.css?v=28">
-  <link rel="stylesheet" href="/assets/responsive_shell.css?v=6">
+  <link rel="stylesheet" href="/assets/theme.css?v=31">
+  <link rel="stylesheet" href="/assets/responsive_shell.css?v=7">
   <link rel="stylesheet" href="/assets/pulse-icons.css?v=1">
   <link rel="stylesheet" href="/assets/video_player.css?v=1">
 </head>
@@ -79,8 +79,9 @@
     <aside id="app-sidebar" class="app-sidebar" aria-label="Navegación principal">
       <div class="sidebar-brand-row">
         <div class="brand-section">
-          <div class="brand-mark-wrap" role="button" tabindex="0" onclick="navigateShell('media-library')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateShell('media-library');}" title="Volver a la Filmoteca" aria-label="Volver a la Filmoteca" style="cursor: pointer;">
-            <img src="/assets/pulse-core-mark.png?v=3" alt="Videodrome" class="brand-mark-img">
+          <div class="brand-mark-wrap" role="button" tabindex="0" onclick="navigateShell('media-library')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateShell('media-library');}" title="Volver a la Filmoteca" aria-label="Volver a la Filmoteca">
+            <span class="brand-stage-plate" aria-hidden="true"></span>
+            <img src="/assets/max-renn-bust.png?v=1" alt="Videodrome" class="brand-mark-img">
           </div>
           <div class="brand-wordmark">
             <div class="brand-name-line">
@@ -225,7 +226,7 @@
       <header class="app-topbar">
         <div class="topbar-left">
           <div class="topbar-mobile-brand" role="button" tabindex="0" onclick="navigateShell('media-library')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigateShell('media-library');}" title="Volver a la Filmoteca" aria-label="Volver a la Filmoteca" style="cursor: pointer;">
-            <img src="/assets/pulse-core-mark.png?v=3" alt="Videodrome">
+            <img src="/assets/max-renn-bust.png?v=1" alt="Videodrome">
           </div>
           <div class="topbar-view-meta" id="topbar-view-meta">
             <div id="topbar-view-emblem" class="topbar-view-emblem" aria-hidden="true">
@@ -427,7 +428,7 @@
                 <button type="button" class="system-cmd-item" onclick="runSystemOp('system.runMediaMaintenance', this)">
                   <svg class="pc-ico pc-ico--sm system-cmd-ico is-emerald" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-cinema"></use></svg>
                   <span class="system-cmd-label">Sincronizar Filmoteca</span>
-                  <span class="system-cmd-hint">NAS · Subtítulos</span>
+                  <span class="system-cmd-hint">Almacenamiento · Subtítulos</span>
                 </button>
                 <button type="button" class="system-cmd-item" onclick="runSystemOp('system.selfCheck', this)">
                   <svg class="pc-ico pc-ico--sm system-cmd-ico is-sky" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-pulse"></use></svg>
@@ -1310,7 +1311,7 @@
           <div class="shares-metric-item">
             <span class="shares-metric-label">Ratio</span>
             <span class="shares-metric-value" id="shares-kpi-ratio">0.00×</span>
-            <span class="shares-metric-sub">Subido / tamaño</span>
+            <span class="shares-metric-sub" id="shares-kpi-ratio-sub">Subido / tamaño</span>
           </div>
           <div class="shares-metric-item" id="shares-kpi-live-card">
             <span class="shares-metric-label">En vivo</span>
@@ -1320,9 +1321,9 @@
         </div>
 
         <div class="shares-metrics-actions">
-          <button type="button" id="btn-sync-nas-shares" class="btn btn-secondary btn-sm nas-only-ui" data-nas-display="inline-flex" onclick="importNasShares()" title="Importa sin lectura de disco los hashes de known.met del NAS" style="display: none; align-items: center; gap: 6px;">
+          <button type="button" id="btn-sync-nas-shares" class="btn btn-secondary btn-sm nas-only-ui" data-nas-display="inline-flex" onclick="importNasShares()" title="Importa sin lectura de disco los hashes de known.met del almacenamiento" style="display: none; align-items: center; gap: 6px;">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span>Sincronizar NAS</span>
+            <span>Sincronizar almacenamiento</span>
           </button>
           <button type="button" class="btn btn-secondary btn-sm shares-icon-btn" onclick="refreshShares()" aria-label="Actualizar compartidos" title="Actualizar compartidos">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
@@ -1348,14 +1349,27 @@
             <input type="text" id="shares-search-input" class="form-control" placeholder="Filtrar por título o carpeta..." oninput="setSharesSearch(this.value)">
           </div>
 
+          <select id="shares-sort-select" class="form-control shares-sort-select" onchange="setSharesSortSelect(this.value)" aria-label="Ordenar archivos compartidos">
+            <option value="name:asc">Nombre (A–Z)</option>
+            <option value="uploaded:desc">Más subidos</option>
+            <option value="size:desc">Mayor tamaño</option>
+            <option value="rate:desc">Velocidad en vivo</option>
+            <option value="priority:asc">Prioridad</option>
+          </select>
+
           <div class="opt-mode-segmented" id="shares-view-toggle" role="group" aria-label="Modo de vista de compartidos">
-            <button type="button" class="opt-mode-btn active" data-shares-view="table" onclick="setSharesViewMode('table')">Lista</button>
+            <button type="button" class="opt-mode-btn active" data-shares-view="grid" onclick="setSharesViewMode('grid')">Tarjetas</button>
+            <button type="button" class="opt-mode-btn" data-shares-view="table" onclick="setSharesViewMode('table')">Lista</button>
             <button type="button" class="opt-mode-btn" data-shares-view="folders" onclick="setSharesViewMode('folders')">Carpetas</button>
           </div>
         </div>
       </div>
 
-      <div id="shares-table-wrap" class="table-container">
+      <div id="shares-grid-wrap" class="shares-grid-wrap">
+        <div id="shares-grid-list" class="shares-grid-list"></div>
+      </div>
+
+      <div id="shares-table-wrap" class="table-container" style="display: none;">
         <table class="shares-table">
           <thead>
             <tr>
@@ -1412,7 +1426,7 @@
             <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg>
             <span class="settings-nav-copy">
               <span class="settings-nav-title">General y Almacenamiento</span>
-              <small class="settings-nav-sub">Carpetas, NAS y perfil</small>
+              <small class="settings-nav-sub">Carpetas, almacenamiento y perfil</small>
             </span>
             <span class="settings-nav-indicators">
               <span class="settings-nav-dirty-dot" aria-hidden="true" title="Cambios sin guardar en esta sección"></span>
@@ -1469,7 +1483,7 @@
             </span>
             <div class="opt-section-hero-copy">
               <h3 id="opt-section-hero-title">General y Almacenamiento</h3>
-              <p id="opt-section-hero-sub">Carpetas de descarga, mediateca, montaje NAS y perfil rápido.</p>
+              <p id="opt-section-hero-sub">Carpetas de descarga, mediateca, almacenamiento en red y perfil rápido.</p>
             </div>
           </div>
 
@@ -1576,7 +1590,7 @@
                 <div id="nfs-mount-status-box" class="lib-status-box" style="display: none;"></div>
                 <div class="opt-row">
                   <div class="opt-row-info">
-                    <div class="opt-row-title">Proteger disco local si el NAS se desconecta</div>
+                    <div class="opt-row-title">Proteger disco local si el almacenamiento en red se desconecta</div>
                     <div class="opt-row-desc">Exige que el montaje de red esté activo antes de organizar archivos, evitando llenar el disco del sistema.</div>
                   </div>
                   <div class="opt-row-ctrl">
@@ -2961,7 +2975,7 @@
           <!-- Segundo Volumen de Almacenamiento (NAS / Mediateca) -->
           <div class="telemetry-meter-row telemetry-nas-row hover-tip-cell" id="sidebar-nas-box" data-tip-type="header-storage" style="display: none;" title="Almacenamiento multimedia: Clic para detalles">
             <div class="telemetry-meter-head">
-              <span class="telemetry-meter-lbl" id="sidebar-storage-label">NAS</span>
+              <span class="telemetry-meter-lbl" id="sidebar-storage-label">Almacenamiento</span>
               <div class="telemetry-nas-values tabular-nums">
                 <span class="sb-val" id="sidebar-nas-pct" style="color: #f59e0b;">--%</span>
                 <span class="telemetry-head-dot">·</span>
@@ -3881,7 +3895,7 @@
           </label>
           <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 0.85rem; color: #fca5a5; margin: 0;">
             <input type="checkbox" id="media-del-disk-files" style="width: 17px; height: 17px; accent-color: #ef4444; cursor: pointer;">
-            <span>Eliminar también archivos de vídeo descargados del disco/NAS</span>
+            <span>Eliminar también archivos de vídeo del almacenamiento</span>
           </label>
         </div>
 
@@ -4336,7 +4350,7 @@
       <button class="ast-chip" data-cat="red" onclick="sendQuickPrompt('tutorial:kad')">Kademlia DHT</button>
       <button class="ast-chip" data-cat="red" onclick="sendQuickPrompt('tutorial:uss')">Subida y USS</button>
 
-      <button class="ast-chip" data-cat="sistema" onclick="sendQuickPrompt('tutorial:solovideo')">Solo Vídeo y NAS</button>
+      <button class="ast-chip" data-cat="sistema" onclick="sendQuickPrompt('tutorial:solovideo')">Solo Vídeo y Almacenamiento</button>
       <button class="ast-chip" data-cat="sistema" onclick="sendQuickPrompt('tutorial:seguridad')">Privacidad e IPFilter</button>
       <button class="ast-chip" data-cat="sistema" onclick="sendQuickPrompt('tutorial:modoui')">Modo Básico / Avanzado</button>
       <button class="ast-chip" data-cat="sistema" onclick="sendQuickPrompt('tutorial:notificaciones')">Notificaciones</button>
@@ -4525,14 +4539,14 @@
     </div>
   </div>
 
-  <script src="/assets/js/01_client_and_telemetry.js?v=3"></script>
+  <script src="/assets/js/01_client_and_telemetry.js?v=4"></script>
   <script src="/assets/js/02_downloads_and_bandwidth.js?v=2"></script>
-  <script src="/assets/js/03_inspector_servers_kad.js?v=3"></script>
+  <script src="/assets/js/03_inspector_servers_kad.js?v=6"></script>
   <script src="/assets/js/04_actions_and_onboarding.js?v=3"></script>
-  <script src="/assets/js/05_local_guide_and_settings.js?v=9"></script>
+  <script src="/assets/js/05_local_guide_and_settings.js?v=10"></script>
   <script src="/assets/js/06_updates_notifications_scheduler.js?v=2"></script>
   <script src="/assets/js/07_media_core.js?v=8"></script>
-  <script src="/assets/js/08_media_servarr_and_subtitles.js?v=3"></script>
+  <script src="/assets/js/08_media_servarr_and_subtitles.js?v=4"></script>
   <script src="/assets/js/09_spotlight_and_mcp.js?v=3"></script>
   <script src="/assets/js/11_shell_and_ux.js?v=4"></script>
   <script src="/assets/js/12_video_player_core.js?v=1"></script>

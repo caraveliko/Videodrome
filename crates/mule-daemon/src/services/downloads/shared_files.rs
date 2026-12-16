@@ -56,6 +56,16 @@ impl DownloadService {
         peers_servers::add_share_uploaded_bytes(&mut self.db, file_hash, delta)
     }
 
+    /// Establece de forma idempotente el total subido persistido de un archivo
+    /// compartido al máximo entre el valor guardado y `total`.
+    pub fn set_share_uploaded_bytes_max(
+        &mut self,
+        file_hash: &str,
+        total: u64,
+    ) -> Result<(), DaemonError> {
+        peers_servers::set_share_uploaded_bytes_max(&mut self.db, file_hash, total)
+    }
+
     /// Persiste en una única transacción SQLite los totales acumulados y los
     /// deltas de subida por archivo compartido.
     pub fn persist_stats_deltas(

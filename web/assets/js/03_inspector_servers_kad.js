@@ -352,7 +352,7 @@ async function refreshInspector(resetView = false) {
     const hashLabelEl = document.getElementById('insp-hash-label');
     if (hashLabelEl) hashLabelEl.textContent = isTorrent ? 'InfoHash BT:' : 'Hash eD2k:';
     document.getElementById('insp-hash').textContent = currentHash || '-';
-    const destFallback = (typeof window.getStorageDestinationLabel === 'function' && window.getStorageDestinationLabel() === 'NAS') ? 'Carpeta Incoming NAS' : 'Carpeta de descargas';
+    const destFallback = (typeof window.getStorageDestinationLabel === 'function' && window.getStorageDestinationLabel() === 'NAS') ? 'Carpeta de almacenamiento' : 'Carpeta de descargas';
     document.getElementById('insp-dest').textContent = detail.targetPath || detail.target_path || destFallback;
     document.getElementById('insp-temp').textContent = detail.tempPath || detail.temp_path || '-';
 
@@ -431,7 +431,7 @@ async function refreshInspector(resetView = false) {
         if (stageDot) stageDot.style.background = '#38bdf8';
         const destTarget = typeof window.getStorageDestinationLabel === 'function' ? window.getStorageDestinationLabel() : 'disco';
         stageText.innerHTML = destTarget === 'NAS'
-          ? `<strong style="color:#38bdf8;">Descarga activa:</strong> Recibiendo fragmentos en unidad local rápida (SSD). Al 100% se moverá al NAS.`
+          ? `<strong style="color:#38bdf8;">Descarga activa:</strong> Recibiendo fragmentos en unidad local rápida (SSD). Al 100 % se moverá al almacenamiento destino.`
           : `<strong style="color:#38bdf8;">Descarga activa:</strong> Recibiendo fragmentos en disco local. Al 100% se organizará en tu carpeta de destino.`;
       }
     }
@@ -1277,8 +1277,17 @@ let sharesFilter = 'all';
 let sharesSearch = '';
 let sharesSortKey = 'name';
 let sharesSortDir = 'asc';
-let sharesViewMode = 'table';
+let sharesViewMode = (() => {
+  try {
+    const saved = localStorage.getItem('pulsecore_shares_view_mode');
+    return (saved === 'table' || saved === 'folders' || saved === 'grid') ? saved : 'grid';
+  } catch (_) {
+    return 'grid';
+  }
+})();
 const sharesOpenFolders = new Set();
+let sharePosterCacheLibLen = -1;
+const sharePosterCache = new Map();
 
 function classifyShare(sf) {
   const name = sf.fileName || '';
@@ -1305,7 +1314,7 @@ function classifyShare(sf) {
   return { kind, resolution, ext, relFolder, folderGroup };
 }
 
-function updateSharesKpisAndCounts(list) {
+function updateSharesKpisAndCounts(list, p2pRatio = null) {
   let totalSize = 0;
   let totalUploaded = 0;
   let activeRate = 0;
@@ -1335,6 +1344,7 @@ function updateSharesKpisAndCounts(list) {
   const kpiUploaded = document.getElementById('shares-kpi-uploaded');
   const kpiWithUploads = document.getElementById('shares-kpi-with-uploads');
   const kpiRatio = document.getElementById('shares-kpi-ratio');
+  const kpiRatioSub = document.getElementById('shares-kpi-ratio-sub');
   const kpiLive = document.getElementById('shares-kpi-live');
   const kpiLiveSub = document.getElementById('shares-kpi-live-sub');
   const kpiLiveCard = document.getElementById('shares-kpi-live-card');
@@ -1344,8 +1354,34 @@ function updateSharesKpisAndCounts(list) {
   if (kpiUploaded) kpiUploaded.textContent = formatBytes(totalUploaded);
   if (kpiWithUploads) kpiWithUploads.textContent = `${withUploadsCount} archivos con tráfico`;
   if (kpiRatio) {
-    const globalRatio = totalSize > 0 ? (totalUploaded / totalSize) : 0;
-    kpiRatio.textContent = `${globalRatio.toFixed(2)}×`;
+    const fallbackRatio = totalSize > 0 ? (totalUploaded / totalSize) : 0;
+    let displayRatio = fallbackRatio;
+    let subText = 'Subido / tamaño';
+    let healthCls = '';
+    let tooltip = '';
+
+    if (p2pRatio && typeof p2pRatio === 'object') {
+      const hasP2pDl = typeof p2pRatio.p2pRatio === 'number' && Number.isFinite(p2pRatio.p2pRatio);
+      const libRatio = typeof p2pRatio.libraryRatio === 'number' ? p2pRatio.libraryRatio : fallbackRatio;
+      displayRatio = hasP2pDl ? p2pRatio.p2pRatio : libRatio;
+      if (p2pRatio.udRatioLimitActive) {
+        subText = 'Límite ratio eMule (<20 KB/s subida)';
+      } else if (hasP2pDl) {
+        subText = `Subido / descargado · Biblio ${libRatio.toFixed(2)}×`;
+      } else {
+        subText = 'Subido / tamaño en disco';
+      }
+      if (p2pRatio.health === 'healthy') healthCls = 'is-ratio-healthy';
+      else if (p2pRatio.health === 'warning') healthCls = 'is-ratio-warn';
+      else if (p2pRatio.health === 'low') healthCls = 'is-ratio-low';
+      tooltip = `P2P acumulado: ↑ ${formatBytes(p2pRatio.uploadedBytes || 0)} / ↓ ${formatBytes(p2pRatio.downloadedBytes || 0)} · Biblioteca: ${libRatio.toFixed(2)}×`;
+    }
+
+    kpiRatio.textContent = `${displayRatio.toFixed(2)}×`;
+    kpiRatio.classList.remove('is-ratio-healthy', 'is-ratio-warn', 'is-ratio-low');
+    if (healthCls) kpiRatio.classList.add(healthCls);
+    if (tooltip) kpiRatio.title = tooltip;
+    if (kpiRatioSub) kpiRatioSub.textContent = subText;
   }
   if (kpiLive) kpiLive.textContent = activeCount > 0 ? `${formatBytes(activeRate)}/s` : '-';
   if (kpiLiveSub) {
@@ -1439,6 +1475,128 @@ function formatShareDisplayName(rawName) {
     .trim();
 }
 
+/**
+ * Resuelve y cachea la portada de Filmoteca y episodio asociado para un archivo compartido.
+ */
+function resolveSharePosterMeta(rawName, filePath) {
+  const lib = (typeof mediaLibraryItems !== 'undefined' && Array.isArray(mediaLibraryItems)) ? mediaLibraryItems : [];
+  if (lib.length !== sharePosterCacheLibLen) {
+    sharePosterCache.clear();
+    sharePosterCacheLibLen = lib.length;
+  }
+
+  const key = `${rawName || ''}|${filePath || ''}`;
+  if (sharePosterCache.has(key)) {
+    return sharePosterCache.get(key);
+  }
+
+  const epInfo = typeof window.extractSeasonEpisodeInfo === 'function'
+    ? window.extractSeasonEpisodeInfo(rawName)
+    : { season: null, episode: null, label: '' };
+  const matched = typeof window.findMatchingMediaForDownload === 'function'
+    ? window.findMatchingMediaForDownload(rawName, filePath)
+    : null;
+
+  let posterUrl = '';
+  let mediaId = null;
+  if (matched) {
+    mediaId = matched.id || null;
+    const resolved = typeof window.resolveDownloadPosterUrl === 'function'
+      ? window.resolveDownloadPosterUrl(matched, epInfo.season)
+      : (matched.posterPath || matched.posterUrl || '');
+    if (resolved && !String(resolved).endsWith('poster-fallback.svg')) {
+      posterUrl = resolved;
+    }
+  }
+
+  const result = { posterUrl, mediaId, epLabel: epInfo.label || '' };
+  sharePosterCache.set(key, result);
+  return result;
+}
+
+/**
+ * Renderiza la miniatura o portada de un archivo compartido con fallback al icono de tipo.
+ */
+function renderSharePosterThumb(sf, meta, sizeClass = 'card') {
+  const poster = resolveSharePosterMeta(sf.fileName || '', sf.filePath || '');
+  const cls = `share-poster-thumb share-poster-thumb--${sizeClass}`;
+  const fallbackCls = `share-poster-fallback share-poster-fallback--${sizeClass}`;
+  const fallbackIcon = renderShareTypeIcon(meta.kind);
+  const canOpenDetail = poster.mediaId && typeof window.openMediaDetail === 'function';
+  const clickAttr = canOpenDetail
+    ? ` onclick="event.stopPropagation(); window.openMediaDetail(${poster.mediaId})" title="Ver ficha en Filmoteca"`
+    : '';
+  const clickableCls = canOpenDetail ? ' is-clickable' : '';
+
+  if (!poster.posterUrl) {
+    return `<div class="${fallbackCls}${clickableCls}"${clickAttr}>${fallbackIcon}</div>`;
+  }
+
+  return `
+    <div class="share-poster-box share-poster-box--${sizeClass}${clickableCls}"${clickAttr}>
+      <img class="${cls}" src="${escapeHtml(poster.posterUrl)}" alt="" loading="lazy" decoding="async" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';">
+      <div class="${fallbackCls}" style="display: none;">${fallbackIcon}</div>
+    </div>
+  `;
+}
+
+function renderSharesGrid(list) {
+  const container = document.getElementById('shares-grid-list');
+  if (!container) return;
+  if (list.length === 0) {
+    container.innerHTML = `<div class="shares-empty-state">No hay archivos compartidos que coincidan con los filtros actuales.</div>`;
+    return;
+  }
+
+  container.innerHTML = list.map((sf) => {
+    const meta = classifyShare(sf);
+    const poster = resolveSharePosterMeta(sf.fileName || '', sf.filePath || '');
+    const fileSize = sf.fileSize || 0;
+    const uploaded = sf.uploadedBytes || 0;
+    const rate = sf.uploadRateBps || 0;
+    const isUploading = rate > 0;
+    const sizeStr = formatBytes(fileSize);
+    const upTotalStr = formatBytes(uploaded);
+    const rateStr = isUploading ? `${formatBytes(rate)}/s` : '';
+    const priority = sf.upPriority || 'normal';
+    const ratio = fileSize > 0 ? (uploaded / fileSize) : 0;
+    const ratioWidth = Math.min(100, Math.round(ratio * 100));
+    const ratioLabel = ratio >= 0.05 ? `${ratio.toFixed(1)}×` : '';
+    const hash = sf.fileHash || sf.hash || '';
+    const copyBtn = hash
+      ? `<button type="button" class="share-copy-btn" onclick="copyShareEd2kLink('${escapeHtml(hash)}', '${encodeURIComponent(sf.fileName || '')}', ${fileSize})" title="Copiar enlace eD2k" aria-label="Copiar enlace eD2k"><svg class="pc-ico pc-ico--xs" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-link"></use></svg></button>`
+      : '';
+
+    return `
+      <article class="share-media-card ${isUploading ? 'is-uploading' : ''}" title="${escapeHtml(sf.filePath || sf.fileName || '')}">
+        ${renderSharePosterThumb(sf, meta, 'card')}
+        <div class="share-card-body">
+          <div class="share-card-head">
+            <div class="share-card-title-wrap">
+              <span class="share-card-title">${escapeHtml(formatShareDisplayName(sf.fileName || ''))}</span>
+              ${poster.epLabel ? `<span class="share-ep-chip">${escapeHtml(poster.epLabel)}</span>` : ''}
+            </div>
+            ${copyBtn}
+          </div>
+          <div class="share-file-meta-row">
+            ${renderShareBadgesHtml(meta)}
+            <span class="share-path-sub">${escapeHtml(meta.relFolder || sf.filePath || '')}</span>
+          </div>
+          <div class="share-card-footer tabular-nums">
+            <div class="share-card-stats">
+              <span class="share-card-size">${sizeStr}</span>
+              <span class="badge badge-sub" style="text-transform: capitalize;">${escapeHtml(priority)}</span>
+              <span class="share-card-up ${uploaded > 0 ? 'has-traffic' : ''}">↑ ${upTotalStr}</span>
+              ${uploaded > 0 ? `<span class="share-ratio-wrap"><span class="share-ratio-bar"><span class="share-ratio-fill" style="width: ${ratioWidth}%"></span></span>${ratioLabel ? `<span class="share-ratio-badge">${ratioLabel}</span>` : ''}</span>` : ''}
+            </div>
+            ${isUploading ? `<span class="share-live-rate"><span class="share-live-dot"></span>${rateStr}</span>` : ''}
+          </div>
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
 function renderSharesTableRows(list) {
   const tbody = document.getElementById('shares-list');
   if (!tbody) return;
@@ -1466,7 +1624,7 @@ function renderSharesTableRows(list) {
       <tr class="${isUploading ? 'share-row-uploading' : ''}">
         <td title="${escapeHtml(sf.filePath || sf.fileName || '')}">
           <div class="share-file-cell">
-            ${renderShareTypeIcon(meta.kind)}
+            ${renderSharePosterThumb(sf, meta, 'mini')}
             <div style="min-width: 0; flex: 1;">
               <div class="share-file-title-row">
                 <span class="share-file-name">${escapeHtml(formatShareDisplayName(sf.fileName || ''))}</span>
@@ -1530,12 +1688,15 @@ function renderSharesFolders(list) {
   groups.forEach(g => {
     const isOpen = sharesOpenFolders.has(g.key) || sharesSearch.trim().length > 0 || sharesFilter === 'uploading';
     const safeKey = encodeURIComponent(g.key);
+    const groupRatio = (g.totalSize > 0 && g.totalUploaded > 0) ? (g.totalUploaded / g.totalSize) : 0;
+    const groupRatioStr = groupRatio >= 0.05 ? `${groupRatio.toFixed(1)}×` : '';
+    const leadItem = g.items[0];
     html += `
       <div class="share-folder-card ${isOpen ? 'open' : ''}">
         <button type="button" class="share-folder-head" onclick="toggleShareFolder('${safeKey}')">
           <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
             <span class="share-folder-chevron">▶</span>
-            ${renderShareTypeIcon(g.kind)}
+            ${leadItem ? renderSharePosterThumb(leadItem.sf, leadItem.meta, 'folder') : renderShareTypeIcon(g.kind)}
             <span class="share-folder-title">${escapeHtml(g.name)}</span>
             <span class="badge badge-sub">${g.items.length} ${g.items.length === 1 ? 'archivo' : 'archivos'}</span>
             ${g.activeRate > 0 ? `<span class="share-live-rate" style="font-size: 0.74rem;"><span class="share-live-dot"></span>${formatBytes(g.activeRate)}/s</span>` : ''}
@@ -1543,6 +1704,7 @@ function renderSharesFolders(list) {
           <div class="share-folder-meta tabular-nums">
             <span>${formatBytes(g.totalSize)}</span>
             <span style="color: ${g.totalUploaded > 0 ? 'var(--primary)' : 'var(--text-dim)'};">↑ ${formatBytes(g.totalUploaded)}</span>
+            ${groupRatioStr ? `<span class="share-ratio-badge">${groupRatioStr}</span>` : ''}
           </div>
         </button>
         <div class="share-folder-body">
@@ -1572,18 +1734,37 @@ function renderSharesFolders(list) {
 
 function renderSharesView() {
   updateSharesSortIcons();
+  const sortSelect = document.getElementById('shares-sort-select');
+  if (sortSelect) {
+    const spec = `${sharesSortKey}:${sharesSortDir}`;
+    if (Array.from(sortSelect.options).some(o => o.value === spec)) {
+      sortSelect.value = spec;
+    }
+  }
+  document.querySelectorAll('#shares-view-toggle .opt-mode-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-shares-view') === sharesViewMode);
+  });
+
   const filtered = getFilteredAndSortedShares();
+  const gridWrap = document.getElementById('shares-grid-wrap');
   const tableWrap = document.getElementById('shares-table-wrap');
   const foldersWrap = document.getElementById('shares-folders-wrap');
 
   if (sharesViewMode === 'folders') {
+    if (gridWrap) gridWrap.style.display = 'none';
     if (tableWrap) tableWrap.style.display = 'none';
     if (foldersWrap) foldersWrap.style.display = 'block';
     renderSharesFolders(filtered);
-  } else {
+  } else if (sharesViewMode === 'table') {
+    if (gridWrap) gridWrap.style.display = 'none';
     if (tableWrap) tableWrap.style.display = 'block';
     if (foldersWrap) foldersWrap.style.display = 'none';
     renderSharesTableRows(filtered);
+  } else {
+    if (gridWrap) gridWrap.style.display = 'block';
+    if (tableWrap) tableWrap.style.display = 'none';
+    if (foldersWrap) foldersWrap.style.display = 'none';
+    renderSharesGrid(filtered);
   }
 }
 
@@ -1600,6 +1781,13 @@ window.setSharesSearch = function(val) {
   renderSharesView();
 };
 
+window.setSharesSortSelect = function(spec) {
+  const [key, dir] = String(spec || 'name:asc').split(':');
+  sharesSortKey = key || 'name';
+  sharesSortDir = dir === 'desc' ? 'desc' : 'asc';
+  renderSharesView();
+};
+
 window.sortSharesBy = function(key) {
   if (sharesSortKey === key) {
     sharesSortDir = sharesSortDir === 'asc' ? 'desc' : 'asc';
@@ -1611,10 +1799,10 @@ window.sortSharesBy = function(key) {
 };
 
 window.setSharesViewMode = function(mode) {
-  sharesViewMode = mode === 'folders' ? 'folders' : 'table';
-  document.querySelectorAll('#shares-view-toggle .opt-mode-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.getAttribute('data-shares-view') === sharesViewMode);
-  });
+  sharesViewMode = (mode === 'folders' || mode === 'table' || mode === 'grid') ? mode : 'grid';
+  try {
+    localStorage.setItem('pulsecore_shares_view_mode', sharesViewMode);
+  } catch (_) {}
   renderSharesView();
 };
 
@@ -1643,8 +1831,25 @@ async function refreshShares() {
   try {
     const res = await client.call('shares.list', {});
     sharesCache = res.sharedFiles || [];
-    updateSharesKpisAndCounts(sharesCache);
+    updateSharesKpisAndCounts(sharesCache, res.p2pRatio || null);
     renderSharesView();
+    if (
+      typeof mediaLibraryLoaded !== 'undefined' &&
+      !mediaLibraryLoaded &&
+      typeof loadMediaLibrary === 'function' &&
+      !window.__sharesPreloadingMedia
+    ) {
+      window.__sharesPreloadingMedia = true;
+      loadMediaLibrary()
+        .then(() => {
+          sharePosterCache.clear();
+          renderSharesView();
+        })
+        .catch(() => {})
+        .finally(() => {
+          window.__sharesPreloadingMedia = false;
+        });
+    }
   } catch (e) {
     console.error('Error refreshing shares:', e);
     const tbody = document.getElementById('shares-list');
@@ -1661,7 +1866,7 @@ async function importNasShares() {
       directory: '~/media',
       verify: false
     });
-    showToast(`NAS sincronizado: ${res.imported || 0} importados, ${res.enriched || 0} enriquecidos (${res.scanned_files || 0} archivos)`, 'success', '✅');
+    showToast(`Almacenamiento sincronizado: ${res.imported || 0} importados, ${res.enriched || 0} enriquecidos (${res.scanned_files || 0} archivos)`, 'success', '✅');
     refreshShares();
   } catch (e) {
     showToast(`Error al sincronizar con known.met: ${e.message || e}`, 'error', '❌');

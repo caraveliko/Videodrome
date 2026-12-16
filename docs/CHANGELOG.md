@@ -13,6 +13,13 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
   - **Fase 2 (Búsqueda y acordeones)**: acordeones colapsables de *Ajustes avanzados* por tarjeta/sección y búsqueda transversal con etiquetas de sección, apertura automática de bloques coincidentes y estado vacío.
   - **Fase 3 (Pulido y diagnósticos)**: iconografía unificada con `pulse-icons.svg` (sin emojis en cabeceras ni botones de Opciones) y diagnósticos inline en vivo de espacio en disco (`#opt-storage-health`) y red/puertos eD2k, Kad y UPnP (`#opt-network-health`).
   - **Acabado visual y perfiles de velocidad**: cabecera contextual con acentos cromáticos por sección (`#opt-section-hero`), menú lateral enriquecido con subtítulos e indicadores vivos de red y cambios pendientes, cápsulas de icono, unidades integradas en campos numéricos, marcado de fila modificada, paridad en modo claro (`daylight`) y rediseño en cuadrícula 2×2 de los Perfiles Inteligentes de Velocidad.
+- **Compartidos y Ratio P2P (`mule-core`, `mule-daemon`, `web`)**:
+  - Nueva vista **`Tarjetas`** por defecto en 2/3 columnas con portadas emparejadas automáticamente con la Filmoteca, ordenación rápida (`#shares-sort-select`), enlace eD2k directo y mini-portadas en `Lista` y `Carpetas` (2 columnas en pantallas anchas).
+  - Importación idempotente de `known.met` mediante `set_share_uploaded_bytes_max` (sin duplicar bytes al re-sincronizar) y recarga inmediata en `UploadManager`.
+  - Cálculo autoritativo de `p2pRatio` en `shares.list` (ratio real P2P subido/descargado, ratio de biblioteca, salud y detección del límite anti-leech `< 20 KiB/s` de eMule) con indicadores semánticos en la WebUI.
+- **Identidad visual y terminología (`web`)**:
+  - Estampa **3D *Break-the-Frame*** para Max Renn (`max-renn-bust.png`) con placa trasera biselada, halo cian/magenta y efecto paralaje al pasar el ratón.
+  - Sustitución de referencias genéricas «NAS» por «Almacenamiento» en la WebUI manteniendo la terminología técnica donde corresponde.
 
 ## [0.5.6] - 2026-12-12
 
