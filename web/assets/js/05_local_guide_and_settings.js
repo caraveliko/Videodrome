@@ -917,29 +917,34 @@ const OPTIONS_GROUP_MAP = {
   'opt-updates': 'system',
 };
 
-// Metadatos de cabecera contextual por sección en Opciones
+// Metadatos de cabecera editorial por sección en Opciones
 const OPTIONS_SECTION_META = {
   general: {
+    kicker: '01 · ALMACENAMIENTO',
     title: 'General y Almacenamiento',
     sub: 'Carpetas de descarga, mediateca, almacenamiento en red y perfil rápido.',
     icon: 'pc-folder',
   },
   network: {
+    kicker: '02 · CONECTIVIDAD P2P',
     title: 'Red y Velocidad',
     sub: 'Puertos TCP/UDP, UPnP, límites de ancho de banda y conexiones.',
     icon: 'pc-network',
   },
   media: {
+    kicker: '03 · CATÁLOGO Y AUTOMATIZACIÓN',
     title: 'Filmoteca y Automatización',
     sub: 'TMDB, Auto-Grabber, calidad preferida, reproductores y subtítulos.',
     icon: 'pc-cinema',
   },
   integrations: {
+    kicker: '04 · ECOSISTEMA Y ALERTAS',
     title: 'Integraciones y Notificaciones',
     sub: 'Puente *Arr, protocolo MCP para agentes IA y canales de aviso.',
     icon: 'pc-link',
   },
   system: {
+    kicker: '05 · SEGURIDAD Y MANTENIMIENTO',
     title: 'Seguridad y Sistema',
     sub: 'Acceso remoto, cifrado P2P, copias de seguridad y actualizaciones.',
     icon: 'pc-sliders',
@@ -977,6 +982,8 @@ function syncSectionHero(group) {
   if (heroEl) {
     heroEl.dataset.sectionGroup = group;
   }
+  const kickerEl = document.getElementById('opt-section-hero-kicker');
+  if (kickerEl) kickerEl.textContent = meta.kicker || '';
   const titleEl = document.getElementById('opt-section-hero-title');
   if (titleEl) titleEl.textContent = meta.title;
   const subEl = document.getElementById('opt-section-hero-sub');

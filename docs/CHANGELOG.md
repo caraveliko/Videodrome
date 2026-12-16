@@ -18,7 +18,9 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
   - Importación idempotente de `known.met` mediante `set_share_uploaded_bytes_max` (sin duplicar bytes al re-sincronizar) y recarga inmediata en `UploadManager`.
   - Cálculo autoritativo de `p2pRatio` en `shares.list` (ratio real P2P subido/descargado, ratio de biblioteca, salud y detección del límite anti-leech `< 20 KiB/s` de eMule) con indicadores semánticos en la WebUI.
 - **Identidad visual y terminología (`web`)**:
-  - Estampa **3D *Break-the-Frame*** para Max Renn (`max-renn-bust.png`) con placa trasera biselada, halo cian/magenta y efecto paralaje al pasar el ratón.
+  - Silueta limpia de Max Renn (`max-renn-bust.png`) con halo ambiental difuso sin caja trasera y elevación suave al pasar el ratón.
+  - Navegación «Haz de luz sin contorno» (*Borderless Beam*) en la barra lateral principal y en el menú lateral de Opciones, eliminando rectángulos cerrados.
+  - Enunciado editorial abierto en las secciones de Opciones (`#opt-section-hero`) con *kicker* numerado, línea degradada y glifo libre.
   - Sustitución de referencias genéricas «NAS» por «Almacenamiento» en la WebUI manteniendo la terminología técnica donde corresponde.
 
 ## [0.5.6] - 2026-12-12

@@ -732,7 +732,7 @@ header::after {
   }
 }
 
-/* Estampa 3D «Break-the-Frame» para el busto de Max Renn */
+/* Silueta 3D limpia de Max Renn con halo ambiental sin caja */
 .brand-mark-wrap {
   position: relative;
   display: flex;
@@ -748,31 +748,14 @@ header::after {
 
 .brand-stage-plate {
   position: absolute;
-  bottom: 2px;
-  left: 50%;
-  width: 52px;
-  height: 40px;
-  border-radius: 13px;
-  transform: translateX(-50%) rotateX(12deg);
-  transform-origin: bottom center;
-  background: linear-gradient(155deg, rgba(18, 28, 48, 0.94), rgba(8, 13, 24, 0.98));
-  border: 1px solid rgba(var(--primary-rgb), 0.34);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    0 10px 22px rgba(0, 0, 0, 0.45),
-    0 0 18px rgba(var(--primary-rgb), 0.22);
-  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.26s ease, box-shadow 0.26s ease;
+  inset: -4px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.24) 0%, rgba(168, 85, 247, 0.14) 44%, transparent 72%);
+  border: none;
+  box-shadow: none;
+  filter: blur(10px);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease, filter 0.26s ease;
   z-index: 1;
-}
-
-.brand-stage-plate::before {
-  content: "";
-  position: absolute;
-  inset: -6px;
-  border-radius: 16px;
-  background: radial-gradient(circle at 35% 30%, rgba(56, 189, 248, 0.28), rgba(168, 85, 247, 0.18) 55%, transparent 78%);
-  filter: blur(8px);
-  z-index: -1;
   pointer-events: none;
 }
 
@@ -783,39 +766,31 @@ header::after {
   height: 68px;
   object-fit: contain;
   display: block;
-  transform: translateY(-3px) scale(1.04);
+  transform: translateY(-1px) scale(1.04);
   filter:
-    drop-shadow(0 8px 14px rgba(0, 0, 0, 0.65))
-    drop-shadow(0 0 10px rgba(var(--primary-rgb), 0.22));
+    drop-shadow(0 8px 14px rgba(0, 0, 0, 0.7))
+    drop-shadow(0 0 12px rgba(var(--primary-rgb), 0.22));
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), filter 0.26s ease;
   pointer-events: none;
 }
 
 .brand-section:hover .brand-stage-plate,
 .brand-mark-wrap:hover .brand-stage-plate {
-  transform: translateX(-50%) rotateX(16deg) scale(1.04);
-  border-color: rgba(var(--primary-rgb), 0.56);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 12px 26px rgba(0, 0, 0, 0.52),
-    0 0 24px rgba(var(--primary-rgb), 0.34);
+  transform: scale(1.12);
+  filter: blur(12px);
 }
 
 .brand-section:hover .brand-mark-img,
 .brand-mark-wrap:hover .brand-mark-img {
-  transform: translateY(-7px) scale(1.11) rotate(-2deg);
+  transform: translateY(-5px) scale(1.11) rotate(-2deg);
   filter:
-    drop-shadow(0 12px 18px rgba(0, 0, 0, 0.72))
-    drop-shadow(0 0 14px rgba(56, 189, 248, 0.36))
-    drop-shadow(0 0 10px rgba(168, 85, 247, 0.24));
+    drop-shadow(0 12px 18px rgba(0, 0, 0, 0.78))
+    drop-shadow(0 0 16px rgba(56, 189, 248, 0.38))
+    drop-shadow(0 0 10px rgba(168, 85, 247, 0.26));
 }
 
 :root[data-atmosphere="daylight"] .brand-stage-plate {
-  background: linear-gradient(155deg, rgba(241, 245, 249, 0.96), rgba(226, 232, 240, 0.98));
-  border-color: rgba(15, 23, 42, 0.16);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 8px 18px rgba(15, 23, 42, 0.14);
+  background: radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.16) 0%, rgba(168, 85, 247, 0.10) 44%, transparent 72%);
 }
 
 .brand-wordmark {
@@ -2782,33 +2757,47 @@ select option {
   --opt-accent-rgb: 96, 165, 250;
 }
 
+/* Navegación de Opciones con estilo «Haz de luz sin contorno» */
 .settings-nav-btn {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
   text-align: left;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  padding: 9px 11px;
+  border: none;
+  border-radius: 0;
+  padding: 9px 10px 9px 14px;
   color: var(--text-muted);
   font-size: 0.81rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 
 .settings-nav-btn:hover {
-  background: rgba(255, 255, 255, 0.045);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.045) 0%, transparent 88%);
   color: #ffffff;
 }
 
 .settings-nav-btn.active {
-  background: rgba(var(--opt-accent-rgb), 0.12);
-  border-color: rgba(var(--opt-accent-rgb), 0.28);
+  background: linear-gradient(90deg, rgba(var(--opt-accent-rgb), 0.16) 0%, rgba(var(--opt-accent-rgb), 0.04) 55%, transparent 95%);
   color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+}
+
+.settings-nav-btn.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.5px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--opt-accent);
+  box-shadow: 0 0 10px rgba(var(--opt-accent-rgb), 0.8);
 }
 
 .settings-nav-btn.active > svg.pc-ico {
@@ -2879,46 +2868,79 @@ select option {
   display: inline-block;
 }
 
-/* Cabecera contextual de la sección activa */
+/* Enunciado editorial abierto de la sección activa (sin caja) */
 .opt-section-hero {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 18px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, rgba(var(--opt-accent-rgb), 0.12), rgba(255, 255, 255, 0.02));
-  border: 1px solid rgba(var(--opt-accent-rgb), 0.24);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 4px 4px 16px;
+  margin-bottom: 4px;
+}
+
+.opt-section-hero::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(var(--opt-accent-rgb), 0.58) 0%, rgba(255, 255, 255, 0.08) 48%, transparent 100%);
 }
 
 #tab-settings[data-opt-searching="true"] .opt-section-hero {
   display: none;
 }
 
+.opt-section-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--opt-accent);
+  margin-bottom: 4px;
+}
+
+.opt-section-kicker-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--opt-accent);
+  box-shadow: 0 0 8px rgba(var(--opt-accent-rgb), 0.8);
+}
+
 .opt-section-hero-ico {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(var(--opt-accent-rgb), 0.16);
-  border: 1px solid rgba(var(--opt-accent-rgb), 0.30);
   color: var(--opt-accent);
+  opacity: 0.24;
   flex-shrink: 0;
+  pointer-events: none;
+}
+
+.opt-section-hero-ico .pc-ico {
+  width: 34px;
+  height: 34px;
 }
 
 .opt-section-hero-copy h3 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.02rem;
+  font-size: 1.42rem;
   font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
   color: #f8fafc;
 }
 
 .opt-section-hero-copy p {
-  margin: 2px 0 0;
-  font-size: 0.78rem;
+  margin: 5px 0 0;
+  font-size: 0.82rem;
   color: var(--text-muted);
 }
 
@@ -3685,7 +3707,7 @@ select option {
 
 /* Paridad de estilos en modo claro (Daylight) para la sección de Opciones */
 :root[data-atmosphere="daylight"] .settings-nav-btn:hover {
-  background: rgba(15, 23, 42, 0.05);
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.05) 0%, transparent 88%);
   color: #0f172a;
 }
 
