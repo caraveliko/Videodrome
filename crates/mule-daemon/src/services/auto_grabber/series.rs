@@ -19,16 +19,60 @@ const MIN_BASE_SERIES_POOL_SIZE: usize = 80;
 const MAX_SEASON_PACK_ATTEMPTS: usize = 3;
 /// Número mínimo de episodios HD distintos en el pool para preferirlos frente a un pack de temporada SD en perfiles HD.
 const MIN_HD_EPISODES_TO_PREFER_OVER_SD_PACK: usize = 2;
+/// Umbral mínimo de resultados en el pool base tras las consultas principales antes de probar alias secundarios.
+const MIN_SECONDARY_ALT_POOL_SIZE: usize = 150;
+/// Número de títulos alternativos principales consultados siempre en las búsquedas base de serie.
+const PRIMARY_ALT_TITLES_COUNT: usize = 2;
+/// Número de títulos alternativos secundarios consultados solo si el pool base inicial es escaso.
+const SECONDARY_ALT_TITLES_COUNT: usize = 2;
+/// Puntuación mínima en Castellano/Dual para detener las búsquedas por episodio tras la ronda rápida.
+const STRONG_EPISODE_HIT_SCORE: i32 = 80;
 
 fn is_hd_quality_tag(quality: &str) -> bool {
     let q = quality.trim().to_ascii_lowercase();
     q.contains("2160") || q.contains("4k") || q.contains("1080") || q.contains("720")
 }
 
+/// Determina si un episodio sin `air_date` corresponde probablemente a una emisión futura o pendiente.
+fn is_undated_episode_likely_unreleased(
+    ep: &EpisodeItem,
+    item: &MediaItem,
+    all_episodes: &[EpisodeItem],
+    today_str: &str,
+    current_year: u32,
+) -> bool {
+    if item.year.is_none_or(|y| y >= current_year) {
+        return true;
+    }
+    all_episodes.iter().any(|other| {
+        let Some(date) = other
+            .air_date
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+        else {
+            return false;
+        };
+        // Si la temporada actual o una anterior todavía tiene episodios futuros, los huecos sin fecha no se han emitido.
+        if other.season_number <= ep.season_number && date > today_str {
+            return true;
+        }
+        // En la misma temporada, si un episodio anterior ya es del año en curso (o posterior), los siguientes sin fecha son TBA.
+        if other.season_number == ep.season_number && other.episode_number < ep.episode_number {
+            let other_year = date.get(..4).and_then(|y| y.parse::<u32>().ok());
+            if other_year.is_some_and(|y| y >= current_year) {
+                return true;
+            }
+        }
+        false
+    })
+}
+
 /// Comprueba si un episodio está monitorizado, emitido y fuera de *cooldown* para buscarse.
 pub(super) fn is_episode_eligible_for_search(
     ep: &EpisodeItem,
     item: &MediaItem,
+    all_episodes: &[EpisodeItem],
     ag_state: &AutoGrabberState,
     today_str: &str,
     current_year: u32,
@@ -50,7 +94,8 @@ pub(super) fn is_episode_eligible_for_search(
             }
         }
         None => {
-            if item.year.is_none_or(|y| y >= current_year) {
+            if is_undated_episode_likely_unreleased(ep, item, all_episodes, today_str, current_year)
+            {
                 return false;
             }
         }
@@ -83,6 +128,7 @@ pub(super) fn summarize_series_queue_need(
             && is_episode_eligible_for_search(
                 ep,
                 item,
+                episodes,
                 ag_state,
                 today_str,
                 current_year,
@@ -145,6 +191,144 @@ pub(super) fn should_skip_sd_pack_for_hd_pool(
         }
     }
     hd_episodes.len()
+}
+
+/// Divide las consultas de un episodio en dos rondas: una rápida (`primary_queries`) con los formatos
+/// más efectivos y otra de respaldo (`fallback_queries`) ejecutada solo si la primera no halla un acierto fuerte.
+pub(super) fn build_episode_search_query_rounds(
+    search_title: &str,
+    season: u32,
+    episode: u32,
+    abs_num: Option<u32>,
+    es_vars: &[String],
+    alt_refs: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let mut primary = Vec::new();
+    let mut fallback = Vec::new();
+
+    let push_unique = |list: &mut Vec<String>, other: &[String], q: String| {
+        if !list.iter().any(|x| x.eq_ignore_ascii_case(&q))
+            && !other.iter().any(|x| x.eq_ignore_ascii_case(&q))
+        {
+            list.push(q);
+        }
+    };
+
+    push_unique(
+        &mut primary,
+        &[],
+        format!("{search_title} S{season:02}E{episode:02}"),
+    );
+    push_unique(
+        &mut primary,
+        &[],
+        format!("{search_title} {season}x{episode:02}"),
+    );
+    if episode >= 100 {
+        push_unique(
+            &mut primary,
+            &[],
+            format!("{search_title} {season:02}x{episode:03}"),
+        );
+    }
+    if let Some(abs) = abs_num {
+        push_unique(&mut primary, &[], format!("{search_title} {abs:03}"));
+    }
+
+    let first_alt = alt_refs
+        .first()
+        .map(|s| strip_trailing_year_suffix(s))
+        .filter(|s| !s.is_empty())
+        .or_else(|| es_vars.first().map(String::as_str));
+    if let Some(alt) = first_alt {
+        push_unique(&mut primary, &[], format!("{alt} {season}x{episode:02}"));
+    }
+
+    if season >= 1 && episode < 100 {
+        let cap_code = season * 100 + episode;
+        push_unique(
+            &mut fallback,
+            &primary,
+            format!("{search_title} Cap.{cap_code}"),
+        );
+    }
+    if let Some(abs) = abs_num {
+        if abs != episode || season > 1 {
+            push_unique(
+                &mut fallback,
+                &primary,
+                format!("{search_title} 1x{abs:02}"),
+            );
+            if abs >= 100 {
+                push_unique(
+                    &mut fallback,
+                    &primary,
+                    format!("{search_title} 01x{abs:03}"),
+                );
+            }
+        }
+    }
+    for es_t in es_vars {
+        push_unique(
+            &mut fallback,
+            &primary,
+            format!("{es_t} {season}x{episode:02}"),
+        );
+        push_unique(
+            &mut fallback,
+            &primary,
+            format!("{es_t} S{season:02}E{episode:02}"),
+        );
+    }
+    for alt_t in alt_refs.iter().take(PRIMARY_ALT_TITLES_COUNT) {
+        let clean_alt = strip_trailing_year_suffix(alt_t);
+        if clean_alt.is_empty() {
+            continue;
+        }
+        push_unique(
+            &mut fallback,
+            &primary,
+            format!("{clean_alt} {season}x{episode:02}"),
+        );
+        push_unique(
+            &mut fallback,
+            &primary,
+            format!("{clean_alt} S{season:02}E{episode:02}"),
+        );
+    }
+
+    (primary, fallback)
+}
+
+/// Comprueba si un lote de resultados contiene al menos un candidato fuerte en Castellano o Dual
+/// que permite omitir la ronda de consultas de respaldo.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn is_strong_episode_hit(
+    releases: &[ScoredRelease],
+    item: &MediaItem,
+    alt_refs: &[&str],
+    ep_id: &str,
+    season: u32,
+    episode: u32,
+    abs_num: Option<u32>,
+    ag_state: &AutoGrabberState,
+) -> bool {
+    releases.iter().any(|r| {
+        !r.is_rejected
+            && r.score >= STRONG_EPISODE_HIT_SCORE
+            && (r.language == "Castellano" || r.language == "Dual")
+            && !ag_state.is_release_blacklisted(ep_id, &r.hash, &r.title)
+            && matches_release_with_options(
+                &r.title,
+                &item.title,
+                item.original_title.as_deref(),
+                alt_refs,
+                item.year,
+                false,
+                Some((season, episode)),
+                abs_num,
+            )
+    })
 }
 
 impl AutoGrabber {
@@ -396,6 +580,7 @@ impl AutoGrabber {
                 is_episode_eligible_for_search(
                     ep,
                     item,
+                    &episodes,
                     ag_state,
                     today_str.as_str(),
                     current_year,
@@ -494,9 +679,9 @@ impl AutoGrabber {
                     Some(json!({ "season": season_num, "queries": pack_queries })),
                 );
 
-                let pack_futs = pack_queries
-                    .iter()
-                    .map(|q| aggregator.search_all(state, q, false, &item.quality_profile));
+                let pack_futs = pack_queries.iter().map(|q| {
+                    aggregator.search_external_only(state, q, false, &item.quality_profile)
+                });
                 let pack_batches = join_all(pack_futs).await;
 
                 let mut valid_packs = Vec::new();
@@ -751,7 +936,11 @@ impl AutoGrabber {
                     base_queries.push(es_t.clone());
                 }
             }
-            for alt_title in ext_details.alternative_titles.iter().take(4) {
+            for alt_title in ext_details
+                .alternative_titles
+                .iter()
+                .take(PRIMARY_ALT_TITLES_COUNT)
+            {
                 let clean_alt = strip_trailing_year_suffix(alt_title);
                 if !clean_alt.is_empty()
                     && !base_queries
@@ -780,6 +969,41 @@ impl AutoGrabber {
                 for r in rels {
                     if seen_base_links.insert(r.link.clone()) {
                         base_series_releases.push(r);
+                    }
+                }
+            }
+
+            // Si el pool sigue siendo escaso, consultar los alias secundarios (puestos 3.º y 4.º).
+            if base_series_releases.len() < MIN_SECONDARY_ALT_POOL_SIZE {
+                let mut secondary_queries = Vec::new();
+                for alt_title in ext_details
+                    .alternative_titles
+                    .iter()
+                    .skip(PRIMARY_ALT_TITLES_COUNT)
+                    .take(SECONDARY_ALT_TITLES_COUNT)
+                {
+                    let clean_alt = strip_trailing_year_suffix(alt_title);
+                    if !clean_alt.is_empty()
+                        && !base_queries
+                            .iter()
+                            .any(|q| q.eq_ignore_ascii_case(clean_alt))
+                        && !secondary_queries
+                            .iter()
+                            .any(|q: &String| q.eq_ignore_ascii_case(clean_alt))
+                    {
+                        secondary_queries.push(clean_alt.to_string());
+                    }
+                }
+                if !secondary_queries.is_empty() {
+                    let sec_futs = secondary_queries
+                        .iter()
+                        .map(|q| aggregator.search_all(state, q, false, &item.quality_profile));
+                    for rels in join_all(sec_futs).await {
+                        for r in rels {
+                            if seen_base_links.insert(r.link.clone()) {
+                                base_series_releases.push(r);
+                            }
+                        }
                     }
                 }
             }
@@ -837,52 +1061,47 @@ impl AutoGrabber {
                         )
                 });
                 let es_vars = &es_variants;
+                let alt_refs_slice = &alt_refs;
+                let ep_id = &ep.id;
+                let ep_season = ep.season_number;
+                let ep_num = ep.episode_number;
+                let ag_state_ref = &*ag_state;
                 async move {
                     if has_pool_hit {
                         return Vec::new();
                     }
-                    let mut ep_queries = vec![
-                        format!(
-                            "{search_title} S{:02}E{:02}",
-                            ep.season_number, ep.episode_number
-                        ),
-                        format!(
-                            "{search_title} {}x{:02}",
-                            ep.season_number, ep.episode_number
-                        ),
-                    ];
-                    if ep.episode_number >= 100 {
-                        ep_queries.push(format!(
-                            "{search_title} {:02}x{:03}",
-                            ep.season_number, ep.episode_number
-                        ));
-                    }
-                    if ep.season_number >= 1 && ep.episode_number < 100 {
-                        let cap_code = ep.season_number * 100 + ep.episode_number;
-                        ep_queries.push(format!("{search_title} Cap.{cap_code}"));
-                    }
-                    if let Some(abs) = abs_num {
-                        ep_queries.push(format!("{search_title} {abs:03}"));
-                        if abs != ep.episode_number || ep.season_number > 1 {
-                            ep_queries.push(format!("{search_title} 01x{abs:03}"));
-                            ep_queries.push(format!("{search_title} 1x{abs:02}"));
-                        }
-                    }
-                    for es_t in es_vars {
-                        ep_queries.push(format!(
-                            "{es_t} {}x{:02}",
-                            ep.season_number, ep.episode_number
-                        ));
-                        ep_queries.push(format!(
-                            "{es_t} S{:02}E{:02}",
-                            ep.season_number, ep.episode_number
-                        ));
-                    }
-
-                    let ep_futs = ep_queries
+                    let (primary_queries, fallback_queries) = build_episode_search_query_rounds(
+                        search_title,
+                        ep_season,
+                        ep_num,
+                        abs_num,
+                        es_vars,
+                        alt_refs_slice,
+                    );
+                    let primary_futs = primary_queries
                         .iter()
                         .map(|q| aggregator.search_all(state, q, false, &item.quality_profile));
-                    join_all(ep_futs).await
+                    let mut batches = join_all(primary_futs).await;
+
+                    let has_strong_hit = batches.iter().any(|rels| {
+                        is_strong_episode_hit(
+                            rels,
+                            item,
+                            alt_refs_slice,
+                            ep_id,
+                            ep_season,
+                            ep_num,
+                            abs_num,
+                            ag_state_ref,
+                        )
+                    });
+                    if !has_strong_hit && !fallback_queries.is_empty() {
+                        let fallback_futs = fallback_queries
+                            .iter()
+                            .map(|q| aggregator.search_all(state, q, false, &item.quality_profile));
+                        batches.extend(join_all(fallback_futs).await);
+                    }
+                    batches
                 }
             });
             let chunk_batches = join_all(chunk_futs).await;

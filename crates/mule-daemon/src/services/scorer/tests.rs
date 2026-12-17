@@ -993,3 +993,215 @@ fn accepts_spanish_t1_complete_season_pack_for_south_park() {
     );
     assert!(res.score >= 25, "puntuación insuficiente: {}", res.score);
 }
+
+#[test]
+fn test_anime_apothecary_diaries_scoring_and_matching() {
+    // 1. Episodio HEVC 10-bit de 157 MB en Castellano debe aceptarse (bajo 180 MB pero >= 110 MB)
+    let nara_157mb = evaluate_release(
+        "Los.Diarios.De.La.Boticaria.2x07.El.templo.de.la.eleccion.(Spa-Jap-Spanishsub).HDrip.1080.HEVC.10b-AC3.by.nara.mkv",
+        "ed2k",
+        "ed2k://|file|nara|164626432|0123456789abcdef0123456789abcdef|/",
+        "0123456789abcdef0123456789abcdef",
+        157 * 1024 * 1024,
+        3,
+        "eD2k/Server+Kad",
+        false,
+        "1080p-es",
+        "es",
+    );
+    assert!(
+        !nara_157mb.is_rejected,
+        "episodio HEVC 10b de 157 MB rechazado: {:?}",
+        nara_157mb.rejection_reason
+    );
+    assert_eq!(nara_157mb.language, "Dual");
+    assert_eq!(nara_157mb.quality, "1080p");
+
+    // 2. Archivo eD2K individual con "3rd Season" y "[MultiSub]" (447 MB) no debe tratarse como pack de 900 MB ni Unknown
+    let erai_multisub = evaluate_release(
+        "[Erai-raws] Kusuriya no Hitorigoto 3rd Season - 11 [1080p CR WEBRip HEVC AAC][MultiSub][D62D857E].mkv",
+        "ed2k",
+        "ed2k://|file|erai|468713472|abcdef0123456789abcdef0123456789|/",
+        "abcdef0123456789abcdef0123456789",
+        447 * 1024 * 1024,
+        4,
+        "eD2k/Server+Kad",
+        false,
+        "1080p-es",
+        "es",
+    );
+    assert!(
+        !erai_multisub.is_rejected,
+        "episodio [MultiSub] rechazado: {:?}",
+        erai_multisub.rejection_reason
+    );
+    assert_eq!(erai_multisub.language, "VOSE");
+
+    // 3. Episodio 1080p H.264 sin códec eficiente por debajo de 180 MB sigue rechazado
+    let h264_small = evaluate_release(
+        "The.Apothecary.Diaries.S01E01.1080p.WEB-DL.H264.Castellano.mkv",
+        "ed2k",
+        "ed2k://|file|h264|157286400|fedcba9876543210fedcba9876543210|/",
+        "fedcba9876543210fedcba9876543210",
+        150 * 1024 * 1024,
+        5,
+        "eD2k/Kad",
+        false,
+        "1080p-es",
+        "es",
+    );
+    assert!(h264_small.is_rejected);
+
+    // 4. Archivo sin etiqueta de idioma sigue rechazado como Unknown
+    let unknown_lang = evaluate_release(
+        "Los diarios de la boticaria 1x01.mkv",
+        "ed2k",
+        "ed2k://|file|unk|1412431872|11111111111111111111111111111111|/",
+        "11111111111111111111111111111111",
+        1347 * 1024 * 1024,
+        2,
+        "eD2k/Kad",
+        false,
+        "1080p-es",
+        "es",
+    );
+    assert!(unknown_lang.is_rejected);
+    assert_eq!(unknown_lang.language, "Unknown");
+
+    // 5. Numeración híbrida S02E47 cuando se busca S02E23 (absoluto 47)
+    assert!(matches_release_with_options(
+        "The Apothecary Diaries - S02E47 [1080p] [ESP-JAP] [SANDISKO].mkv",
+        "The Apothecary Diaries",
+        None,
+        &[],
+        Some(2023),
+        false,
+        Some((2, 23)),
+        Some(47),
+    ));
+    assert!(!matches_release_with_options(
+        "The Apothecary Diaries - S02E47 [1080p] [ESP-JAP] [SANDISKO].mkv",
+        "The Apothecary Diaries",
+        None,
+        &[],
+        Some(2023),
+        false,
+        Some((2, 22)),
+        Some(46),
+    ));
+
+    // 6. Coincidencia con título Romaji y "3rd Season - 11"
+    let alts = ["Los diarios de la boticaria", "Kusuriya no Hitorigoto"];
+    assert!(matches_release_with_options(
+        "[Erai-raws] Kusuriya no Hitorigoto 3rd Season - 11 [1080p CR WEBRip HEVC AAC][MultiSub][D62D857E].mkv",
+        "The Apothecary Diaries",
+        None,
+        &alts,
+        Some(2023),
+        false,
+        Some((3, 11)),
+        Some(59),
+    ));
+
+    // 7. Coincidencia con título en español
+    assert!(matches_release_with_options(
+        "Los.Diarios.De.La.Boticaria.2x21.El.Hoyo.(Spa-Jap-Spanishsub).HDrip.1080.HEVC.10b-AC3.by.nara.mkv",
+        "The Apothecary Diaries",
+        None,
+        &alts,
+        Some(2023),
+        false,
+        Some((2, 21)),
+        Some(45),
+    ));
+
+    // 8. Sufijo de revisión de fansub (14v2) y marcador 2nd Cour
+    assert!(matches_release_with_options(
+        "[CameEsp] Kusuriya no Hitorigoto - 14v2 [1080p][ESP-ENG][mkv].mkv",
+        "The Apothecary Diaries",
+        None,
+        &alts,
+        Some(2023),
+        false,
+        Some((1, 14)),
+        Some(14),
+    ));
+    assert!(!matches_release_with_options(
+        "[CameEsp] Kusuriya no Hitorigoto - 14v2 [1080p][ESP-ENG][mkv].mkv",
+        "The Apothecary Diaries",
+        None,
+        &alts,
+        Some(2023),
+        false,
+        Some((1, 15)),
+        Some(15),
+    ));
+    assert!(matches_release_with_options(
+        "Spy x Family 2nd Cour - 03 [1080p][MultiSub].mkv",
+        "Spy x Family",
+        None,
+        &[],
+        Some(2022),
+        false,
+        Some((2, 3)),
+        Some(15),
+    ));
+
+    // 9. Clasificación Dual para Castellano + Japonés ([ESP-JAP])
+    let sandisko_dual = evaluate_release(
+        "The Apothecary Diaries - S02E47 [1080p] [ESP-JAP] [SANDISKO].mkv",
+        "ed2k",
+        "ed2k://|file|sandisko|569376768|33333333333333333333333333333333|/",
+        "33333333333333333333333333333333",
+        543 * 1024 * 1024,
+        2,
+        "eD2k/Kad",
+        false,
+        "1080p-es",
+        "es",
+    );
+    assert!(!sandisko_dual.is_rejected);
+    assert_eq!(sandisko_dual.language, "Dual");
+
+    // 10. Perfil 1080p-vose prioriza VOSE sobre Castellano puro y mantiene rechazo de Unknown
+    let vose_pref = evaluate_release(
+        "[Erai-raws] Kusuriya no Hitorigoto 3rd Season - 11 [1080p CR WEBRip HEVC AAC][MultiSub][D62D857E].mkv",
+        "ed2k",
+        "ed2k://|file|vose|468713472|44444444444444444444444444444444|/",
+        "44444444444444444444444444444444",
+        447 * 1024 * 1024,
+        4,
+        "eD2k/Kad",
+        false,
+        "1080p-vose",
+        "es",
+    );
+    let cast_only = evaluate_release(
+        "Kusuriya.no.Hitorigoto.S03E11.1080p.WEB-DL.HEVC.Castellano.mkv",
+        "ed2k",
+        "ed2k://|file|cast|468713472|55555555555555555555555555555555|/",
+        "55555555555555555555555555555555",
+        447 * 1024 * 1024,
+        4,
+        "eD2k/Kad",
+        false,
+        "1080p-vose",
+        "es",
+    );
+    let unk_vose_prof = evaluate_release(
+        "Kusuriya no Hitorigoto S03E11.mkv",
+        "ed2k",
+        "ed2k://|file|unk2|468713472|66666666666666666666666666666666|/",
+        "66666666666666666666666666666666",
+        447 * 1024 * 1024,
+        4,
+        "eD2k/Kad",
+        false,
+        "1080p-vose",
+        "es",
+    );
+    assert!(!vose_pref.is_rejected);
+    assert!(!cast_only.is_rejected);
+    assert!(vose_pref.score > cast_only.score);
+    assert!(unk_vose_prof.is_rejected);
+}

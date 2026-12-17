@@ -7,7 +7,7 @@
       <stop offset="100%" stop-color="#050810" stop-opacity="0" />
     </radialGradient>
     <linearGradient id="ecGrad" x1="42" y1="26" x2="138" y2="112" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#00f5d4" />
+      <stop offset="0%" stop-color="#5e6ad2" />
       <stop offset="60%" stop-color="#38bdf8" />
       <stop offset="100%" stop-color="#a78bfa" />
     </linearGradient>
@@ -20,7 +20,7 @@
   <line x1="46" y1="54" x2="134" y2="54" stroke="rgba(255,255,255,0.12)" stroke-width="1.2" />
 
   <!-- Anillas superiores -->
-  <line x1="68" y1="26" x2="68" y2="40" stroke="#00f5d4" stroke-width="2.4" stroke-linecap="round" />
+  <line x1="68" y1="26" x2="68" y2="40" stroke="#5e6ad2" stroke-width="2.4" stroke-linecap="round" />
   <line x1="112" y1="26" x2="112" y2="40" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" />
 
   <!-- Celdas de días -->
@@ -34,5 +34,5 @@
     <rect x="112" y="81" width="12" height="10" rx="2.5" />
   </g>
   <!-- Día destacado con destello -->
-  <rect x="94" y="81" width="12" height="10" rx="2.5" fill="#00f5d4" fill-opacity="0.78" />
+  <rect x="94" y="81" width="12" height="10" rx="2.5" fill="#5e6ad2" fill-opacity="0.78" />
 </svg>

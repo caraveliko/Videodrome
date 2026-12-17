@@ -1127,6 +1127,12 @@ impl Database {
         media::get_episode_counts_by_media(&self.conn)
     }
 
+    pub fn get_episode_download_ids_by_media(
+        &self,
+    ) -> Result<std::collections::HashMap<String, Vec<String>>, CoreError> {
+        media::get_episode_download_ids_by_media(&self.conn)
+    }
+
     pub fn get_episode_by_id(&self, episode_id: &str) -> Result<Option<EpisodeItem>, CoreError> {
         media::get_episode_by_id(&self.conn, episode_id)
     }

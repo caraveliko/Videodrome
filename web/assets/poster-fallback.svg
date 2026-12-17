@@ -7,12 +7,12 @@
       <stop offset="100%" stop-color="#070a12" />
     </linearGradient>
     <radialGradient id="pfGlow" cx="50%" cy="42%" r="48%">
-      <stop offset="0%" stop-color="#00e5c8" stop-opacity="0.24" />
+      <stop offset="0%" stop-color="#5e6ad2" stop-opacity="0.24" />
       <stop offset="58%" stop-color="#38bdf8" stop-opacity="0.09" />
       <stop offset="100%" stop-color="#070a12" stop-opacity="0" />
     </radialGradient>
     <linearGradient id="pfStroke" x1="40" y1="60" x2="200" y2="300" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#00e5c8" stop-opacity="0.6" />
+      <stop offset="0%" stop-color="#5e6ad2" stop-opacity="0.6" />
       <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.4" />
       <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0.3" />
     </linearGradient>
@@ -27,13 +27,13 @@
   <circle cx="120" cy="150" r="42" fill="#09101d" fill-opacity="0.7" stroke="url(#pfStroke)" stroke-width="1.5" />
 
   <!-- Nodos periféricos -->
-  <circle cx="120" cy="86" r="3.2" fill="#00e5c8" />
+  <circle cx="120" cy="86" r="3.2" fill="#5e6ad2" />
   <circle cx="175.4" cy="182" r="3" fill="#38bdf8" />
   <circle cx="64.6" cy="182" r="3" fill="#8b5cf6" />
 
   <!-- Trazo de pulso en el centro -->
   <path d="M 92 150 H 104 L 110 134 L 118 166 L 125 140 L 131 155 L 135 150 H 148"
-        stroke="#00e5c8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+        stroke="#5e6ad2" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
 
   <!-- Marca discreta inferior -->
   <line x1="76" y1="248" x2="164" y2="248" stroke="url(#pfStroke)" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round" />

@@ -67,7 +67,7 @@ pub async fn handle_media_list(
     let filter_type = params.as_ref().and_then(|p| p["type"].as_str());
     let filter_status = params.as_ref().and_then(|p| p["status"].as_str());
 
-    let (items, episode_counts) = {
+    let (items, episode_counts, episode_download_ids) = {
         let dl_svc = state.downloads.lock().await;
         let items = dl_svc
             .db()
@@ -77,7 +77,11 @@ pub async fn handle_media_list(
             .db()
             .get_episode_counts_by_media()
             .unwrap_or_default();
-        (items, episode_counts)
+        let episode_download_ids = dl_svc
+            .db()
+            .get_episode_download_ids_by_media()
+            .unwrap_or_default();
+        (items, episode_counts, episode_download_ids)
     };
 
     let last_statuses = crate::services::AutoGrabber::get_last_statuses_map(state).await;
@@ -94,6 +98,11 @@ pub async fn handle_media_list(
                 );
             }
             if item.media_type == "tv" {
+                if let Some(dl_ids) = episode_download_ids.get(&item.id) {
+                    if !dl_ids.is_empty() {
+                        obj.insert("episodeDownloadIds".to_string(), serde_json::json!(dl_ids));
+                    }
+                }
                 if let Some(summary) = episode_counts.get(&item.id) {
                     if summary.total > 0 {
                         obj.insert(

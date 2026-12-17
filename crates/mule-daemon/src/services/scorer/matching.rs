@@ -257,12 +257,19 @@ fn parse_candidate_release_structure(
 
     let main_segment = &trimmed[..first_boundary_idx];
     let main_norm = normalize_accents_and_symbols(main_segment);
+    let main_words: Vec<&str> = main_norm.split_whitespace().collect();
     let mut main_title_tokens = Vec::new();
 
-    for w in main_norm.split_whitespace() {
+    for (idx, &w) in main_words.iter().enumerate() {
+        let is_ordinal_season_prefix = parse_ordinal_season_token(w).is_some()
+            && main_words
+                .get(idx + 1)
+                .is_some_and(|&next| matches!(next, "season" | "temporada" | "cour"));
         if is_year_token(w).is_some()
             || is_episode_marker_token(w)
             || RELEASE_METADATA_BOUNDARY_TOKENS.contains(&w)
+            || is_ordinal_season_prefix
+            || w == "cour"
         {
             break;
         }
@@ -601,8 +608,45 @@ fn matches_tv_episode_marker(candidate_title: &str, season: u32, episode: u32) -
     extract_tv_episode_numbers(candidate_title, season).contains(&episode)
 }
 
-/// Comprueba si el título candidato coincide con un episodio de anime por temporada+episodio
-/// o por su número absoluto (`1x36`, `036`, `- 36`, `[036]`, `Cap.36`, `E036`, `EP36`).
+/// Extrae el número de temporada desde un ordinal inglés habitual en anime (`1st`..`20th`).
+fn parse_ordinal_season_token(w: &str) -> Option<u32> {
+    let digits = w
+        .strip_suffix("st")
+        .or_else(|| w.strip_suffix("nd"))
+        .or_else(|| w.strip_suffix("rd"))
+        .or_else(|| w.strip_suffix("th"))?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let val = digits.parse::<u32>().ok()?;
+    if (1..=20).contains(&val) {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+/// Extrae el número de episodio desde un token numérico puro o con sufijo de revisión de fansub
+/// (p. ej. `"14"` -> `Some(14)`, `"14v2"` -> `Some(14)`, `"05v3"` -> `Some(5)`).
+fn parse_episode_token_with_revision(w: &str) -> Option<u32> {
+    if !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()) {
+        return w.parse::<u32>().ok();
+    }
+    if let Some((left, right)) = w.split_once('v') {
+        if !left.is_empty()
+            && left.chars().all(|c| c.is_ascii_digit())
+            && right.len() == 1
+            && right.chars().all(|c| ('1'..='9').contains(&c))
+        {
+            return left.parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+/// Comprueba si el título candidato coincide con un episodio de anime por temporada+episodio,
+/// por marcador de temporada/parte/cour (`3rd Season - 11`, `2nd Cour - 03`, `Part 2 - 03`) o por su
+/// número absoluto con o sin sufijo de revisión (`1x36`, `S02E47`, `14v2`, `036`, `E036`, `EP36`).
 fn matches_anime_episode_marker(
     candidate_title: &str,
     season: u32,
@@ -612,6 +656,33 @@ fn matches_anime_episode_marker(
     if matches_tv_episode_marker(candidate_title, season, episode) {
         return true;
     }
+
+    let norm = normalize_accents_and_symbols(candidate_title);
+    let words: Vec<&str> = norm.split_whitespace().collect();
+
+    // Formatos frecuentes de anime con temporada/parte/cour explícitos + número de episodio:
+    // "3rd Season - 11", "2nd Cour - 03", "Season 3 - 11", "Part 2 - 03"
+    for (idx, &w) in words.iter().enumerate() {
+        if matches!(w, "season" | "temporada" | "part" | "cour") {
+            let ep_token_opt = if idx > 0
+                && parse_ordinal_season_token(words[idx - 1]) == Some(season)
+            {
+                words.get(idx + 1).copied()
+            } else if words.get(idx + 1).and_then(|next| next.parse::<u32>().ok()) == Some(season) {
+                words.get(idx + 2).copied()
+            } else {
+                None
+            };
+            if let Some(ep_tok) = ep_token_opt {
+                if let Some(ep_val) = parse_episode_token_with_revision(ep_tok) {
+                    if ep_val == episode || absolute_episode == Some(ep_val) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
     let Some(abs_ep) = absolute_episode else {
         return false;
     };
@@ -622,34 +693,38 @@ fn matches_anime_episode_marker(
     if matches_tv_episode_marker(candidate_title, 1, abs_ep) {
         return true;
     }
+    // 1b. Numeración híbrida de temporada actual + episodio absoluto (p. ej. "S02E47" para T02E23)
+    if season > 1 && abs_ep != episode && matches_tv_episode_marker(candidate_title, season, abs_ep)
+    {
+        return true;
+    }
 
-    // 2. Numeración absoluta suelta ("Naruto - 036", "Naruto 036 [1080p]", "Naruto Cap.36", "Naruto E036")
-    let norm = normalize_accents_and_symbols(candidate_title);
-    let words: Vec<&str> = norm.split_whitespace().collect();
+    // 2. Numeración absoluta suelta ("Naruto - 036", "Kusuriya - 14v2", "Naruto E036")
     for (idx, &w) in words.iter().enumerate() {
-        // Ignorar si va precedido de palabra de temporada (p. ej. "Temporada 2")
-        if idx > 0 && matches!(words[idx - 1], "temporada" | "season" | "temp") {
+        // Ignorar si va precedido de palabra de temporada/parte/cour (p. ej. "Temporada 2")
+        if idx > 0
+            && matches!(
+                words[idx - 1],
+                "temporada" | "season" | "temp" | "part" | "cour"
+            )
+        {
             continue;
         }
-        // Formatos con prefijo explícito: e036, ep036
+        // Formatos con prefijo explícito: e036, ep036, e14v2
         if let Some(rest) = w.strip_prefix("ep").or_else(|| w.strip_prefix('e')) {
-            if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
-                if let Ok(n) = rest.parse::<u32>() {
-                    if n == abs_ep {
-                        return true;
-                    }
+            if let Some(n) = parse_episode_token_with_revision(rest) {
+                if n == abs_ep {
+                    return true;
                 }
             }
         }
-        // Token numérico puro (excluyendo años 1900..=2099, resoluciones y códecs)
-        if w.chars().all(|c| c.is_ascii_digit()) {
-            if let Ok(n) = w.parse::<u32>() {
-                if n == abs_ep
-                    && !matches!(n, 264 | 265 | 480 | 576 | 720 | 1080 | 2160)
-                    && !(1900..=2099).contains(&n)
-                {
-                    return true;
-                }
+        // Token numérico puro o con revisión (excluyendo años 1900..=2099, resoluciones y códecs)
+        if let Some(n) = parse_episode_token_with_revision(w) {
+            if n == abs_ep
+                && !matches!(n, 264 | 265 | 480 | 576 | 720 | 1080 | 2160)
+                && !(1900..=2099).contains(&n)
+            {
+                return true;
             }
         }
     }
@@ -946,9 +1021,7 @@ fn matches_series_or_movie_title_tokens(
                 .strip_prefix("ep")
                 .or_else(|| cw.strip_prefix('e'))
                 .unwrap_or(cw);
-            !num_str.is_empty()
-                && num_str.chars().all(|c| c.is_ascii_digit())
-                && num_str.parse::<u32>().ok() == Some(abs_ep)
+            parse_episode_token_with_revision(num_str) == Some(abs_ep)
         };
 
         // En anime con numeración absoluta (p. ej. "Naruto - 036 - Clones contra clones"), los tokens

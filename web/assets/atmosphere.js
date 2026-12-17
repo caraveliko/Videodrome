@@ -21,30 +21,29 @@
     '.atmosphere-card',
     '.share-folder-card',
   ].join(', ');
+  const DEFAULT_ATMOSPHERE = 'indigo';
   const VALID_ATMOSPHERES = new Set([
-    'aurora',
-    'cinema',
-    'silk',
-    'obsidian',
-    'black',
+    'indigo',
     'graphite',
-    'midnight',
-    'emerald',
-    'violet',
+    'cinema',
+    'black',
     'daylight',
   ]);
+  const LEGACY_ATMOSPHERE_MAP = {
+    aurora: 'indigo',
+    silk: 'indigo',
+    obsidian: 'indigo',
+    midnight: 'indigo',
+    violet: 'indigo',
+    emerald: 'graphite',
+  };
 
   const THEME_COLORS = {
-    aurora: '#050810',
-    cinema: '#08070a',
-    silk: '#060911',
-    obsidian: '#05070d',
-    black: '#000000',
+    indigo: '#0b0d12',
     graphite: '#111318',
-    midnight: '#0a1020',
-    emerald: '#071412',
-    violet: '#0f0d17',
-    daylight: '#f4f6fb',
+    cinema: '#0e0d0c',
+    black: '#000000',
+    daylight: '#f5f6f8',
   };
 
   let mediaBackdropTimer = null;
@@ -54,15 +53,28 @@
   let lastSpotlightCard = null;
 
   /**
+   * Resuelve el identificador de paleta migrando temas heredados al catálogo editorial.
+   */
+  function resolveAtmosphere(name) {
+    if (VALID_ATMOSPHERES.has(name)) {
+      return name;
+    }
+    if (name && Object.prototype.hasOwnProperty.call(LEGACY_ATMOSPHERE_MAP, name)) {
+      return LEGACY_ATMOSPHERE_MAP[name];
+    }
+    return DEFAULT_ATMOSPHERE;
+  }
+
+  /**
    * Aplica la atmósfera seleccionada al documento y actualiza controles visuales.
    */
   function applyAtmosphere(name, persist = true) {
-    const chosen = VALID_ATMOSPHERES.has(name) ? name : 'aurora';
+    const chosen = resolveAtmosphere(name);
     document.documentElement.dataset.atmosphere = chosen;
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', THEME_COLORS[chosen] || '#050810');
+      metaTheme.setAttribute('content', THEME_COLORS[chosen] || '#0b0d12');
     }
 
     document.querySelectorAll('.atmosphere-card[data-atmosphere-choice]').forEach((card) => {
@@ -71,7 +83,7 @@
       card.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
 
-    if (persist) {
+    if (persist || (name && name !== chosen)) {
       try {
         localStorage.setItem(STORAGE_ATMOSPHERE_KEY, chosen);
       } catch (_) {
@@ -245,11 +257,11 @@
    * Inicializa eventos de cierre y el backdrop ambiental de Cine & Series.
    */
   function initAtmosphereController() {
-    let savedAtm = 'aurora';
+    let savedAtm = DEFAULT_ATMOSPHERE;
     let savedIntensity = '85';
     let savedDynamicFx = 'on';
     try {
-      savedAtm = localStorage.getItem(STORAGE_ATMOSPHERE_KEY) || 'aurora';
+      savedAtm = localStorage.getItem(STORAGE_ATMOSPHERE_KEY) || DEFAULT_ATMOSPHERE;
       savedIntensity = localStorage.getItem(STORAGE_INTENSITY_KEY) || '85';
       savedDynamicFx = localStorage.getItem(STORAGE_DYNAMIC_FX_KEY) || 'on';
     } catch (_) {

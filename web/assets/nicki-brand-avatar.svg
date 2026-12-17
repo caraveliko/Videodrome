@@ -8,10 +8,10 @@
     <linearGradient id="nbRing" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#f72585"/>
       <stop offset="50%" stop-color="#94a3b8"/>
-      <stop offset="100%" stop-color="#00f5d4"/>
+      <stop offset="100%" stop-color="#5e6ad2"/>
     </linearGradient>
     <linearGradient id="nbVisor" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00f5d4"/>
+      <stop offset="0%" stop-color="#5e6ad2"/>
       <stop offset="50%" stop-color="#7209b7"/>
       <stop offset="100%" stop-color="#f72585"/>
     </linearGradient>

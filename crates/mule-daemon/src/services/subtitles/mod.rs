@@ -155,6 +155,16 @@ pub fn build_media_blacklist_key(media_id: &str, season_ep: Option<(u32, u32)>) 
     }
 }
 
+/// Comprueba si el análisis `ffprobe` del archivo detectó al menos una pista de subtítulos en español embebida.
+pub(crate) fn has_embedded_spanish_subtitle_stream(probe: &MediaProbeInfo) -> bool {
+    probe.subtitle_languages.iter().any(|lang| {
+        matches!(
+            lang.trim().to_ascii_lowercase().as_str(),
+            "spa" | "es" | "esp" | "es-es" | "es-419" | "spanish" | "castellano"
+        )
+    })
+}
+
 /// Servicio principal de gestión, descarga, validación y sincronización de subtítulos.
 pub struct SubtitleService;
 
@@ -621,9 +631,12 @@ impl SubtitleService {
         }
 
         let probe = probe_video_file(video_path).await;
-        if normalized_lang == "es" && probe.has_spanish_subtitles && probe.has_spanish_audio {
+        if normalized_lang == "es"
+            && (has_embedded_spanish_subtitle_stream(&probe)
+                || (probe.has_spanish_subtitles && probe.has_spanish_audio))
+        {
             info!(
-                "[SUBTITLES] '{}' ya incorpora audio y subtítulos en español; se omite descarga externa.",
+                "[SUBTITLES] '{}' ya incorpora subtítulos en español embebidos; se omite descarga externa.",
                 video_path.display()
             );
             return Ok(None);
@@ -833,5 +846,31 @@ impl SubtitleService {
         json!({
             "downloaded": downloaded
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_embedded_spanish_subtitle_stream_even_with_japanese_audio() {
+        let probe_with_spa = MediaProbeInfo {
+            audio_languages: vec!["jpn".to_string()],
+            subtitle_languages: vec!["eng".to_string(), "spa".to_string()],
+            has_spanish_audio: false,
+            has_spanish_subtitles: true,
+            ..Default::default()
+        };
+        assert!(has_embedded_spanish_subtitle_stream(&probe_with_spa));
+
+        let probe_without_spa = MediaProbeInfo {
+            audio_languages: vec!["jpn".to_string()],
+            subtitle_languages: vec!["eng".to_string()],
+            has_spanish_audio: false,
+            has_spanish_subtitles: false,
+            ..Default::default()
+        };
+        assert!(!has_embedded_spanish_subtitle_stream(&probe_without_spa));
     }
 }

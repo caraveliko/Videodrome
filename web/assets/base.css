@@ -55,27 +55,55 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+/* Barra de desplazamiento: paleta índigo cine profundo y adaptación para tema claro */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: #323b56 rgba(11, 13, 20, 0.72);
+  }
+  :root[data-atmosphere="daylight"] * {
+    scrollbar-color: #9aa6be rgba(15, 23, 42, 0.06);
+  }
 }
 ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+  width: 14px;
+  height: 12px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(8, 12, 24, 0.32);
+  background: rgba(11, 13, 20, 0.72);
   border-radius: 999px;
+  border: 1px solid rgba(94, 106, 210, 0.14);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.45);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
+  background: linear-gradient(180deg, #323b56 0%, #242b42 100%);
   border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: content-box;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  min-height: 48px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.48);
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  background: linear-gradient(180deg, #6875dd 0%, #505cc2 100%);
   border: 2px solid transparent;
-  background-clip: content-box;
+  background-clip: padding-box;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 8px rgba(94, 106, 210, 0.22);
+}
+:root[data-atmosphere="daylight"] ::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.08);
+  box-shadow: none;
+}
+:root[data-atmosphere="daylight"] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #b6c0d4 0%, #9aa6be 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+:root[data-atmosphere="daylight"] ::-webkit-scrollbar-thumb:hover,
+:root[data-atmosphere="daylight"] ::-webkit-scrollbar-thumb:active {
+  background: linear-gradient(180deg, #5e6ad2 0%, #4b55b8 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 body {
   font-family: var(--font-sans);
@@ -86,6 +114,49 @@ body {
   height: 100vh;
   overflow: hidden;
   letter-spacing: -0.01em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Evita el arrastre fantasma y el resaltado azul accidental sobre pósteres e iconos */
+img {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Mantiene seleccionables campos editables, registros, inspector, hashes y sinopsis */
+input,
+textarea,
+[contenteditable="true"],
+pre,
+code,
+.selectable-text,
+#log-console-container,
+#log-console-container *,
+.log-entry,
+.log-entry *,
+.releases-live-log-row,
+.releases-live-log-row *,
+.ag-diag-item,
+.inspector-content,
+.inspector-content *,
+.dl-hash-muted,
+#series-detail-title,
+#media-sheet-original-title,
+#series-detail-overview {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Resaltado de selección coherente con la paleta de Videodrome */
+::selection {
+  background: rgba(var(--primary-rgb, 94, 106, 210), 0.30);
+  color: #ffffff;
+}
+:root[data-atmosphere="daylight"] ::selection {
+  background: rgba(79, 91, 213, 0.20);
+  color: #0f172a;
 }
 a:not(.btn) {
   color: #38bdf8;
@@ -234,41 +305,18 @@ main {
   overflow-y: auto;
   padding-right: 12px;
   scrollbar-gutter: stable;
-  scrollbar-width: auto;
-  scrollbar-color: rgba(56, 189, 248, 0.55) rgba(8, 12, 24, 0.45);
 }
 #tab-settings::-webkit-scrollbar,
 #tab-shares::-webkit-scrollbar,
-#tab-media::-webkit-scrollbar {
-  width: 14px;
+#tab-media::-webkit-scrollbar,
+.media-sheet-scroll::-webkit-scrollbar {
+  width: 16px;
 }
 #tab-settings::-webkit-scrollbar-track,
 #tab-shares::-webkit-scrollbar-track,
-#tab-media::-webkit-scrollbar-track {
-  background: rgba(8, 12, 24, 0.55);
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+#tab-media::-webkit-scrollbar-track,
+.media-sheet-scroll::-webkit-scrollbar-track {
   margin: 8px 0;
-}
-#tab-settings::-webkit-scrollbar-thumb,
-#tab-shares::-webkit-scrollbar-thumb,
-#tab-media::-webkit-scrollbar-thumb {
-  background: linear-gradient(180deg, rgba(56, 189, 248, 0.58), rgba(168, 85, 247, 0.58));
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-  min-height: 44px;
-  transition: background 0.2s ease;
-}
-#tab-settings::-webkit-scrollbar-thumb:hover,
-#tab-shares::-webkit-scrollbar-thumb:hover,
-#tab-media::-webkit-scrollbar-thumb:hover,
-#tab-settings::-webkit-scrollbar-thumb:active,
-#tab-shares::-webkit-scrollbar-thumb:active,
-#tab-media::-webkit-scrollbar-thumb:active {
-  background: linear-gradient(180deg, rgba(56, 189, 248, 0.95), rgba(168, 85, 247, 0.95));
-  border: 2px solid transparent;
-  background-clip: content-box;
 }
 .inspector-panel {
   flex-shrink: 0;
@@ -1359,24 +1407,14 @@ body.compact-mode td .btn-sm {
 .media-sheet-scroll {
   overflow-y: auto;
   flex: 1;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-}
-.media-sheet-scroll::-webkit-scrollbar {
-  width: 8px;
-}
-.media-sheet-scroll::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.2);
-}
-.media-sheet-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.22);
-  border-radius: 4px;
+  scrollbar-gutter: stable;
 }
 .media-sheet-hero {
   position: relative;
+  z-index: 5;
   padding: 28px 34px 26px 34px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  overflow: hidden;
+  overflow: visible;
   background: radial-gradient(circle at top right, rgba(30, 41, 59, 0.9), #0b0f17 75%);
 }
 .media-sheet-backdrop {
@@ -1386,7 +1424,7 @@ body.compact-mode td .btn-sm {
   background-position: center 20%;
   opacity: 0.28;
   filter: blur(4px) saturate(1.2);
-  transform: scale(1.04);
+  clip-path: inset(0);
   pointer-events: none;
 }
 .media-sheet-backdrop-gradient {
@@ -2813,34 +2851,38 @@ main {
   line-height: 1.3;
 }
 .media-card-body, .movie-info {
-  padding: 10px 12px;
+  padding: 9px 2px 2px 2px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  background: #0f172a;
+  gap: 2px;
+  background: transparent;
 }
 .media-card-title, .movie-title {
   font-weight: 600;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   line-height: 1.3;
   color: var(--text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 .media-card-meta, .movie-meta {
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   color: var(--text-muted);
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
-  margin-top: 2px;
+  gap: 6px;
+  margin-top: 0;
 }
 .media-meta-left {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+.media-meta-dot {
+  color: var(--text-dim);
 }
 .badge-quality-outline, .badge-1080p-es {
   border: 1px solid rgba(255, 255, 255, 0.15);
@@ -2873,29 +2915,40 @@ main {
   font-weight: 700;
   letter-spacing: 0.03em;
   line-height: 1.15;
-  border: 1px solid rgba(56, 189, 248, 0.38);
-  background: rgba(56, 189, 248, 0.12);
-  color: #7dd3fc;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-3);
+  color: var(--text-muted);
 }
 .badge-quality-pill.is-4k {
-  border-color: rgba(251, 191, 36, 0.48);
-  background: rgba(251, 191, 36, 0.14);
-  color: #fcd34d;
+  border-color: rgba(200, 150, 84, 0.45);
+  background: rgba(200, 150, 84, 0.14);
+  color: #d8aa6c;
 }
 .badge-quality-pill.is-1080p {
-  border-color: rgba(var(--primary-rgb), 0.45);
-  background: rgba(var(--primary-rgb), 0.14);
-  color: var(--primary);
+  border-color: var(--border);
+  background: var(--bg-surface-3);
+  color: var(--text);
 }
 .badge-quality-pill.is-720p {
-  border-color: rgba(96, 165, 250, 0.42);
-  background: rgba(96, 165, 250, 0.12);
-  color: #93c5fd;
+  border-color: var(--border-subtle);
+  background: var(--bg-surface-2);
+  color: var(--text-muted);
 }
 .badge-quality-pill.is-sd {
-  border-color: rgba(148, 163, 184, 0.35);
-  background: rgba(148, 163, 184, 0.12);
-  color: #cbd5e1;
+  border-color: var(--border-subtle);
+  background: transparent;
+  color: var(--text-dim);
+}
+.media-card .badge-quality-pill {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.media-card .badge-quality-pill.is-4k {
+  color: #d8aa6c;
 }
 .release-table-row:hover {
   background: rgba(255, 255, 255, 0.03);

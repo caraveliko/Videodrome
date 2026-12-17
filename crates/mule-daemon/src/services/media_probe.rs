@@ -30,7 +30,7 @@ const FPS_MILLI_SCALE: f64 = 1000.0;
 const MIN_VALID_FPS_MILLI: u32 = 10_000;
 const MAX_VALID_FPS_MILLI: u32 = 240_000;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaProbeInfo {
     pub width: Option<u32>,
@@ -281,6 +281,14 @@ fn build_probe_info(
 
     let final_es_audio = has_es_audio || fn_has_es || fn_has_dual;
     let final_en_audio = has_en_audio || fn_has_dual || lower_fn.contains("english");
+    let has_jpn_audio = audio_languages
+        .iter()
+        .any(|l| matches!(l.as_str(), "jpn" | "ja" | "jap"))
+        || lower_fn.contains("japones")
+        || lower_fn.contains("japonés")
+        || lower_fn.contains("japanese")
+        || lower_fn.contains("spa-jap")
+        || lower_fn.contains("esp-jap");
     let final_es_subs = has_es_subs || fn_has_vose;
     let has_foreign_only_audio = !audio_languages.is_empty()
         && !final_es_audio
@@ -288,7 +296,7 @@ fn build_probe_info(
             .iter()
             .all(|l| !matches!(l.as_str(), "und" | "spa" | "es" | "esp"));
 
-    let detected_language_profile = if final_es_audio && final_en_audio {
+    let detected_language_profile = if final_es_audio && (final_en_audio || has_jpn_audio) {
         "Dual".to_string()
     } else if final_es_audio {
         "Castellano".to_string()

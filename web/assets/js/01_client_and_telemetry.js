@@ -379,6 +379,7 @@ function updateSidebarDiskVolume(ids, label, vol, pct) {
   const usedEl = document.getElementById(ids.used);
   const pctEl = document.getElementById(ids.pct);
   const fillEl = document.getElementById(ids.fill);
+  const railFillEl = ids.railFill ? document.getElementById(ids.railFill) : null;
   const ringFg = document.getElementById(ids.ringFg);
   const ringTxt = document.getElementById(ids.ringTxt);
 
@@ -392,6 +393,11 @@ function updateSidebarDiskVolume(ids, label, vol, pct) {
     fillEl.style.width = `${pctRound}%`;
     fillEl.classList.remove('is-warn', 'is-crit');
     if (toneClass) fillEl.classList.add(toneClass);
+  }
+  if (railFillEl) {
+    railFillEl.style.width = `${pctRound}%`;
+    railFillEl.classList.remove('is-warn', 'is-crit');
+    if (toneClass) railFillEl.classList.add(toneClass);
   }
   if (ringFg) {
     const circ = 94.25;
@@ -466,11 +472,15 @@ async function refreshStorage() {
           used: 'sidebar-disk-used',
           pct: 'sidebar-disk-pct',
           fill: 'sidebar-disk-fill',
+          railFill: 'sidebar-disk-rail-fill',
           ringFg: 'sidebar-disk-ring-fg',
           ringTxt: 'sidebar-disk-ring-text'
         }, primaryLabel, primaryVol, primaryPct);
         const sbDiskWidget = document.getElementById('sidebar-disk-widget');
-        if (sbDiskWidget) sbDiskWidget.title = window.__sbPrimaryDiskTip;
+        if (sbDiskWidget) {
+          sbDiskWidget.title = window.__sbPrimaryDiskTip;
+          sbDiskWidget.dataset.tooltip = window.__sbPrimaryDiskTip;
+        }
       }
 
       // 2. Segundo volumen de almacenamiento (solo visible si es distinto al primario o es montaje en red)
@@ -519,12 +529,15 @@ async function refreshStorage() {
           used: 'sidebar-disk-nas-used',
           pct: 'sidebar-disk-nas-pct',
           fill: 'sidebar-disk-nas-fill',
+          railFill: 'sidebar-disk-nas-rail-fill',
           ringFg: 'sidebar-disk-nas-ring-fg',
           ringTxt: 'sidebar-disk-nas-ring-text'
         }, storageLabel, nasTarget, pct);
         const sbDiskWidget = document.getElementById('sidebar-disk-widget');
         if (sbDiskWidget) {
-          sbDiskWidget.title = [window.__sbPrimaryDiskTip, nasTip].filter(Boolean).join('\n');
+          const combinedTip = [window.__sbPrimaryDiskTip, nasTip].filter(Boolean).join('\n');
+          sbDiskWidget.title = combinedTip;
+          sbDiskWidget.dataset.tooltip = combinedTip;
         }
       } else {
         if (nasBox) nasBox.style.display = 'none';

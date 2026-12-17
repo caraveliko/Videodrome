@@ -449,6 +449,28 @@ pub fn get_episode_counts_by_media(
     Ok(map)
 }
 
+/// Devuelve la lista de `download_id` asociados a los episodios de cada serie (`media_id`).
+pub fn get_episode_download_ids_by_media(
+    conn: &Connection,
+) -> Result<std::collections::HashMap<String, Vec<String>>, CoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT media_id, download_id
+         FROM media_episodes
+         WHERE download_id IS NOT NULL AND download_id != ''",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let media_id: String = row.get(0)?;
+        let download_id: String = row.get(1)?;
+        Ok((media_id, download_id))
+    })?;
+    let mut map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for r in rows {
+        let (media_id, download_id) = r?;
+        map.entry(media_id).or_default().push(download_id);
+    }
+    Ok(map)
+}
+
 /// Obtiene un único episodio por su identificador.
 pub fn get_episode_by_id(
     conn: &Connection,

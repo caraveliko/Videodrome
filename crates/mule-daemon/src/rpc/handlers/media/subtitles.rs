@@ -6,6 +6,9 @@ use serde_json::{json, Value};
 use crate::error::JsonRpcError;
 use crate::state::AppState;
 
+/// Tiempo máximo de espera (en segundos) para cargar títulos alternativos de respaldo en búsqueda de subtítulos.
+const SUBTITLE_ALT_METADATA_TIMEOUT_SECS: u64 = 2;
+
 /// Resuelve la ruta del archivo de vídeo y el nombre de *release* original para una película o episodio.
 async fn resolve_media_video_target(
     state: &AppState,
@@ -106,7 +109,7 @@ pub async fn handle_subtitles_search(
             std::collections::HashSet::new()
         };
 
-    let candidates = crate::services::SubtitleService::search_subtitles_scored(
+    let mut candidates = crate::services::SubtitleService::search_subtitles_scored(
         video_path.as_deref(),
         release_name.as_deref(),
         &title,
@@ -121,6 +124,49 @@ pub async fn handle_subtitles_search(
     )
     .await
     .map_err(JsonRpcError::business)?;
+
+    // Respaldo para anime/series: si no hay resultados por título principal, probar con el primer título alternativo (español o Romaji).
+    if candidates.is_empty() && !is_movie {
+        if let Some(media_id) = params["mediaId"].as_str() {
+            let item_opt = {
+                let dl_svc = state.downloads.lock().await;
+                dl_svc.db().get_media_item(media_id).ok().flatten()
+            };
+            if let Some(item) = item_opt {
+                if let Ok(ext) = tokio::time::timeout(
+                    std::time::Duration::from_secs(SUBTITLE_ALT_METADATA_TIMEOUT_SECS),
+                    state.media_metadata.get_extended_details(&item),
+                )
+                .await
+                {
+                    if let Some(alt_title) = ext
+                        .alternative_titles
+                        .iter()
+                        .find(|t| !t.trim().is_empty() && !t.eq_ignore_ascii_case(&title))
+                    {
+                        if let Ok(alt_cands) =
+                            crate::services::SubtitleService::search_subtitles_scored(
+                                video_path.as_deref(),
+                                release_name.as_deref(),
+                                alt_title,
+                                year,
+                                imdb_id.as_deref(),
+                                is_movie,
+                                season_ep,
+                                lang,
+                                &cfg.prefs,
+                                &blacklisted,
+                                None,
+                            )
+                            .await
+                        {
+                            candidates = alt_cands;
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     serde_json::to_value(candidates)
         .map_err(|e| JsonRpcError::business(format!("Serialization error: {e}")))

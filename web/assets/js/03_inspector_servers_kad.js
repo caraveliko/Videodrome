@@ -170,11 +170,19 @@ function normalizeMediaMatchText(value) {
 }
 
 /**
- * Busca el elemento de la Filmoteca que mejor coincide con el nombre o ruta de la descarga.
+ * Busca el elemento de la Filmoteca que mejor coincide con el identificador de descarga, nombre o ruta.
  */
-function findMatchingMediaForDownload(rawName, targetPath) {
+function findMatchingMediaForDownload(rawName, targetPath, downloadId) {
   if (typeof mediaLibraryItems === 'undefined' || !Array.isArray(mediaLibraryItems) || mediaLibraryItems.length === 0) {
     return null;
+  }
+  const dlId = downloadId ? String(downloadId).trim() : '';
+  if (dlId) {
+    const byId = mediaLibraryItems.find((item) => (
+      String(item.downloadId || '') === dlId
+      || (Array.isArray(item.episodeDownloadIds) && item.episodeDownloadIds.includes(dlId))
+    ));
+    if (byId) return byId;
   }
   const haystack = normalizeMediaMatchText(`${rawName || ''} ${targetPath || ''}`);
   if (!haystack) return null;

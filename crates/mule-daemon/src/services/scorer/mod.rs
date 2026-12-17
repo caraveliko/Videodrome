@@ -47,6 +47,10 @@ const EPISODE_SWEET_MIN_MB: u64 = 350;
 const EPISODE_SWEET_MAX_MB: u64 = 2200;
 const SEASON_PACK_SWEET_MIN_MB: u64 = 2500;
 const SEASON_PACK_SWEET_MAX_MB: u64 = 28000;
+/// Tamaño mínimo (bytes) para un episodio de TV en 1080p con códec estándar (H.264).
+const EPISODE_1080P_MIN_BYTES: u64 = 180 * 1024 * 1024;
+/// Tamaño mínimo (bytes) para un episodio de TV en 1080p con códec eficiente (HEVC/x265/AV1/10-bit).
+const EPISODE_1080P_EFFICIENT_CODEC_MIN_BYTES: u64 = 110 * 1024 * 1024;
 pub(super) const MAX_EPISODE_RANGE_SPAN: u32 = 30;
 /// Bonificación adicional para lanzamientos con señal fuerte de Castellano de España en filtro estricto.
 const STRICT_CASTILIAN_VERIFIED_BONUS: i32 = 30;
@@ -54,6 +58,14 @@ const STRICT_CASTILIAN_VERIFIED_BONUS: i32 = 30;
 const STRICT_CASTILIAN_DUAL_BONUS: i32 = 10;
 /// Puntuación asignada a los lanzamientos descartados por el filtro estricto de Castellano de España.
 const STRICT_CASTILIAN_REJECTED_SCORE: i32 = -999;
+/// Bonificación de idioma para la pista principal preferida (Castellano en perfil estándar, VOSE en perfil VOSE).
+const SCORE_LANG_PRIMARY: i32 = 65;
+/// Bonificación de idioma para lanzamientos Dual.
+const SCORE_LANG_DUAL: i32 = 60;
+/// Bonificación de idioma para VOSE como respaldo en perfiles en español.
+const SCORE_LANG_SECONDARY_VOSE: i32 = 30;
+/// Bonificación para Castellano cuando el perfil solicita explícitamente VOSE.
+const SCORE_LANG_VOSE_PROFILE_CASTELLANO: i32 = 40;
 /// Penalización en eD2K cuando solo se detecta 1 fuente (alto riesgo de par desconectado o LowID).
 const ED2K_SINGLE_SOURCE_PENALTY: i32 = 30;
 /// Bonificación en eD2K para lanzamientos con disponibilidad saludable (3 a 5 fuentes).
@@ -152,6 +164,7 @@ pub fn evaluate_release(
         || lower.contains("temporada");
     let effective_is_movie = is_movie && !has_tv_marker;
     let is_likely_season_pack = !effective_is_movie
+        && !is_single_video_file_ed2k(title, protocol)
         && has_season_pack_indicator(&lower)
         && !lower.contains("cap.")
         && !lower.contains("capitulo");
@@ -171,6 +184,14 @@ pub fn evaluate_release(
         || lower.contains("cortometraje")
         || lower.contains("short film");
 
+    let has_efficient_codec = lower.contains("hevc")
+        || lower.contains("x265")
+        || lower.contains("h265")
+        || lower.contains("h.265")
+        || lower.contains("av1")
+        || lower.contains("10bit")
+        || lower.contains("10b");
+
     let min_size = if is_short_or_early_cinema {
         35 * 1024 * 1024 // 35 MB para cortometrajes o cine mudo de los orígenes (ej. Le Voyage dans la Lune 1902)
     } else if effective_is_movie {
@@ -184,7 +205,11 @@ pub fn evaluate_release(
     } else if is_likely_season_pack {
         900 * 1024 * 1024 // 900 MB mínimo para un paquete de temporada completo
     } else if pref_lower.contains("1080p") {
-        180 * 1024 * 1024 // 180 MB mínimo para episodio de TV en 1080p
+        if has_efficient_codec {
+            EPISODE_1080P_EFFICIENT_CODEC_MIN_BYTES
+        } else {
+            EPISODE_1080P_MIN_BYTES
+        }
     } else {
         40 * 1024 * 1024 // 40 MB para episodio de TV
     };
@@ -348,6 +373,11 @@ pub fn evaluate_release(
         || has_word("ing")
         || lower.contains("ingles")
         || lower.contains("inglés");
+    let has_japanese = has_word("jap")
+        || has_word("jpn")
+        || lower.contains("japones")
+        || lower.contains("japonés")
+        || lower.contains("japanese");
     let has_dual_tag = has_word("dual")
         || has_word("multi")
         || lower.contains("tri-audio")
@@ -359,6 +389,10 @@ pub fn evaluate_release(
         || has_word("subs")
         || has_spanish_sub_only
         || lower.contains("subs")
+        || lower.contains("multisub")
+        || lower.contains("multi-sub")
+        || lower.contains("multi_sub")
+        || lower.contains("msub")
         || lower.contains("[sub]");
     let has_latino = (lower.contains("latino")
         || lower.contains("dual-lat")
@@ -403,37 +437,52 @@ pub fn evaluate_release(
         || lower.contains("zxx")
         || has_early_year;
 
-    let language = if has_castellano_audio && (has_english || has_dual_tag || has_foreign) {
-        "Dual".to_string()
-    } else if has_castellano_audio {
-        "Castellano".to_string()
-    } else if has_silent {
-        "VOSE".to_string() // Film muet sans dialogue vocal : accepté en VOSE
-    } else if has_latino {
-        "Latino".to_string()
-    } else if has_foreign && !has_castellano_audio {
-        "Foreign".to_string()
-    } else if has_subs {
-        "VOSE".to_string()
-    } else if has_dual_tag && (has_trusted_spanish_group || !has_foreign) {
-        "Dual".to_string()
-    } else if has_trusted_spanish_group && !has_english {
-        "Castellano".to_string()
-    } else if has_english {
-        "English".to_string()
-    } else {
-        "Unknown".to_string()
-    };
+    let language =
+        if has_castellano_audio && (has_english || has_japanese || has_dual_tag || has_foreign) {
+            "Dual".to_string()
+        } else if has_castellano_audio {
+            "Castellano".to_string()
+        } else if has_silent {
+            "VOSE".to_string() // Film muet sans dialogue vocal : accepté en VOSE
+        } else if has_latino {
+            "Latino".to_string()
+        } else if has_foreign && !has_castellano_audio {
+            "Foreign".to_string()
+        } else if has_subs {
+            "VOSE".to_string()
+        } else if has_dual_tag && (has_trusted_spanish_group || !has_foreign) {
+            "Dual".to_string()
+        } else if has_trusted_spanish_group && !has_english {
+            "Castellano".to_string()
+        } else if has_english {
+            "English".to_string()
+        } else {
+            "Unknown".to_string()
+        };
 
+    let prefers_vose =
+        pref_lower.contains("vose") || preferred_language.to_lowercase().contains("vose");
     let wants_spanish = preferred_language.to_lowercase().contains("es")
         || preferred_language.to_lowercase().contains("spa")
         || preferred_language.to_lowercase().contains("castellano");
 
-    if wants_spanish {
+    if wants_spanish || prefers_vose {
         match language.as_str() {
-            "Castellano" => score += 65,
-            "Dual" => score += 60,
-            "VOSE" => score += 30,
+            "Castellano" => {
+                score += if prefers_vose {
+                    SCORE_LANG_VOSE_PROFILE_CASTELLANO
+                } else {
+                    SCORE_LANG_PRIMARY
+                }
+            }
+            "Dual" => score += SCORE_LANG_DUAL,
+            "VOSE" => {
+                score += if prefers_vose {
+                    SCORE_LANG_PRIMARY
+                } else {
+                    SCORE_LANG_SECONDARY_VOSE
+                }
+            }
             "Latino" | "Foreign" | "English" | "Unknown" => {
                 if !is_rejected {
                     is_rejected = true;
@@ -445,7 +494,7 @@ pub fn evaluate_release(
             _ => score += 5,
         }
     } else {
-        score += 30;
+        score += SCORE_LANG_SECONDARY_VOSE;
     }
 
     // 7. Bonificación por fuentes / seeders (hasta 40 pts) y ajuste eD2K por disponibilidad real

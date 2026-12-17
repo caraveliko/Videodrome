@@ -270,3 +270,225 @@ fn test_summarize_series_queue_need_distinguishes_finale_and_cooldown() {
         (2, false)
     );
 }
+
+#[test]
+fn test_episode_search_query_rounds_and_strong_hit_early_exit() {
+    let alts = ["Los diarios de la boticaria", "Kusuriya no Hitorigoto"];
+    let (primary, fallback) = series::build_episode_search_query_rounds(
+        "The Apothecary Diaries",
+        2,
+        7,
+        Some(31),
+        &[],
+        &alts,
+    );
+
+    assert_eq!(
+        primary,
+        vec![
+            "The Apothecary Diaries S02E07".to_string(),
+            "The Apothecary Diaries 2x07".to_string(),
+            "The Apothecary Diaries 031".to_string(),
+            "Los diarios de la boticaria 2x07".to_string(),
+        ]
+    );
+    assert!(fallback.contains(&"The Apothecary Diaries Cap.207".to_string()));
+    assert!(fallback.contains(&"The Apothecary Diaries 1x31".to_string()));
+    assert!(fallback.contains(&"Los diarios de la boticaria S02E07".to_string()));
+    assert!(fallback.contains(&"Kusuriya no Hitorigoto 2x07".to_string()));
+    // Sin duplicados entre ronda primaria y de respaldo
+    for q in &primary {
+        assert!(!fallback.iter().any(|f| f.eq_ignore_ascii_case(q)));
+    }
+
+    let item = MediaItem {
+        id: "series-apo".to_string(),
+        media_type: "tv".to_string(),
+        tmdb_id: Some(220542),
+        imdb_id: None,
+        tvdb_id: Some(431162),
+        title: "The Apothecary Diaries".to_string(),
+        original_title: None,
+        year: Some(2023),
+        overview: None,
+        poster_path: None,
+        backdrop_path: None,
+        quality_profile: "1080p-es".to_string(),
+        root_folder: String::new(),
+        monitored: true,
+        status: "downloading".to_string(),
+        file_path: None,
+        original_release_name: None,
+        release_date: None,
+        digital_release_date: None,
+        release_status: None,
+        download_id: None,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let ag_state = AutoGrabberState::default();
+
+    // Un candidato VOSE con puntuación < 80 NO debe activar la parada temprana
+    let weak_vose = vec![ScoredRelease {
+        title: "[Erai-raws] Kusuriya no Hitorigoto 2nd Season - 07 [1080p][MultiSub].mkv"
+            .to_string(),
+        protocol: "ed2k".to_string(),
+        link: "ed2k://|file|a|100|11111111111111111111111111111111|/".to_string(),
+        hash: "11111111111111111111111111111111".to_string(),
+        size_bytes: 500_000_000,
+        sources: 2,
+        score: 75,
+        quality: "1080p".to_string(),
+        language: "VOSE".to_string(),
+        is_rejected: false,
+        rejection_reason: None,
+        indexer_name: "eD2k/Kad".to_string(),
+    }];
+    assert!(!series::is_strong_episode_hit(
+        &weak_vose,
+        &item,
+        &alts,
+        "ep-2-7",
+        2,
+        7,
+        Some(31),
+        &ag_state,
+    ));
+
+    // Un candidato Castellano 1080p con score >= 80 SÍ activa la parada temprana
+    let strong_es = vec![ScoredRelease {
+        title:
+            "Los.Diarios.De.La.Boticaria.2x07.El.templo.(Spa-Jap-Spanishsub).1080.HEVC.by.nara.mkv"
+                .to_string(),
+        protocol: "ed2k".to_string(),
+        link: "ed2k://|file|b|100|22222222222222222222222222222222|/".to_string(),
+        hash: "22222222222222222222222222222222".to_string(),
+        size_bytes: 200_000_000,
+        sources: 3,
+        score: 185,
+        quality: "1080p".to_string(),
+        language: "Castellano".to_string(),
+        is_rejected: false,
+        rejection_reason: None,
+        indexer_name: "eD2k/Server+Kad".to_string(),
+    }];
+    assert!(series::is_strong_episode_hit(
+        &strong_es,
+        &item,
+        &alts,
+        "ep-2-7",
+        2,
+        7,
+        Some(31),
+        &ag_state,
+    ));
+}
+
+#[test]
+fn test_undated_episode_eligibility_skips_ongoing_or_future_seasons() {
+    let item = MediaItem {
+        id: "series-apothecary".to_string(),
+        media_type: "tv".to_string(),
+        tmdb_id: Some(220542),
+        imdb_id: None,
+        tvdb_id: Some(431162),
+        title: "The Apothecary Diaries".to_string(),
+        original_title: None,
+        year: Some(2023),
+        overview: None,
+        poster_path: None,
+        backdrop_path: None,
+        quality_profile: "1080p-es".to_string(),
+        root_folder: String::new(),
+        monitored: true,
+        status: "downloading".to_string(),
+        file_path: None,
+        original_release_name: None,
+        release_date: None,
+        digital_release_date: None,
+        release_status: None,
+        download_id: None,
+        created_at: 0,
+        updated_at: 0,
+    };
+    let ag_state = AutoGrabberState::default();
+    let now = 1_000_000i64;
+
+    let ep_s01e04 = make_test_episode("s1e4", 1, 4, "completed", Some("2023-11-12"));
+    let ep_s01e05_undated = make_test_episode("s1e5", 1, 5, "wanted", None);
+    let ep_s03e11 = make_test_episode("s3e11", 3, 11, "completed", Some("2026-12-11"));
+    let ep_s03e12_future = make_test_episode("s3e12", 3, 12, "wanted", Some("2026-12-18"));
+    let ep_s03e13_undated = make_test_episode("s3e13", 3, 13, "wanted", None);
+    let ep_s04e01_undated = make_test_episode("s4e1", 4, 1, "wanted", None);
+
+    // 1. Serie de 2023 con S03E12 futuro (2026-12-18) y S03E13 sin fecha: hoy 2026-12-16 no debe buscarse S03E13
+    let eps_ongoing = vec![
+        ep_s03e11.clone(),
+        ep_s03e12_future.clone(),
+        ep_s03e13_undated.clone(),
+    ];
+    assert!(!series::is_episode_eligible_for_search(
+        &ep_s03e13_undated,
+        &item,
+        &eps_ongoing,
+        &ag_state,
+        "2026-12-16",
+        2026,
+        now,
+        false,
+    ));
+    assert_eq!(
+        series::summarize_series_queue_need(
+            &item,
+            &eps_ongoing,
+            &ag_state,
+            "2026-12-16",
+            2026,
+            now
+        ),
+        (0, false)
+    );
+
+    // 2. El 2026-12-19 ya se emitió S03E12 (año 2026 >= current_year), pero S03E13 sigue sin fecha -> sigue siendo TBA
+    assert!(!series::is_episode_eligible_for_search(
+        &ep_s03e13_undated,
+        &item,
+        &eps_ongoing,
+        &ag_state,
+        "2026-12-19",
+        2026,
+        now,
+        false,
+    ));
+
+    // 3. Temporada 4 anunciada sin fechas mientras S03E12 es futuro -> tampoco es elegible
+    let eps_with_s4 = vec![
+        ep_s03e11,
+        ep_s03e12_future.clone(),
+        ep_s03e13_undated,
+        ep_s04e01_undated.clone(),
+    ];
+    assert!(!series::is_episode_eligible_for_search(
+        &ep_s04e01_undated,
+        &item,
+        &eps_with_s4,
+        &ag_state,
+        "2026-12-16",
+        2026,
+        now,
+        false,
+    ));
+
+    // 4. Un episodio sin fecha de una temporada pasada (S01E05 tras S01E04 de 2023) sí es elegible aunque haya S03E12 futuro
+    let eps_with_old_gap = vec![ep_s01e04, ep_s01e05_undated.clone(), ep_s03e12_future];
+    assert!(series::is_episode_eligible_for_search(
+        &ep_s01e05_undated,
+        &item,
+        &eps_with_old_gap,
+        &ag_state,
+        "2026-12-16",
+        2026,
+        now,
+        false,
+    ));
+}

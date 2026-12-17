@@ -112,17 +112,16 @@ pub async fn load_subtitle_as_vtt(video_path: &Path, track_id: &str) -> Option<S
     }
 
     let bytes = tokio::fs::read(&target.path).await.ok()?;
-    let is_vtt = target
+    let ext = target
         .path
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("vtt"))
-        .unwrap_or(false);
+        .map(|e| e.to_ascii_lowercase());
 
-    if is_vtt {
-        Some(normalize_vtt(&bytes))
-    } else {
-        Some(srt_to_webvtt(&bytes))
+    match ext.as_deref() {
+        Some("vtt") => Some(normalize_vtt(&bytes)),
+        Some("ass" | "ssa") => Some(ass_to_webvtt(&bytes)),
+        _ => Some(srt_to_webvtt(&bytes)),
     }
 }
 
@@ -178,6 +177,309 @@ fn convert_srt_timestamp_line(line: &str) -> String {
         format!("{left_vtt} --> {right_vtt}")
     } else {
         line.to_string()
+    }
+}
+
+/// Convierte el contenido binario de un archivo ASS/SSA en WebVTT, filtrando avisos ocultos y dibujos vectoriales.
+pub fn ass_to_webvtt(ass_bytes: &[u8]) -> String {
+    let raw = decode_subtitle_bytes(ass_bytes);
+    let normalized = raw
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+
+    let mut in_events = false;
+    let mut start_idx: usize = 1;
+    let mut end_idx: usize = 2;
+    let mut text_idx: usize = 9;
+    let mut cues: Vec<(String, String, String)> = Vec::new();
+
+    for line in normalized.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_events = trimmed.eq_ignore_ascii_case("[Events]");
+            continue;
+        }
+        if !in_events {
+            continue;
+        }
+
+        if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "Format:") {
+            let cols: Vec<&str> = rest.split(',').map(str::trim).collect();
+            for (idx, col) in cols.iter().enumerate() {
+                if col.eq_ignore_ascii_case("Start") {
+                    start_idx = idx;
+                } else if col.eq_ignore_ascii_case("End") {
+                    end_idx = idx;
+                } else if col.eq_ignore_ascii_case("Text") {
+                    text_idx = idx;
+                }
+            }
+            continue;
+        }
+
+        let Some(payload) = strip_ascii_prefix_ignore_case(trimmed, "Dialogue:") else {
+            continue;
+        };
+
+        let fields: Vec<&str> = payload.splitn(text_idx + 1, ',').collect();
+        let (Some(raw_start), Some(raw_end), Some(raw_text)) = (
+            fields.get(start_idx),
+            fields.get(end_idx),
+            fields.get(text_idx),
+        ) else {
+            continue;
+        };
+
+        let (Some(start_vtt), Some(end_vtt)) =
+            (ass_time_to_vtt(raw_start), ass_time_to_vtt(raw_end))
+        else {
+            continue;
+        };
+        if start_vtt == end_vtt {
+            continue;
+        }
+
+        if is_hidden_or_drawing_ass_text(raw_text) {
+            continue;
+        }
+
+        let clean_text = clean_ass_text_to_vtt(raw_text);
+        if clean_text.is_empty() {
+            continue;
+        }
+        cues.push((start_vtt, end_vtt, clean_text));
+    }
+
+    cues.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    cues.dedup();
+
+    let mut out = String::with_capacity(cues.len().saturating_mul(64) + 16);
+    out.push_str("WEBVTT\n\n");
+    for (start, end, text) in cues {
+        out.push_str(&start);
+        out.push_str(" --> ");
+        out.push_str(&end);
+        out.push('\n');
+        out.push_str(&text);
+        out.push_str("\n\n");
+    }
+    out
+}
+
+fn strip_ascii_prefix_ignore_case<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
+    if input.len() < prefix.len() {
+        return None;
+    }
+    let (head, tail) = input.split_at(prefix.len());
+    if head.eq_ignore_ascii_case(prefix) {
+        Some(tail)
+    } else {
+        None
+    }
+}
+
+fn ass_time_to_vtt(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let mut parts = trimmed.split(':');
+    let hours_str = parts.next()?;
+    let mins_str = parts.next()?;
+    let secs_part = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+
+    let (secs_str, cs_str) = secs_part.split_once('.')?;
+    let hours: u32 = hours_str.parse().ok()?;
+    let mins: u32 = mins_str.parse().ok()?;
+    let secs: u32 = secs_str.parse().ok()?;
+    let cs_trimmed = cs_str.trim();
+    if cs_trimmed.is_empty()
+        || cs_trimmed.len() > 3
+        || !cs_trimmed.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let millis: u32 = match cs_trimmed.len() {
+        1 => cs_trimmed.parse::<u32>().ok()? * 100,
+        2 => cs_trimmed.parse::<u32>().ok()? * 10,
+        _ => cs_trimmed.parse::<u32>().ok()?,
+    };
+    if mins >= 60 || secs >= 60 || millis >= 1000 {
+        return None;
+    }
+
+    Some(format!("{hours:02}:{mins:02}:{secs:02}.{millis:03}"))
+}
+
+/// Detecta líneas ASS ocultadas intencionadamente (p. ej. avisos trampa de fansubs) o bloques de dibujo vectorial (`\p1`..`\p9`).
+fn is_hidden_or_drawing_ass_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let has_fade_or_anim =
+        lower.contains("\\t(") || lower.contains("\\fad(") || lower.contains("\\fade(");
+
+    let mut rest = text;
+    while let Some(open_idx) = rest.find('{') {
+        let after_open = &rest[open_idx + 1..];
+        let Some(close_idx) = after_open.find('}') else {
+            break;
+        };
+        let block = &after_open[..close_idx];
+        for raw_tag in block.split('\\') {
+            let tag = raw_tag.trim();
+            if tag.is_empty() {
+                continue;
+            }
+            let tag_lower = tag.to_ascii_lowercase();
+
+            // Escala horizontal o vertical a cero (`\fscx0`, `\fscy0`, `\fscx0.0`).
+            if let Some(val) = tag_lower
+                .strip_prefix("fscx")
+                .or_else(|| tag_lower.strip_prefix("fscy"))
+            {
+                let num_str: String = val
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+                    .collect();
+                if let Ok(parsed) = num_str.parse::<f64>() {
+                    if parsed == 0.0 {
+                        return true;
+                    }
+                }
+            }
+
+            // Recorte rectangular vacío (`\clip(0,0,0,0)`).
+            if let Some(inner) = tag_lower.strip_prefix("clip(") {
+                if let Some(end_paren) = inner.find(')') {
+                    let coords: String = inner[..end_paren]
+                        .chars()
+                        .filter(|c| !c.is_ascii_whitespace())
+                        .collect();
+                    if coords == "0,0,0,0" {
+                        return true;
+                    }
+                }
+            }
+
+            // Transparencia total estática (`\alpha&HFF&` o `\1a&HFF&`) sin animación de entrada.
+            if !has_fade_or_anim {
+                let normalized_alpha = tag_lower.trim_end_matches('&');
+                if normalized_alpha == "alpha&hff" || normalized_alpha == "1a&hff" {
+                    return true;
+                }
+            }
+
+            // Dibujo vectorial ASS (`\p1`..`\p9`, sin confundir con `\pos`, `\pbo` o `\p0`).
+            if let Some(rest_p) = tag_lower.strip_prefix('p') {
+                if rest_p.len() == 1 && matches!(rest_p.as_bytes()[0], b'1'..=b'9') {
+                    return true;
+                }
+            }
+        }
+        rest = &after_open[close_idx + 1..];
+    }
+
+    false
+}
+
+fn clean_ass_text_to_vtt(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut italic_open = false;
+    let mut bold_open = false;
+    let mut chars = text.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch == '{' {
+            let mut block = String::new();
+            let mut closed = false;
+            for inner in chars.by_ref() {
+                if inner == '}' {
+                    closed = true;
+                    break;
+                }
+                block.push(inner);
+            }
+            if !closed {
+                continue;
+            }
+            for raw_tag in block.split('\\') {
+                let tag = raw_tag.trim().to_ascii_lowercase();
+                if tag.is_empty() {
+                    continue;
+                }
+                if tag == "i1" {
+                    if !italic_open {
+                        out.push_str("<i>");
+                        italic_open = true;
+                    }
+                } else if tag == "i0" {
+                    if italic_open {
+                        out.push_str("</i>");
+                        italic_open = false;
+                    }
+                } else if tag == "b1" || tag == "b700" || tag == "b800" || tag == "b900" {
+                    if !bold_open {
+                        out.push_str("<b>");
+                        bold_open = true;
+                    }
+                } else if tag == "b0" {
+                    if bold_open {
+                        out.push_str("</b>");
+                        bold_open = false;
+                    }
+                } else if tag == "r" || tag.starts_with("r(") {
+                    if italic_open {
+                        out.push_str("</i>");
+                        italic_open = false;
+                    }
+                    if bold_open {
+                        out.push_str("</b>");
+                        bold_open = false;
+                    }
+                }
+            }
+            continue;
+        }
+
+        if ch == '\\' {
+            match chars.peek().copied() {
+                Some('N') | Some('n') => {
+                    chars.next();
+                    out.push('\n');
+                    continue;
+                }
+                Some('h') => {
+                    chars.next();
+                    out.push(' ');
+                    continue;
+                }
+                _ => {}
+            }
+        }
+
+        out.push(ch);
+    }
+
+    if italic_open {
+        out.push_str("</i>");
+    }
+    if bold_open {
+        out.push_str("</b>");
+    }
+
+    let trimmed = out.trim().to_string();
+    let visible = trimmed
+        .replace("<i>", "")
+        .replace("</i>", "")
+        .replace("<b>", "")
+        .replace("</b>", "");
+    if visible.trim().is_empty() {
+        String::new()
+    } else {
+        trimmed
     }
 }
 

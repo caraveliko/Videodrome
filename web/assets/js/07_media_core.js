@@ -304,7 +304,7 @@ function renderLiveDownloadsStrip(allDownloads) {
     const rawClean = rawName.replace(/^⚡ \[Torrent\]\s*/i, '').replace(/^\[Torrent\]\s*/i, '');
     const displayName = fixMojibake(rawClean);
     const matchedMedia = typeof window.findMatchingMediaForDownload === 'function'
-      ? window.findMatchingMediaForDownload(rawClean, dl.targetPath || dl.target_path || '')
+      ? window.findMatchingMediaForDownload(rawClean, dl.targetPath || dl.target_path || '', id)
       : null;
     const epInfo = typeof window.extractSeasonEpisodeInfo === 'function'
       ? window.extractSeasonEpisodeInfo(rawClean)
@@ -1038,7 +1038,11 @@ function renderCardQualityLogo(item) {
     const flipDir = Math.random() < 0.5 ? 'left' : 'right';
 
     const epCountHtml = (!isMovie && typeof item.totalEpisodes === 'number' && item.totalEpisodes > 0)
-      ? `<span class="media-ep-count" title="Episodios en disco (${Number(item.completedEpisodes || 0)} de ${item.totalEpisodes})">${Number(item.completedEpisodes || 0)}/${item.totalEpisodes}</span>`
+      ? `<span class="media-meta-dot" aria-hidden="true">·</span><span class="media-ep-count" title="Episodios en disco (${Number(item.completedEpisodes || 0)} de ${item.totalEpisodes})">${Number(item.completedEpisodes || 0)}/${item.totalEpisodes}</span>`
+      : '';
+    const qualityBadgeHtml = renderCardQualityLogo(item);
+    const qualityMetaHtml = qualityBadgeHtml
+      ? `<span class="media-meta-dot" aria-hidden="true">·</span>${qualityBadgeHtml}`
       : '';
 
     return `
@@ -1073,8 +1077,8 @@ function renderCardQualityLogo(item) {
               ${typeIcon}
               <span>${yearStr}</span>
               ${epCountHtml}
+              ${qualityMetaHtml}
             </span>
-            ${renderCardQualityLogo(item)}
           </div>
         </div>
       </div>

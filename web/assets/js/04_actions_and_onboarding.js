@@ -436,7 +436,7 @@ window.replaceDownloadWithCastilianAlternative = async function(id) {
   }
 
   const matched = typeof window.findMatchingMediaForDownload === 'function'
-    ? window.findMatchingMediaForDownload(displayName, targetPath)
+    ? window.findMatchingMediaForDownload(displayName, targetPath, id)
     : null;
 
   if (!matched) {

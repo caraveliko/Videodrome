@@ -59,6 +59,7 @@
       sub: 'Películas, series y cartelera personal',
       emblem: 'emblem-cinema',
       icon: 'pc-cinema',
+      motif: 'motif-cinema',
       accent: '#a855f7',
     },
     'media-queue': {
@@ -67,6 +68,7 @@
       sub: 'Cola activa eD2k y BitTorrent',
       emblem: 'emblem-downloads',
       icon: 'pc-downloads',
+      motif: 'motif-downloads',
       accent: '#38bdf8',
     },
     'media-calendar': {
@@ -75,6 +77,7 @@
       sub: 'Estrenos y episodios programados',
       emblem: 'emblem-calendar',
       icon: 'pc-calendar',
+      motif: 'motif-calendar',
       accent: '#f59e0b',
     },
     'tab-settings': {
@@ -83,6 +86,7 @@
       sub: 'Almacenamiento, calidad y preferencias',
       emblem: 'emblem-settings',
       icon: 'pc-settings',
+      motif: 'motif-settings',
       accent: '#94a3b8',
     },
     'tab-servers': {
@@ -91,6 +95,7 @@
       sub: 'Servidores eD2k, Kademlia DHT y motor híbrido',
       emblem: 'emblem-network',
       icon: 'pc-network',
+      motif: 'motif-network',
       accent: '#34d399',
     },
     'tab-kad': {
@@ -99,6 +104,7 @@
       sub: 'Nodos DHT y estado de cortafuegos',
       emblem: 'emblem-network',
       icon: 'pc-network',
+      motif: 'motif-network',
       accent: '#34d399',
     },
     'tab-shares': {
@@ -107,6 +113,7 @@
       sub: 'Carpetas locales y ficheros publicados',
       emblem: 'emblem-shares',
       icon: 'pc-shares',
+      motif: 'motif-shares',
       accent: '#38bdf8',
     },
     'tab-logs': {
@@ -115,6 +122,7 @@
       sub: 'Consola en vivo del daemon',
       emblem: 'emblem-logs',
       icon: 'pc-terminal',
+      motif: 'motif-logs',
       accent: '#22d3ee',
     },
   };
@@ -185,9 +193,18 @@
     if (metaWrap && meta.accent) {
       metaWrap.style.setProperty('--section-accent', meta.accent);
     }
+    const sidebarEl = document.getElementById('app-sidebar');
+    if (sidebarEl && meta.accent) {
+      sidebarEl.style.setProperty('--sidebar-accent', meta.accent);
+    }
     const emblemUseEl = document.getElementById('topbar-view-emblem-use');
     if (emblemUseEl && meta.icon) {
-      emblemUseEl.setAttribute('href', `/assets/pulse-icons.svg?v=1#${meta.icon}`);
+      emblemUseEl.setAttribute('href', `/assets/pulse-icons.svg?v=3#${meta.icon}`);
+    }
+    const motifWrapEl = document.getElementById('topbar-editorial-motif');
+    const motifUseEl = document.getElementById('topbar-motif-use');
+    if (motifUseEl) {
+      motifUseEl.setAttribute('href', `/assets/topbar-motifs.svg?v=2#${meta.motif || 'motif-cinema'}`);
     }
     if (titleEl) titleEl.textContent = meta.title;
     if (countEl) countEl.textContent = liveMeta.count;
@@ -197,6 +214,11 @@
       metaWrap.classList.remove('is-switching');
       void metaWrap.offsetWidth;
       metaWrap.classList.add('is-switching');
+    }
+    if (motifWrapEl && lastSyncedRoute && lastSyncedRoute !== route) {
+      motifWrapEl.classList.remove('is-switching');
+      void motifWrapEl.offsetWidth;
+      motifWrapEl.classList.add('is-switching');
     }
     lastSyncedRoute = route;
 
@@ -708,17 +730,39 @@
   }
 
   /**
+   * Indica si la barra lateral se está mostrando actualmente como rail estrecho de iconos.
+   */
+  function isSidebarInRailMode() {
+    if (window.innerWidth <= 768) return false;
+    if (window.innerWidth <= 1120) {
+      return !document.body.classList.contains('sidebar-expanded-overlay');
+    }
+    return document.body.classList.contains('sidebar-collapsed') &&
+      !document.body.classList.contains('sidebar-expanded-overlay');
+  }
+
+  /**
+   * Comprueba si una cadena de velocidad formateada tiene tráfico real distinto de cero.
+   */
+  function hasNonZeroSpeed(raw) {
+    const num = parseFloat(String(raw || '0').replace(',', '.'));
+    return Number.isFinite(num) && num > 0.05;
+  }
+
+  /**
    * Sincroniza la píldora superior de estado y los contadores de descargas activas.
    */
   function syncLiveStatusIndicators() {
     const wsDot = document.getElementById('ws-indicator');
     const smartDot = document.getElementById('smart-status-dot');
     const smartText = document.getElementById('smart-status-text');
+    const smartRailLabel = document.getElementById('smart-status-rail-label');
     const lowIdBanner = document.getElementById('lowid-warning-banner');
     const lowIdVisible = lowIdBanner && getComputedStyle(lowIdBanner).display !== 'none';
+    let isOnline = false;
 
     if (smartDot && wsDot) {
-      const isOnline = wsDot.classList.contains('online');
+      isOnline = wsDot.classList.contains('online');
       const isWarning = wsDot.classList.contains('warning') || lowIdVisible;
       const dotClass = 'smart-status-dot ' + (isOnline ? (isWarning ? 'warning' : 'online') : 'offline');
       smartDot.className = dotClass;
@@ -731,14 +775,43 @@
 
     const downVal = document.getElementById('global-down')?.textContent || '0.0 kB/s';
     const upVal = document.getElementById('global-up')?.textContent || '0.0 kB/s';
-    const isRail = document.body.classList.contains('sidebar-collapsed')
-      || (window.innerWidth <= 1120 && window.innerWidth > 768 && !document.body.classList.contains('sidebar-expanded-overlay'));
+    const isRail = isSidebarInRailMode();
     const smartDown = document.getElementById('smart-status-down');
     const smartUp = document.getElementById('smart-status-up');
     if (smartDown) smartDown.textContent = isRail ? `↓ ${formatCompactRailSpeed(downVal)}` : `↓ ${downVal}`;
     if (smartUp) smartUp.textContent = isRail ? `↑ ${formatCompactRailSpeed(upVal)}` : `↑ ${upVal}`;
+
+    if (smartRailLabel) {
+      smartRailLabel.classList.remove('is-down', 'is-up', 'is-warn');
+      if (hasNonZeroSpeed(downVal)) {
+        smartRailLabel.textContent = `↓${formatCompactRailSpeed(downVal)}`;
+        smartRailLabel.classList.add('is-down');
+      } else if (hasNonZeroSpeed(upVal)) {
+        smartRailLabel.textContent = `↑${formatCompactRailSpeed(upVal)}`;
+        smartRailLabel.classList.add('is-up');
+      } else if (!isOnline) {
+        smartRailLabel.textContent = 'OFF';
+        smartRailLabel.classList.add('is-warn');
+      } else if (lowIdVisible) {
+        smartRailLabel.textContent = 'LOW';
+        smartRailLabel.classList.add('is-warn');
+      } else {
+        smartRailLabel.textContent = 'P2P';
+      }
+    }
+
+    const statusSummary = isOnline ? (lowIdVisible ? 'En línea (LowID)' : 'En línea') : 'Sin conexión';
     const smartPill = document.getElementById('smart-status-pill');
-    if (smartPill) smartPill.title = `Estado del servidor y redes · ↓ ${downVal} · ↑ ${upVal}`;
+    if (smartPill) {
+      const tip = `Red P2P: ${statusSummary} · ↓ ${downVal} · ↑ ${upVal}`;
+      smartPill.title = tip;
+      smartPill.dataset.tooltip = tip;
+    }
+
+    const collapseBtn = document.getElementById('btn-collapse-sidebar');
+    if (collapseBtn) {
+      collapseBtn.dataset.tooltip = isRail ? 'Expandir barra lateral' : 'Contraer barra lateral';
+    }
 
     const activeBadge = document.getElementById('nav-media-active-badge');
     const mobileBadge = document.getElementById('mobile-dl-badge');
@@ -748,6 +821,106 @@
       mobileBadge.textContent = countText;
       mobileBadge.style.display = hasActive ? 'inline-flex' : 'none';
     }
+  }
+
+  /**
+   * Instala tooltips flotantes instantáneos a la derecha para la barra lateral en modo rail.
+   */
+  function initSidebarRailTooltips() {
+    const sidebar = document.getElementById('app-sidebar');
+    if (!sidebar || document.getElementById('sidebar-rail-tooltip')) return;
+
+    const tipEl = document.createElement('div');
+    tipEl.id = 'sidebar-rail-tooltip';
+    tipEl.className = 'sidebar-rail-tooltip';
+    tipEl.setAttribute('role', 'tooltip');
+    tipEl.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(tipEl);
+
+    let activeTrigger = null;
+
+    const restoreTitle = (el) => {
+      if (!el) return;
+      const stashed = el.getAttribute('data-stashed-title');
+      if (stashed !== null) {
+        el.setAttribute('title', stashed);
+        el.removeAttribute('data-stashed-title');
+      }
+    };
+
+    const hideTip = () => {
+      if (activeTrigger) {
+        restoreTitle(activeTrigger);
+        activeTrigger = null;
+      }
+      tipEl.classList.remove('is-visible');
+      tipEl.setAttribute('aria-hidden', 'true');
+    };
+
+    const showTip = (trigger) => {
+      if (!isSidebarInRailMode()) {
+        hideTip();
+        return;
+      }
+      const rawText = trigger.getAttribute('data-tooltip');
+      if (!rawText || !rawText.trim()) {
+        hideTip();
+        return;
+      }
+      if (activeTrigger && activeTrigger !== trigger) {
+        restoreTitle(activeTrigger);
+      }
+      activeTrigger = trigger;
+
+      if (trigger.hasAttribute('title')) {
+        trigger.setAttribute('data-stashed-title', trigger.getAttribute('title') || '');
+        trigger.removeAttribute('title');
+      }
+
+      const itemAccent = trigger.style?.getPropertyValue('--item-accent')?.trim()
+        || sidebar.style?.getPropertyValue('--sidebar-accent')?.trim()
+        || '';
+      if (itemAccent) {
+        tipEl.style.setProperty('--tip-accent', itemAccent);
+      } else {
+        tipEl.style.removeProperty('--tip-accent');
+      }
+
+      tipEl.textContent = rawText.trim();
+      tipEl.classList.add('is-visible');
+      tipEl.setAttribute('aria-hidden', 'false');
+
+      const rect = trigger.getBoundingClientRect();
+      const sidebarRect = sidebar.getBoundingClientRect();
+      const tipHeight = tipEl.offsetHeight || 30;
+      const left = Math.round(Math.max(rect.right, sidebarRect.right) + 10);
+      const centeredTop = rect.top + (rect.height - tipHeight) / 2;
+      const clampedTop = Math.round(Math.min(window.innerHeight - tipHeight - 8, Math.max(8, centeredTop)));
+      tipEl.style.left = `${left}px`;
+      tipEl.style.top = `${clampedTop}px`;
+    };
+
+    sidebar.addEventListener('pointerover', (ev) => {
+      if (ev.pointerType === 'touch') return;
+      const trigger = ev.target.closest('[data-tooltip]');
+      if (!trigger || !sidebar.contains(trigger)) {
+        hideTip();
+        return;
+      }
+      if (trigger !== activeTrigger) {
+        showTip(trigger);
+      }
+    });
+
+    sidebar.addEventListener('pointerleave', hideTip);
+    sidebar.addEventListener('pointerdown', hideTip);
+    sidebar.addEventListener('scroll', hideTip, { passive: true });
+    sidebar.addEventListener('focusin', (ev) => {
+      const trigger = ev.target.closest?.('[data-tooltip]');
+      if (trigger && sidebar.contains(trigger)) showTip(trigger);
+    });
+    sidebar.addEventListener('focusout', hideTip);
+    window.addEventListener('resize', hideTip, { passive: true });
   }
 
   function installNavigationHooks() {
@@ -787,6 +960,7 @@
 
     window.setUiMode(savedMode, false);
     installNavigationHooks();
+    initSidebarRailTooltips();
     if (window.isDirectUsageMode()) {
       const route = getCurrentShellRoute();
       if (route === 'media-library' || route === 'media-calendar') {
@@ -1008,6 +1182,27 @@
           lpTriggered = false;
         }
       }, true);
+    }
+
+    const sidebarEl = document.getElementById('app-sidebar');
+    if (sidebarEl) {
+      sidebarEl.addEventListener('click', (ev) => {
+        const activeBtn = ev.target && ev.target.closest('.sidebar-nav-btn.active');
+        if (activeBtn && typeof window.scrollContentToTop === 'function') {
+          window.scrollContentToTop();
+        }
+      }, true);
+    }
+
+    const topbarTitleEl = document.getElementById('topbar-view-meta') || document.getElementById('topbar-view-title');
+    if (topbarTitleEl) {
+      topbarTitleEl.style.cursor = 'pointer';
+      topbarTitleEl.title = 'Subir arriba del todo';
+      topbarTitleEl.addEventListener('click', () => {
+        if (typeof window.scrollContentToTop === 'function') {
+          window.scrollContentToTop();
+        }
+      });
     }
 
   }

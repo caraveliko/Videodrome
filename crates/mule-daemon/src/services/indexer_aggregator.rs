@@ -21,8 +21,8 @@ const SEARCH_CACHE_TTL_MS: i64 = 10 * 60 * 1000;
 const SEARCH_CACHE_MAX_ENTRIES: usize = 256;
 /// Espaciado mínimo entre búsquedas `OP_SEARCHREQUEST` hacia el servidor eD2K para evitar límites de tasa (1,2 s).
 const SERVER_SEARCH_MIN_INTERVAL_MS: i64 = 1_200;
-/// Espera máxima total para recibir resultados `server.searchResult` del servidor eD2K (2,5 s).
-const SERVER_SEARCH_WAIT_MAX_MS: u64 = 2_500;
+/// Espera máxima total para recibir resultados `server.searchResult` del servidor eD2K (1,8 s).
+const SERVER_SEARCH_WAIT_MAX_MS: u64 = 1_800;
 /// Ventana de silencio tras recibir un lote del servidor eD2K antes de cerrar la recogida (350 ms).
 const SERVER_SEARCH_IDLE_AFTER_HIT_MS: u64 = 350;
 
@@ -470,12 +470,7 @@ impl IndexerAggregator {
         }
 
         // Ordenar resultados: versiones válidas primero, ordenadas por puntuación descendente, luego fuentes descendentes
-        results.sort_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then_with(|| b.sources.cmp(&a.sources))
-                .then_with(|| b.size_bytes.cmp(&a.size_bytes))
-        });
+        Self::sort_scored_releases(&mut results);
 
         if !results.is_empty() {
             let mut guard = shared_search_cache().lock().await;
@@ -494,6 +489,48 @@ impl IndexerAggregator {
             );
         }
 
+        results
+    }
+
+    /// Ordena una lista de lanzamientos evaluados por puntuación, fuentes y tamaño descendentes.
+    fn sort_scored_releases(results: &mut [ScoredRelease]) {
+        results.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| b.sources.cmp(&a.sources))
+                .then_with(|| b.size_bytes.cmp(&a.size_bytes))
+        });
+    }
+
+    /// Consulta únicamente los indexadores externos Torznab activos (sin tocar Kad ni el servidor eD2K).
+    /// Útil para búsquedas de paquetes de temporada completa, que no existen como tal en eD2K.
+    pub async fn search_external_only(
+        &self,
+        state: &AppState,
+        query: &str,
+        is_movie: bool,
+        quality_profile: &str,
+    ) -> Vec<ScoredRelease> {
+        if state.network_policy.state() == mule_network_policy::NetworkState::Disabled {
+            return Vec::new();
+        }
+        let enabled_indexers = Self::load_enabled_indexers(state).await;
+        if enabled_indexers.is_empty() {
+            return Vec::new();
+        }
+        let batches = self
+            .query_torznab_indexers(&enabled_indexers, query, is_movie, quality_profile)
+            .await;
+        let mut results = Vec::new();
+        let mut seen_hashes = HashSet::new();
+        for batch in batches {
+            for r in batch {
+                if seen_hashes.insert(r.hash.clone()) {
+                    results.push(r);
+                }
+            }
+        }
+        Self::sort_scored_releases(&mut results);
         results
     }
 

@@ -36,6 +36,20 @@ pub struct StreamQueryParams {
     pub start: Option<f64>,
     /// Índice relativo de pista de audio (`0`, `1`, ...) para selección multi-audio.
     pub audio: Option<usize>,
+    /// Calidad máxima solicitada por el reproductor (`original`, `1080p`, `720p`, `480p`).
+    pub quality: Option<String>,
+}
+
+/// Resuelve la calidad efectiva priorizando la consulta HTTP frente a la preferencia global.
+fn resolve_effective_quality(query_quality: Option<&str>, pref_quality: &str) -> String {
+    match query_quality
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some(q @ ("original" | "1080p" | "720p" | "480p")) => q.to_string(),
+        _ => pref_quality.to_string(),
+    }
 }
 
 /// Carga útil JSON para guardar el estado de reproducción de un vídeo.
@@ -162,6 +176,56 @@ async fn find_next_completed_episode(
     }))
 }
 
+async fn list_series_episodes_for_player(
+    state: &AppState,
+    episode_id: &str,
+) -> Vec<serde_json::Value> {
+    let dl_svc = state.downloads.lock().await;
+    let Ok(Some(current)) = dl_svc.db().get_episode_by_id(episode_id) else {
+        return Vec::new();
+    };
+    let Ok(mut episodes) = dl_svc.db().get_episodes_for_media(&current.media_id) else {
+        return Vec::new();
+    };
+    let series_title = dl_svc
+        .db()
+        .get_media_item(&current.media_id)
+        .ok()
+        .flatten()
+        .map(|m| m.title)
+        .unwrap_or_else(|| "Serie".to_string());
+
+    episodes.sort_by_key(|ep| (ep.season_number, ep.episode_number));
+    episodes
+        .into_iter()
+        .map(|ep| {
+            let ep_code = format!("S{:02}E{:02}", ep.season_number, ep.episode_number);
+            let ep_title = ep.title.trim().to_string();
+            let subtitle = if ep_title.is_empty() {
+                ep_code.clone()
+            } else {
+                format!("{ep_code} · {ep_title}")
+            };
+            let playable = ep.status == "completed"
+                && ep
+                    .file_path
+                    .as_deref()
+                    .map(|p| !p.trim().is_empty())
+                    .unwrap_or(false);
+            json!({
+                "id": ep.id,
+                "seasonNumber": ep.season_number,
+                "episodeNumber": ep.episode_number,
+                "title": series_title,
+                "episodeTitle": ep_title,
+                "subtitle": subtitle,
+                "playable": playable,
+                "isCurrent": ep.id == current.id,
+            })
+        })
+        .collect()
+}
+
 /// `GET /api/media/info/{source}/{id}` — Metadatos, pistas de audio/subtítulos, progreso y preferencias.
 pub(crate) async fn handle_media_info(
     State(state): State<AppState>,
@@ -188,7 +252,26 @@ pub(crate) async fn handle_media_info(
     };
 
     let probe = probe_media_file(&resolved.path).await;
-    let subs = discover_companion_subtitles(&resolved.path).await;
+    let external_subs = discover_companion_subtitles(&resolved.path).await;
+    let mut all_subs: Vec<serde_json::Value> = external_subs
+        .into_iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "label": s.label,
+                "lang": s.lang,
+                "embedded": false,
+            })
+        })
+        .collect();
+    for es in &probe.embedded_subtitles {
+        all_subs.push(json!({
+            "id": format!("embedded:{}", es.index),
+            "label": format!("{} (integrado)", es.label),
+            "lang": es.lang,
+            "embedded": true,
+        }));
+    }
     let mime = video_mime_for_path(&resolved.path);
     let prefs = load_player_settings(&state).await;
 
@@ -208,8 +291,33 @@ pub(crate) async fn handle_media_info(
     } else {
         None
     };
+    let (series_episodes, media_id_meta, season_num_meta, episode_num_meta) =
+        if kind == MediaSourceKind::Episode {
+            let eps = list_series_episodes_for_player(&state, id.trim()).await;
+            let ep_meta = {
+                let dl_svc = state.downloads.lock().await;
+                dl_svc.db().get_episode_by_id(id.trim()).ok().flatten()
+            };
+            let (m_id, s_num, e_num) = match ep_meta {
+                Some(ep) => (
+                    Some(ep.media_id),
+                    Some(ep.season_number),
+                    Some(ep.episode_number),
+                ),
+                None => (None, None, None),
+            };
+            (eps, m_id, s_num, e_num)
+        } else if kind == MediaSourceKind::Movie {
+            (Vec::new(), Some(id.trim().to_string()), None, None)
+        } else {
+            (Vec::new(), None, None, None)
+        };
 
     Json(json!({
+        "mediaId": media_id_meta,
+        "seasonNumber": season_num_meta,
+        "episodeNumber": episode_num_meta,
+        "filePath": resolved.path.to_string_lossy(),
         "title": resolved.title,
         "subtitle": resolved.subtitle,
         "fileName": resolved.file_name,
@@ -220,8 +328,13 @@ pub(crate) async fn handle_media_info(
         "durationSeconds": probe.duration_seconds,
         "videoCodec": probe.video_codec,
         "audioCodec": probe.audio_codec,
+        "videoPixFmt": probe.video_pix_fmt,
+        "videoWidth": probe.video_width,
+        "videoHeight": probe.video_height,
         "audioTracks": probe.audio_tracks,
-        "subtitles": subs,
+        "subtitles": all_subs,
+        "chapters": probe.chapters,
+        "seriesEpisodes": series_episodes,
         "playbackState": playback_state,
         "nextEpisode": next_episode,
         "playerPrefs": {
@@ -259,10 +372,11 @@ pub(crate) async fn handle_media_stream(
 
     let prefs = load_player_settings(&state).await;
     let probe = probe_media_file(&resolved.path).await;
+    let effective_quality = resolve_effective_quality(query.quality.as_deref(), &prefs.max_quality);
     let needs_ffmpeg = query.transcode.unwrap_or(0) == 1
         || query.start.is_some()
         || query.audio.is_some_and(|idx| idx > 0)
-        || prefs.max_quality != "original"
+        || effective_quality != "original"
         || !probe.native_playable;
 
     if !needs_ffmpeg {
@@ -273,7 +387,7 @@ pub(crate) async fn handle_media_stream(
         start_seconds: query.start,
         audio_track_index: query.audio,
         accel_mode: prefs.accel_mode,
-        max_quality: prefs.max_quality,
+        max_quality: effective_quality,
     };
     stream_with_ffmpeg(&resolved.path, &probe, &opts).await
 }
@@ -299,7 +413,16 @@ pub(crate) async fn handle_media_subtitles(
         Err(err) => return map_resolve_error(err),
     };
 
-    let Some(vtt) = load_subtitle_as_vtt(&resolved.path, &track).await else {
+    let vtt = if let Some(raw_idx) = track.strip_prefix("embedded:") {
+        let Ok(sub_idx) = raw_idx.parse::<usize>() else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        transcode::extract_embedded_subtitle_as_vtt(&resolved.path, sub_idx).await
+    } else {
+        load_subtitle_as_vtt(&resolved.path, &track).await
+    };
+
+    let Some(vtt) = vtt else {
         return StatusCode::NOT_FOUND.into_response();
     };
 

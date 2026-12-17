@@ -83,7 +83,13 @@ pub async fn collect_authorized_roots(state: &AppState) -> Vec<PathBuf> {
     roots.extend(state.config.extra_incoming_dirs.iter().cloned());
 
     let dl_svc = state.downloads.lock().await;
-    for key in ["download_dir", "movies_dir", "series_dir", "nas_root_dir"] {
+    for key in [
+        "default_download_directory",
+        "download_dir",
+        "movies_dir",
+        "series_dir",
+        "nas_root_dir",
+    ] {
         if let Ok(Some(val)) = dl_svc.db().get_setting(key) {
             let trimmed = val.trim();
             if !trimmed.is_empty() {

@@ -1394,7 +1394,7 @@ function renderDownloadsTable() {
     const isChecked = selectedIds.has(id);
 
     const matchedMedia = typeof window.findMatchingMediaForDownload === 'function'
-      ? window.findMatchingMediaForDownload(rawClean, dl.targetPath || dl.target_path || '')
+      ? window.findMatchingMediaForDownload(rawClean, dl.targetPath || dl.target_path || '', id)
       : null;
     const epInfo = typeof window.extractSeasonEpisodeInfo === 'function'
       ? window.extractSeasonEpisodeInfo(rawClean)

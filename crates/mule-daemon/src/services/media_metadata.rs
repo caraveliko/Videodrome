@@ -41,6 +41,12 @@ const METADATA_SEARCH_MAX_ATTEMPTS: usize = 2;
 const METADATA_RETRY_BACKOFF_MS: u64 = 350;
 /// Tiempo máximo de espera (en segundos) para el proveedor de respaldo de IMDb.
 const IMDB_FALLBACK_TIMEOUT_SECS: u64 = 8;
+/// Punto de acceso GraphQL público de AniList para obtener títulos Romaji y sinónimos de anime.
+const ANILIST_GRAPHQL_URL: &str = "https://graphql.anilist.co";
+/// Tiempo máximo de espera (en segundos) para la consulta de títulos alternativos en AniList.
+const ANILIST_TIMEOUT_SECS: u64 = 3;
+/// Número máximo de sinónimos en español extraídos de AniList por serie.
+const MAX_SPANISH_SYNONYMS_FROM_ANILIST: usize = 2;
 /// Ventana estimada (en días) desde el estreno en cines hasta la disponibilidad digital/física cuando no hay fecha digital confirmada.
 pub const DEFAULT_CINEMA_TO_DIGITAL_WINDOW_DAYS: i64 = 45;
 
@@ -1806,38 +1812,23 @@ impl MediaMetadataService {
             .filter(|s| !s.is_empty())
             .map(String::from);
 
-        if let Some(aliases) = val["aliases"].as_array() {
-            for a in aliases {
-                if let Some(a_title) = a["name"]
-                    .as_str()
-                    .or_else(|| a.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    if !details
-                        .alternative_titles
-                        .iter()
-                        .any(|existing| existing.eq_ignore_ascii_case(a_title))
+        for key in ["aliases", "alternativeTitles", "translations"] {
+            if let Some(entries) = val[key].as_array() {
+                for entry in entries {
+                    if let Some(alt_title) = entry["title"]
+                        .as_str()
+                        .or_else(|| entry["name"].as_str())
+                        .or_else(|| entry.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
                     {
-                        details.alternative_titles.push(a_title.to_string());
-                    }
-                }
-            }
-        }
-        if let Some(translations) = val["translations"].as_array() {
-            for t in translations {
-                if let Some(t_title) = t["name"]
-                    .as_str()
-                    .or_else(|| t["title"].as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    if !details
-                        .alternative_titles
-                        .iter()
-                        .any(|existing| existing.eq_ignore_ascii_case(t_title))
-                    {
-                        details.alternative_titles.push(t_title.to_string());
+                        if !details
+                            .alternative_titles
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(alt_title))
+                        {
+                            details.alternative_titles.push(alt_title.to_string());
+                        }
                     }
                 }
             }
@@ -1869,6 +1860,30 @@ impl MediaMetadataService {
                 .into_iter()
                 .map(translate_genre_to_spanish)
                 .collect();
+        }
+
+        if details.is_anime {
+            if let Some(anilist_id) = val["aniListIds"]
+                .as_array()
+                .and_then(|arr| arr.first())
+                .and_then(|v| v.as_u64())
+            {
+                let prioritized = self
+                    .fetch_anilist_alternative_titles(anilist_id, &item.title)
+                    .await;
+                if !prioritized.is_empty() {
+                    let existing = std::mem::take(&mut details.alternative_titles);
+                    for title in prioritized.into_iter().chain(existing) {
+                        if !details
+                            .alternative_titles
+                            .iter()
+                            .any(|cur| cur.eq_ignore_ascii_case(&title))
+                        {
+                            details.alternative_titles.push(title);
+                        }
+                    }
+                }
+            }
         }
 
         if let Some(images) = val["images"].as_array() {
@@ -2129,6 +2144,212 @@ impl MediaMetadataService {
         }
         photo
     }
+
+    /// Consulta la API GraphQL pública de AniList para obtener el título Romaji y los sinónimos en español
+    /// de un anime identificado por su `anilist_id`. Falla de forma silenciosa ante timeouts o errores de red.
+    async fn fetch_anilist_alternative_titles(
+        &self,
+        anilist_id: u64,
+        primary_title: &str,
+    ) -> Vec<String> {
+        let payload = serde_json::json!({
+            "query": "query ($id: Int) { Media(id: $id, type: ANIME) { title { romaji english } synonyms } }",
+            "variables": { "id": anilist_id }
+        });
+        let req_fut = self
+            .client
+            .post(ANILIST_GRAPHQL_URL)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(payload.to_string())
+            .send();
+        let Ok(Ok(resp)) =
+            tokio::time::timeout(Duration::from_secs(ANILIST_TIMEOUT_SECS), req_fut).await
+        else {
+            tracing::debug!(
+                anilist_id,
+                "No se pudo consultar AniList (timeout o error de red); se continúa sin títulos extra"
+            );
+            return Vec::new();
+        };
+        if !resp.status().is_success() {
+            tracing::debug!(
+                anilist_id,
+                status = %resp.status(),
+                "AniList devolvió estado HTTP no exitoso"
+            );
+            return Vec::new();
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            return Vec::new();
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return Vec::new();
+        };
+        extract_prioritized_anilist_titles(&val, primary_title)
+    }
+}
+
+/// Comprueba si un título está escrito exclusivamente con caracteres latinos (ASCII o Latin-1/Latin Extended).
+fn is_latin_title(title: &str) -> bool {
+    !title.is_empty()
+        && title
+            .chars()
+            .all(|c| c.is_ascii() || ('\u{00C0}'..='\u{024F}').contains(&c))
+}
+
+/// Puntúa un sinónimo latino para priorizar títulos en español de España frente a otros idiomas europeos.
+fn score_spanish_synonym(title: &str) -> i32 {
+    let lower = title.to_lowercase();
+    if lower.contains('ñ') || lower.contains('¡') || lower.contains('¿') {
+        return 10;
+    }
+
+    // Marcadores inequívocos de francés, alemán, italiano, portugués o polaco.
+    if lower.contains("l'")
+        || lower.contains("d'")
+        || lower.contains("ção")
+        || lower.contains("ões")
+        || lower.chars().any(|c| {
+            matches!(
+                c,
+                'ã' | 'õ'
+                    | 'ł'
+                    | 'ż'
+                    | 'ź'
+                    | 'ć'
+                    | 'ś'
+                    | 'ń'
+                    | 'ę'
+                    | 'ą'
+                    | 'ä'
+                    | 'ö'
+                    | 'ü'
+                    | 'ß'
+            )
+        })
+    {
+        return -100;
+    }
+
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+
+    let foreign_markers = [
+        "les", "des", "aux", "du", "une", "dans", "monde", "die", "der", "das", "und", "ein",
+        "eine", "il", "lo", "gli", "della", "degli", "delle", "diários", "uma", "zapiski",
+        "zielarki", "the", "of", "and",
+    ];
+    if words.iter().any(|w| foreign_markers.contains(w)) {
+        return -100;
+    }
+
+    let spanish_markers = [
+        "los",
+        "las",
+        "el",
+        "la",
+        "de",
+        "del",
+        "una",
+        "un",
+        "diarios",
+        "diario",
+        "cronicas",
+        "crónicas",
+        "aventuras",
+        "leyenda",
+        "mundo",
+        "reino",
+        "chica",
+        "chico",
+        "vida",
+        "historia",
+        "sobre",
+        "con",
+        "sin",
+        "entre",
+        "para",
+        "por",
+        "boticaria",
+    ];
+    let mut score = 0i32;
+    for w in &words {
+        if spanish_markers.contains(w) {
+            score += 2;
+        }
+    }
+    if lower
+        .chars()
+        .any(|c| matches!(c, 'á' | 'é' | 'í' | 'ó' | 'ú'))
+    {
+        score += 1;
+    }
+    score
+}
+
+/// Extrae y ordena títulos alternativos desde una respuesta JSON de AniList:
+/// primero sinónimos en español, luego el título Romaji y por último el título inglés si difiere.
+pub(crate) fn extract_prioritized_anilist_titles(
+    val: &serde_json::Value,
+    primary_title: &str,
+) -> Vec<String> {
+    let media = if val["data"]["Media"].is_object() {
+        &val["data"]["Media"]
+    } else {
+        val
+    };
+
+    let mut spanish_candidates: Vec<(i32, String)> = Vec::new();
+    if let Some(synonyms) = media["synonyms"].as_array() {
+        for s in synonyms {
+            let Some(raw) = s.as_str().map(str::trim).filter(|t| !t.is_empty()) else {
+                continue;
+            };
+            if !is_latin_title(raw) || raw.eq_ignore_ascii_case(primary_title) {
+                continue;
+            }
+            let sp_score = score_spanish_synonym(raw);
+            if sp_score > 0 {
+                spanish_candidates.push((sp_score, raw.to_string()));
+            }
+        }
+    }
+    spanish_candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+
+    let mut out: Vec<String> = Vec::new();
+    let mut push_unique = |cand: &str| {
+        let trimmed = cand.trim();
+        if trimmed.is_empty()
+            || !is_latin_title(trimmed)
+            || trimmed.eq_ignore_ascii_case(primary_title)
+        {
+            return;
+        }
+        if !out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(trimmed))
+        {
+            out.push(trimmed.to_string());
+        }
+    };
+
+    for (_, sp) in spanish_candidates
+        .into_iter()
+        .take(MAX_SPANISH_SYNONYMS_FROM_ANILIST)
+    {
+        push_unique(&sp);
+    }
+
+    if let Some(romaji) = media["title"]["romaji"].as_str() {
+        push_unique(romaji);
+    }
+    if let Some(english) = media["title"]["english"].as_str() {
+        push_unique(english);
+    }
+
+    out
 }
 
 fn extract_headshot_url(images_val: &serde_json::Value) -> Option<String> {
@@ -2266,6 +2487,44 @@ mod tests {
         assert_eq!(
             compute_unreleased_refresh_interval_ms(Some("2026-12-07"), None, today),
             0
+        );
+    }
+
+    #[test]
+    fn extract_prioritized_anilist_titles_picks_spanish_and_romaji_first() {
+        let payload = serde_json::json!({
+            "data": {
+                "Media": {
+                    "title": {
+                        "romaji": "Kusuriya no Hitorigoto",
+                        "english": "The Apothecary Diaries",
+                        "native": "薬屋のひとりごと"
+                    },
+                    "synonyms": [
+                        "Drugstore Soliloquy",
+                        "Les Carnets de l'Apothicaire",
+                        "Zapiski zielarki",
+                        "Diários de uma Apotecária",
+                        "Il monologo della Speziale",
+                        "Los diarios de la boticaria",
+                        "สืบคดีปริศนา หมอยาตำรับโคมแดง",
+                        "Записки аптекаря",
+                        "Die Tagebücher der Apothekerin",
+                        "يوميات الصيدلانيّة",
+                        "藥師少女的獨語",
+                        "Монолог фармацевта"
+                    ]
+                }
+            }
+        });
+
+        let titles = extract_prioritized_anilist_titles(&payload, "The Apothecary Diaries");
+        assert_eq!(
+            titles,
+            vec![
+                "Los diarios de la boticaria".to_string(),
+                "Kusuriya no Hitorigoto".to_string(),
+            ]
         );
     }
 }

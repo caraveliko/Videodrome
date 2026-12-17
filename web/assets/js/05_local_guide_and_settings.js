@@ -917,40 +917,6 @@ const OPTIONS_GROUP_MAP = {
   'opt-updates': 'system',
 };
 
-// Metadatos de cabecera editorial por sección en Opciones
-const OPTIONS_SECTION_META = {
-  general: {
-    kicker: '01 · ALMACENAMIENTO',
-    title: 'General y Almacenamiento',
-    sub: 'Carpetas de descarga, mediateca, almacenamiento en red y perfil rápido.',
-    icon: 'pc-folder',
-  },
-  network: {
-    kicker: '02 · CONECTIVIDAD P2P',
-    title: 'Red y Velocidad',
-    sub: 'Puertos TCP/UDP, UPnP, límites de ancho de banda y conexiones.',
-    icon: 'pc-network',
-  },
-  media: {
-    kicker: '03 · CATÁLOGO Y AUTOMATIZACIÓN',
-    title: 'Filmoteca y Automatización',
-    sub: 'TMDB, Auto-Grabber, calidad preferida, reproductores y subtítulos.',
-    icon: 'pc-cinema',
-  },
-  integrations: {
-    kicker: '04 · ECOSISTEMA Y ALERTAS',
-    title: 'Integraciones y Notificaciones',
-    sub: 'Puente *Arr, protocolo MCP para agentes IA y canales de aviso.',
-    icon: 'pc-link',
-  },
-  system: {
-    kicker: '05 · SEGURIDAD Y MANTENIMIENTO',
-    title: 'Seguridad y Sistema',
-    sub: 'Acceso remoto, cifrado P2P, copias de seguridad y actualizaciones.',
-    icon: 'pc-sliders',
-  },
-};
-
 // Unidades mostradas dentro de los campos numéricos de Opciones
 const OPT_INPUT_UNITS = {
   'pref-cap-down': 'KB/s',
@@ -970,26 +936,13 @@ const OPT_INPUT_UNITS = {
 };
 
 /**
- * Sincroniza la cabecera contextual y el acento cromático de la sección activa.
+ * Sincroniza el acento cromático de la sección activa en Opciones.
  */
-function syncSectionHero(group) {
-  const meta = OPTIONS_SECTION_META[group] || OPTIONS_SECTION_META.general;
+function syncActiveOptionsAccent(group) {
   const settingsEl = document.getElementById('tab-settings');
   if (settingsEl) {
     settingsEl.dataset.activeOptGroup = group;
   }
-  const heroEl = document.getElementById('opt-section-hero');
-  if (heroEl) {
-    heroEl.dataset.sectionGroup = group;
-  }
-  const kickerEl = document.getElementById('opt-section-hero-kicker');
-  if (kickerEl) kickerEl.textContent = meta.kicker || '';
-  const titleEl = document.getElementById('opt-section-hero-title');
-  if (titleEl) titleEl.textContent = meta.title;
-  const subEl = document.getElementById('opt-section-hero-sub');
-  if (subEl) subEl.textContent = meta.sub;
-  const icoUse = document.getElementById('opt-section-hero-ico-use');
-  if (icoUse) icoUse.setAttribute('href', `/assets/pulse-icons.svg?v=1#${meta.icon}`);
 }
 
 /**
@@ -1025,15 +978,6 @@ function initSettingsVisualPolish() {
   });
 }
 
-// Etiquetas legibles para cada una de las 5 secciones de Opciones
-const OPTIONS_GROUP_LABELS = {
-  general: 'General y Almacenamiento',
-  network: 'Red y Velocidad',
-  media: 'Filmoteca y Automatización',
-  integrations: 'Integraciones y Notificaciones',
-  system: 'Seguridad y Sistema',
-};
-
 // Etiquetas legibles para el botón de perfil rápido en la cabecera de Opciones
 const USAGE_MODE_LABELS = {
   direct: 'Descarga Directa',
@@ -1044,52 +988,9 @@ const USAGE_MODE_LABELS = {
 
 let activeOptionsGroup = 'general';
 
-/**
- * Restaura los detalles desplegados automáticamente durante una búsqueda de opciones.
- */
-function restoreSearchOpenedAccordions() {
-  document.querySelectorAll('#tab-settings details[data-search-auto-opened="true"]').forEach((det) => {
-    det.open = false;
-    delete det.dataset.searchAutoOpened;
-  });
-}
-
-/**
- * Limpia el buscador transversal de Opciones y restaura la vista por sección.
- */
-function clearOptionsSearch() {
-  const searchInput = document.getElementById('opt-search-input');
-  if (searchInput) searchInput.value = '';
-  const clearBtn = document.getElementById('opt-search-clear');
-  if (clearBtn) clearBtn.classList.remove('visible');
-  const section = document.getElementById('tab-settings');
-  if (section) delete section.dataset.optSearching;
-  document.getElementById('opt-search-status')?.classList.remove('visible');
-  document.getElementById('opt-search-empty')?.classList.remove('visible');
-  document.querySelectorAll('#tab-settings .opt-search-hidden').forEach((el) => {
-    el.classList.remove('opt-search-hidden');
-  });
-  restoreSearchOpenedAccordions();
-  switchOptionsTab(activeOptionsGroup || 'general');
-}
-window.clearOptionsSearch = clearOptionsSearch;
-
 function switchOptionsTab(tabId) {
   const group = OPTIONS_GROUP_MAP[tabId] || 'general';
   activeOptionsGroup = group;
-  const searchInput = document.getElementById('opt-search-input');
-  if (searchInput && searchInput.value) {
-    searchInput.value = '';
-    document.getElementById('opt-search-clear')?.classList.remove('visible');
-    const section = document.getElementById('tab-settings');
-    if (section) delete section.dataset.optSearching;
-    document.getElementById('opt-search-status')?.classList.remove('visible');
-    document.getElementById('opt-search-empty')?.classList.remove('visible');
-    document.querySelectorAll('#tab-settings .opt-search-hidden').forEach((el) => {
-      el.classList.remove('opt-search-hidden');
-    });
-    restoreSearchOpenedAccordions();
-  }
   document.querySelectorAll('#tab-settings .opt-subpanel').forEach((panel) => {
     const matchesGroup = panel.dataset.settingsGroup === group;
     const isHiddenByUsage = panel.dataset.usageHidden === 'true';
@@ -1104,7 +1005,7 @@ function switchOptionsTab(tabId) {
   document.querySelectorAll('#options-nav-cluster .settings-nav-btn, #options-nav-cluster .filter-btn').forEach(b => b.classList.remove('active'));
   const btn = document.getElementById('btn-opt-group-' + group);
   if (btn) btn.classList.add('active');
-  syncSectionHero(group);
+  syncActiveOptionsAccent(group);
   if (group === 'integrations' && typeof loadNotificationConfig === 'function') {
     loadNotificationConfig();
   }
@@ -1167,21 +1068,6 @@ function initAdvancedOptionAccordions() {
       body.appendChild(item);
     });
   });
-
-  // Añadir insignia de sección a cada tarjeta para la búsqueda transversal
-  settingsEl.querySelectorAll('.opt-subpanel[data-settings-group]').forEach((panel) => {
-    const groupKey = panel.dataset.settingsGroup;
-    const groupLabel = OPTIONS_GROUP_LABELS[groupKey];
-    if (!groupLabel) return;
-    panel.querySelectorAll('.opt-card').forEach((card) => {
-      const header = card.querySelector('.opt-card-header');
-      if (!header || header.querySelector('.opt-card-section-badge')) return;
-      const badge = document.createElement('span');
-      badge.className = 'opt-card-section-badge';
-      badge.textContent = groupLabel;
-      header.appendChild(badge);
-    });
-  });
 }
 
 function setOptionsViewMode(mode) {
@@ -1193,84 +1079,6 @@ function setOptionsViewMode(mode) {
     section.querySelectorAll('.opt-advanced-accordion').forEach((acc) => {
       acc.open = normalized === 'advanced';
     });
-  }
-}
-
-function filterOptionsBySearch(rawQuery) {
-  const q = String(rawQuery || '').trim().toLowerCase();
-  const section = document.getElementById('tab-settings');
-  const clearBtn = document.getElementById('opt-search-clear');
-  const statusEl = document.getElementById('opt-search-status');
-  const statusTextEl = document.getElementById('opt-search-status-text');
-  const emptyEl = document.getElementById('opt-search-empty');
-
-  if (clearBtn) {
-    clearBtn.classList.toggle('visible', Boolean(q));
-  }
-
-  if (!q) {
-    clearOptionsSearch();
-    return;
-  }
-
-  if (section) section.dataset.optSearching = 'true';
-  let matchCount = 0;
-
-  document.querySelectorAll('#tab-settings .opt-subpanel').forEach((panel) => {
-    if (panel.dataset.usageHidden === 'true') {
-      panel.style.display = 'none';
-      return;
-    }
-
-    let anyCardVisible = false;
-    panel.querySelectorAll('.opt-card').forEach((card) => {
-      const hiddenByProfile = card.style.display === 'none';
-      const text = (card.textContent || '').toLowerCase();
-      const match = !hiddenByProfile && text.includes(q);
-      card.classList.toggle('opt-search-hidden', !match);
-      if (match) {
-        anyCardVisible = true;
-        matchCount += 1;
-        card.querySelectorAll('details.opt-advanced-accordion, details.lib-custom-dirs').forEach((det) => {
-          const detText = (det.textContent || '').toLowerCase();
-          if (detText.includes(q)) {
-            if (!det.open) {
-              det.open = true;
-              det.dataset.searchAutoOpened = 'true';
-            }
-          } else if (det.dataset.searchAutoOpened === 'true') {
-            det.open = false;
-            delete det.dataset.searchAutoOpened;
-          }
-        });
-      }
-    });
-
-    panel.querySelectorAll('.opt-advanced-accordion--section').forEach((secAcc) => {
-      const hasVisibleChild = Boolean(secAcc.querySelector('.opt-card:not(.opt-search-hidden)'));
-      secAcc.classList.toggle('opt-search-hidden', !hasVisibleChild);
-      if (hasVisibleChild) {
-        if (!secAcc.open) {
-          secAcc.open = true;
-          secAcc.dataset.searchAutoOpened = 'true';
-        }
-      } else if (secAcc.dataset.searchAutoOpened === 'true') {
-        secAcc.open = false;
-        delete secAcc.dataset.searchAutoOpened;
-      }
-    });
-
-    panel.style.display = anyCardVisible ? 'block' : 'none';
-  });
-
-  if (statusEl && statusTextEl) {
-    statusEl.classList.add('visible');
-    statusTextEl.textContent = matchCount === 1
-      ? '1 bloque coincidente en todas las secciones'
-      : `${matchCount} bloques coincidentes en todas las secciones`;
-  }
-  if (emptyEl) {
-    emptyEl.classList.toggle('visible', matchCount === 0);
   }
 }
 
@@ -1391,30 +1199,21 @@ window.discardPreferences = discardPreferences;
 (function initOptionsEnhancements() {
   initSettingsVisualPolish();
   initAdvancedOptionAccordions();
-  syncSectionHero(activeOptionsGroup || 'general');
+  syncActiveOptionsAccent(activeOptionsGroup || 'general');
   try {
     const savedMode = localStorage.getItem('pulsecore_opt_view_mode');
     setOptionsViewMode(savedMode === 'advanced' ? 'advanced' : 'essential');
   } catch (err) { console.debug('[Videodrome] localStorage no disponible:', err); }
-  const searchInput = document.getElementById('opt-search-input');
-  if (searchInput) {
-    searchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && searchInput.value) {
-        e.stopPropagation();
-        clearOptionsSearch();
-      }
-    });
-  }
   const settingsEl = document.getElementById('tab-settings');
   if (settingsEl) {
     settingsEl.addEventListener('input', (e) => {
       const id = e.target && e.target.id;
-      if (id === 'opt-search-input' || id === 'mcp-tool-search') return;
+      if (id === 'mcp-tool-search') return;
       markPreferencesDirty(id || e.target?.name || '');
     });
     settingsEl.addEventListener('change', (e) => {
       const id = e.target && e.target.id;
-      if (id === 'opt-search-input' || id === 'mcp-tool-search') return;
+      if (id === 'mcp-tool-search') return;
       markPreferencesDirty(id || e.target?.name || '');
     });
   }
@@ -1963,14 +1762,11 @@ function selectUsageMode(mode, applyPresets = false) {
     playerPills.style.display = isDirect ? 'none' : 'flex';
   }
 
-  // Reaplicar visibilidad del grupo activo si no hay una búsqueda en curso
-  const searchInput = document.getElementById('opt-search-input');
-  if (!searchInput || !searchInput.value.trim()) {
-    if (isDirect && activeOptionsGroup === 'media') {
-      switchOptionsTab('general');
-    } else {
-      switchOptionsTab(activeOptionsGroup || 'general');
-    }
+  // Reaplicar visibilidad del grupo activo
+  if (isDirect && activeOptionsGroup === 'media') {
+    switchOptionsTab('general');
+  } else {
+    switchOptionsTab(activeOptionsGroup || 'general');
   }
 
   const summaryEl = document.getElementById('usage-mode-summary-text');

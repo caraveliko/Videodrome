@@ -72,8 +72,7 @@ pub fn compute_p2p_ratio_summary(
         "low"
     };
 
-    let ud_ratio_limit_active =
-        upload_cap_bps > 0 && upload_cap_bps < EMULE_UD_RATIO_THRESHOLD_BPS;
+    let ud_ratio_limit_active = upload_cap_bps > 0 && upload_cap_bps < EMULE_UD_RATIO_THRESHOLD_BPS;
 
     P2pRatioSummary {
         p2p_ratio,

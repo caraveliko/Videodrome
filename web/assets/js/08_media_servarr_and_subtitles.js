@@ -1750,27 +1750,25 @@ async function openMediaDetail(mediaId) {
             <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-play"></use></svg>
             <span>Reproducir</span>
           </button>
-          <button class="btn" data-media-action="play-external-movie" data-media-id="${safeIdData}" data-title="${safeTitleData}" data-subtitle="${escapeHtml(item.year ? String(item.year) : '')}" title="Abrir en reproductor externo del sistema (.m3u / VLC / mpv)">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-            <span>Abrir fuera</span>
-          </button>
           ${trailerBtnHtml}
-          <span class="media-actions-divider" aria-hidden="true"></span>
           <button class="btn" data-media-action="open-subtitles" data-close-detail="1" data-media-id="${safeIdData}" data-title="${safeTitleData}" data-is-movie="1" title="Descargar subtítulos">
             <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-copy"></use></svg>
             <span>Subtítulos</span>
           </button>
-          <button class="btn" data-media-action="open-folder" data-media-id="${safeIdData}" data-path="${safeFilePathData}" data-title="${safeTitleData}" title="Abrir carpeta de destino en el servidor">
-            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg>
-            <span>Carpeta</span>
-          </button>
-          <span class="media-actions-divider" aria-hidden="true"></span>
           <div class="media-actions-dropdown">
-            <button type="button" class="btn" onclick="event.stopPropagation(); this.parentElement.classList.toggle('is-open');" title="Gestionar fuentes, reemplazo o mejora de calidad">
-              <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-search"></use></svg>
-              <span>Fuentes y versión ▾</span>
+            <button type="button" class="btn" onclick="event.stopPropagation(); this.parentElement.classList.toggle('is-open');" title="Más acciones técnicas">
+              <span>⋯ Más ▾</span>
             </button>
             <div class="media-actions-menu">
+              <button class="btn media-actions-menu-item" data-media-action="play-external-movie" data-media-id="${safeIdData}" data-title="${safeTitleData}" data-subtitle="${escapeHtml(item.year ? String(item.year) : '')}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                <span>Abrir fuera</span>
+              </button>
+              <button class="btn media-actions-menu-item" data-media-action="open-folder" data-media-id="${safeIdData}" data-path="${safeFilePathData}" data-title="${safeTitleData}">
+                <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-folder"></use></svg>
+                <span>Abrir carpeta</span>
+              </button>
+              <div class="media-actions-menu-sep" aria-hidden="true"></div>
               <button class="btn media-actions-menu-item" data-media-action="open-releases" data-close-detail="1" data-media-id="${safeIdData}" data-title="${safeTitleData}" data-is-movie="1">
                 <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-search"></use></svg>
                 <span>Buscar fuentes</span>
@@ -1784,11 +1782,13 @@ async function openMediaDetail(mediaId) {
                 <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-refresh"></use></svg>
                 <span>Buscar Upgrade</span>
               </button>
+              <div class="media-actions-menu-sep" aria-hidden="true"></div>
+              <button class="btn media-actions-menu-item media-actions-menu-item--danger" data-media-action="delete-media" data-close-detail="1" data-media-id="${safeIdData}">
+                <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-trash"></use></svg>
+                <span>Eliminar de la biblioteca</span>
+              </button>
             </div>
           </div>
-          <button class="btn media-actions-trash-btn" data-media-action="delete-media" data-close-detail="1" data-media-id="${safeIdData}" title="Eliminar de la biblioteca" aria-label="Eliminar película">
-            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-trash"></use></svg>
-          </button>
         ` : `
           <button class="btn btn-primary media-act-primary" data-media-action="single-autograb" data-media-id="${safeIdData}" data-title="${safeTitleData}" title="Ejecutar AutoGrabber de precisión ahora">
             <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=1#pc-bolt"></use></svg>
@@ -2574,13 +2574,17 @@ async function searchSubtitlesForCurrentMedia() {
     if (tbody) {
       tbody.innerHTML = candidates.map((c, idx) => {
         const isHash = c.matchedBy === 'moviehash';
+        const isImdb = c.matchedBy === 'imdb';
         const matchBadge = isHash
-          ? '<span class="badge badge-dl" style="font-weight:700;">⚡ Hash exacto (100% sync)</span>'
-          : `<span class="badge" style="background:rgba(255,255,255,0.06); font-size:0.75rem;">${escapeHtml(c.matchedBy || 'título')}</span>`;
+          ? '<span class="badge badge-dl" style="font-weight:700;">🎯 Hash exacto (100% sync)</span>'
+          : isImdb
+            ? '<span class="badge" style="background:rgba(56,189,248,0.14); color:#38bdf8; font-weight:600; font-size:0.75rem;">⚡ IMDb · sincronizable</span>'
+            : '<span class="badge" style="background:rgba(255,255,255,0.06); font-size:0.75rem;">📝 Texto · verificar sync</span>';
 
         const scoreBadge = `<span class="badge badge-dl" style="font-size:0.7rem; margin-left:4px;">${c.score ?? 0} pts</span>`;
         const fpsBadge = c.fpsMilli ? `<span class="badge" style="background:rgba(56,189,248,0.12); color:#38bdf8; font-size:0.7rem; margin-left:4px;">${(c.fpsMilli / 1000).toFixed(3)} fps</span>` : '';
-        const variantBadge = c.variant ? `<span class="badge" style="background:rgba(34,197,94,0.12); color:#22c55e; font-size:0.7rem; margin-left:4px;">${escapeHtml(c.variant)}</span>` : '';
+        const variantLabel = c.variant === 'es-ES' ? 'ES (España)' : c.variant;
+        const variantBadge = variantLabel ? `<span class="badge" style="background:rgba(34,197,94,0.12); color:#22c55e; font-size:0.7rem; margin-left:4px;">${escapeHtml(variantLabel)}</span>` : '';
         const hiBadge = c.isHi ? '<span class="badge" style="background:rgba(234,179,8,0.15); color:#eab308; font-size:0.7rem; margin-left:4px;">HI</span>' : '';
         const autoBadge = c.isAutoTranslated ? '<span class="badge" style="background:rgba(248,81,73,0.15); color:#f85149; font-size:0.7rem; margin-left:4px;">Auto-trad</span>' : '';
 

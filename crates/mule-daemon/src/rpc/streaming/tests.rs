@@ -6,8 +6,10 @@ use tempfile::TempDir;
 
 use super::range::{parse_byte_range, serve_video_with_range, ByteRange};
 use super::resolver::{validate_authorized_video_path_sync, ResolveMediaError};
-use super::subtitles::{discover_companion_subtitles_sync, srt_to_webvtt};
-use super::transcode::{build_ffmpeg_args, AudioTrackInfo, MediaProbeSummary, TranscodeOptions};
+use super::subtitles::{ass_to_webvtt, discover_companion_subtitles_sync, srt_to_webvtt};
+use super::transcode::{
+    build_ffmpeg_args, AudioTrackInfo, ChapterInfo, MediaProbeSummary, TranscodeOptions,
+};
 
 #[test]
 fn test_parse_byte_range_cases() {
@@ -50,6 +52,18 @@ fn test_srt_to_webvtt_conversion() {
     assert!(vtt.contains("00:00:01.500 --> 00:00:04.250"));
     assert!(vtt.contains("00:01:00.000 --> 00:01:02.100"));
     assert!(!vtt.contains('\r'));
+}
+
+#[test]
+fn test_ass_to_webvtt_filters_hidden_fansub_warnings_and_drawings() {
+    let ass = "\u{feff}[Script Info]\r\nTitle: Test\r\n\r\n[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\nDialogue: 99,0:00:00.01,0:00:15.01,Default,,0,0,0,,{\\org(0,0)\\fscx0\\fscy0\\clip(0,0,0,0)}Tu reproductor no soporta \\Nel formato de subtítulos de este episodio.\r\nDialogue: 0,0:00:00.50,0:00:02.00,Signs,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100{\\p0}\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\alpha&HFF&}Texto oculto estático\r\nDialogue: 0,0:00:01.50,0:00:04.25,Default,,0,0,0,,{\\i1}Hola{\\i0}\\NMundo\r\nDialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,{\\alpha&HFF&\\fad(200,200)}Con fundido visible\r\n";
+    let vtt = ass_to_webvtt(ass.as_bytes());
+    assert!(vtt.starts_with("WEBVTT\n\n"));
+    assert!(!vtt.contains("Tu reproductor no soporta"));
+    assert!(!vtt.contains("m 0 0 l 100 0"));
+    assert!(!vtt.contains("Texto oculto estático"));
+    assert!(vtt.contains("00:00:01.500 --> 00:00:04.250\n<i>Hola</i>\nMundo"));
+    assert!(vtt.contains("00:00:05.000 --> 00:00:07.000\nCon fundido visible"));
 }
 
 #[test]
@@ -132,6 +146,9 @@ fn test_build_ffmpeg_args_hw_sw_and_multiaudio() {
         duration_seconds: Some(120.0),
         video_codec: Some("hevc".to_string()),
         audio_codec: Some("ac3".to_string()),
+        video_pix_fmt: Some("yuv420p".to_string()),
+        video_width: Some(1920),
+        video_height: Some(1080),
         audio_tracks: vec![
             AudioTrackInfo {
                 index: 0,
@@ -150,6 +167,8 @@ fn test_build_ffmpeg_args_hw_sw_and_multiaudio() {
                 label: "Español #2 (AAC 2.0)".to_string(),
             },
         ],
+        embedded_subtitles: Vec::new(),
+        chapters: Vec::new(),
     };
 
     let vaapi_args = build_ffmpeg_args(
@@ -165,7 +184,23 @@ fn test_build_ffmpeg_args_hw_sw_and_multiaudio() {
     assert!(vaapi_args.contains(&"-vaapi_device".to_string()));
     assert!(vaapi_args.contains(&"h264_vaapi".to_string()));
     assert!(vaapi_args.contains(&"0:a:1?".to_string()));
-    assert!(vaapi_args.contains(&"copy".to_string()));
+    assert!(vaapi_args.contains(&"aac".to_string()));
+    assert!(!vaapi_args.windows(2).any(|w| w == ["-c:a", "copy"]));
+    assert!(!vaapi_args.contains(&"-avoid_negative_ts".to_string()));
+
+    let sw_args_aac_no_seek = build_ffmpeg_args(
+        std::path::Path::new("/tmp/movie.mkv"),
+        &probe,
+        &TranscodeOptions {
+            start_seconds: None,
+            audio_track_index: Some(1),
+            accel_mode: "software".to_string(),
+            max_quality: "original".to_string(),
+        },
+    );
+    assert!(sw_args_aac_no_seek
+        .windows(2)
+        .any(|w| w == ["-c:a", "copy"]));
 
     let sw_args = build_ffmpeg_args(
         std::path::Path::new("/tmp/movie.mkv"),
@@ -180,6 +215,54 @@ fn test_build_ffmpeg_args_hw_sw_and_multiaudio() {
     assert!(sw_args.contains(&"libx264".to_string()));
     assert!(sw_args.contains(&"-threads".to_string()));
     assert!(sw_args.contains(&"aac".to_string()));
+    assert!(!sw_args.contains(&"-avoid_negative_ts".to_string()));
+}
+
+#[test]
+fn test_build_ffmpeg_args_10bit_h264_and_quality_cap() {
+    let probe_10bit = MediaProbeSummary {
+        native_playable: false,
+        ffmpeg_available: true,
+        duration_seconds: Some(90.0),
+        video_codec: Some("h264".to_string()),
+        audio_codec: Some("aac".to_string()),
+        video_pix_fmt: Some("yuv420p10le".to_string()),
+        video_width: Some(1920),
+        video_height: Some(1080),
+        audio_tracks: Vec::new(),
+        embedded_subtitles: Vec::new(),
+        chapters: Vec::new(),
+    };
+    let args_10bit = build_ffmpeg_args(
+        std::path::Path::new("/tmp/anime.mkv"),
+        &probe_10bit,
+        &TranscodeOptions {
+            start_seconds: None,
+            audio_track_index: None,
+            accel_mode: "software".to_string(),
+            max_quality: "original".to_string(),
+        },
+    );
+    assert!(args_10bit.contains(&"libx264".to_string()));
+    assert!(!args_10bit.windows(2).any(|w| w == ["-c:v", "copy"]));
+
+    let probe_8bit = MediaProbeSummary {
+        video_pix_fmt: Some("yuv420p".to_string()),
+        ..probe_10bit
+    };
+    let args_720p = build_ffmpeg_args(
+        std::path::Path::new("/tmp/movie.mp4"),
+        &probe_8bit,
+        &TranscodeOptions {
+            start_seconds: Some(30.0),
+            audio_track_index: None,
+            accel_mode: "software".to_string(),
+            max_quality: "720p".to_string(),
+        },
+    );
+    assert!(args_720p.contains(&"libx264".to_string()));
+    assert!(args_720p.iter().any(|a| a.contains("min(720,ih)")));
+    assert!(!args_720p.contains(&"-avoid_negative_ts".to_string()));
 }
 
 #[test]
@@ -203,4 +286,17 @@ fn test_playback_state_sqlite_roundtrip() {
     assert_eq!(loaded.subtitle_track_id.as_deref(), Some("Pelicula.es.srt"));
     assert_eq!(loaded.subtitle_offset_ms, -500);
     assert!(!loaded.completed);
+}
+
+#[test]
+fn test_chapter_info_serialization() {
+    let chapter = ChapterInfo {
+        title: "Introducción".to_string(),
+        start_seconds: 12.5,
+        end_seconds: 95.0,
+    };
+    let val = serde_json::to_value(&chapter).unwrap();
+    assert_eq!(val["title"], "Introducción");
+    assert_eq!(val["startSeconds"], 12.5);
+    assert_eq!(val["endSeconds"], 95.0);
 }

@@ -9,7 +9,7 @@
     <linearGradient id="emGrad" x1="36" y1="26" x2="144" y2="114" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#fbbf24" />
       <stop offset="55%" stop-color="#38bdf8" />
-      <stop offset="100%" stop-color="#00f5d4" />
+      <stop offset="100%" stop-color="#5e6ad2" />
     </linearGradient>
   </defs>
 
@@ -35,5 +35,5 @@
 
   <!-- Botón de reproducción minimalista -->
   <circle cx="90" cy="68" r="16" fill="rgba(255,255,255,0.04)" stroke="url(#emGrad)" stroke-width="1.5" />
-  <path d="M 86 61.5 L 97 68 L 86 74.5 Z" fill="#00f5d4" fill-opacity="0.88" />
+  <path d="M 86 61.5 L 97 68 L 86 74.5 Z" fill="#5e6ad2" fill-opacity="0.88" />
 </svg>
