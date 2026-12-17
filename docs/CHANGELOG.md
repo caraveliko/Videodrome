@@ -3,7 +3,18 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/), y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
-## [Sin publicar]
+## [0.5.7] - 2026-12-17
+
+- **Soporte integral de Anime, Auto-Grab y Puntuador (`mule-daemon`)**:
+  - Enriquecimiento de títulos alternativos desde Skyhook (`alternativeTitles`) y AniList GraphQL (priorizando sinónimo en español y Romaji).
+  - Reconocimiento en `scorer` de numeración híbrida `(temporada, ep_absoluto)` (`S02E47`), ordinales de temporada/*cour* (`3rd Season - 11`, `2nd Cour - 03`), sufijos de revisión (`14v2`), etiquetas `[MultiSub]`/`Spa-Jap`, perfil `1080p-vose`, tamaños eficientes `HEVC`/`AV1`/`10bit` y exclusión de vídeos sueltos eD2K de la heurística de *season pack*.
+  - Búsqueda de episodios en 2 rondas con salida temprana ante coincidencia fuerte (`build_episode_search_query_rounds`, `is_strong_episode_hit`), reduciendo los pases de Auto-Grab de varios minutos a pocos segundos, y nueva regla `is_undated_episode_likely_unreleased` para no buscar episodios sin `air_date` en temporadas en curso o futuras.
+- **Reproductor Web modular, Streaming y Subtítulos (`mule-daemon`, `web`)**:
+  - Refactorización modular del reproductor en `web/assets/js/player/` (`store.js`, `engine.js`, `input.js`, `ui.js`) con selector de calidad, pistas de audio y subtítulos embebidos.
+  - Sincronización exacta tras *seek* en transcodificación al vuelo (`transcode.rs`), conversor nativo `ass_to_webvtt` que filtra avisos ocultos de fansubs (`\fscx0`, `\clip(0,0,0,0)`, `\alpha&HFF&`) y dibujos vectoriales (`\p1`..`\p9`), omisión automática de OpenSubtitles cuando el MKV ya trae subtítulos en español embebidos, selector de subtítulos con insignias de confianza desde el propio reproductor y botón **Fijar** para guardar el desfase en el `.srt`.
+- **Rediseño de Barra Lateral, Cabecera y Experiencia Visual (`mule-core`, `mule-daemon`, `web`)**:
+  - Nueva barra lateral de «Consola Cinematográfica» con cápsulas redondeadas coloreadas por sección (`--item-accent`), *tooltips* flotantes instantáneos en modo *rail*, cápsula unificada de telemetría (volúmenes con micro-barra de ocupación + estado/velocidad P2P en vivo) y grupo discreto de utilidades.
+  - Iconografía renovada en `pulse-icons.svg`, motivos editoriales en cabecera (`topbar-motifs.svg`), títulos superiores con acento cromático sin subtítulo redundante, barras de desplazamiento personalizadas, emparejamiento de pósteres en descargas activas mediante `episodeDownloadIds` y protección global `user-select: none` contra resaltados azules accidentales.
 
 - **Barra superior en Filmoteca (`web`)**:
   - Colapso real de altura, relleno y borde de `.app-topbar.topbar-hidden` para aprovechar todo el espacio vertical durante el scroll en las tarjetas.
@@ -19,7 +30,7 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
   - Cálculo autoritativo de `p2pRatio` en `shares.list` (ratio real P2P subido/descargado, ratio de biblioteca, salud y detección del límite anti-leech `< 20 KiB/s` de eMule) con indicadores semánticos en la WebUI.
 - **Identidad visual y terminología (`web`)**:
   - Silueta limpia de Max Renn (`max-renn-bust.png`) con halo ambiental difuso sin caja trasera y elevación suave al pasar el ratón.
-  - Navegación «Haz de luz sin contorno» (*Borderless Beam*) en la barra lateral principal y en el menú lateral de Opciones, eliminando rectángulos cerrados.
+  - Navegación «Haz de luz sin contorno» (*Borderless Beam*) en el menú lateral de Opciones, eliminando rectángulos cerrados.
   - Enunciado editorial abierto en las secciones de Opciones (`#opt-section-hero`) con *kicker* numerado, línea degradada y glifo libre.
   - Sustitución de referencias genéricas «NAS» por «Almacenamiento» en la WebUI manteniendo la terminología técnica donde corresponde.
 

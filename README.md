@@ -71,13 +71,13 @@
 > [!NOTE]
 > **Neutralidad tecnológica:** Videodrome es un motor de transporte descentralizado; **no incluye, no aloja ni indexa** archivos multimedia, enlaces ni listas de servidores de terceros. El uso final es responsabilidad exclusiva del usuario.
 
-### ✨ Novedades en v0.5.6
+### ✨ Novedades en v0.5.7
 
-- **Plano de control completo en `mule-cli` (`mule-cli`)**: la herramienta de consola pasa a controlar todo el demonio en local o en remoto mediante perfiles (`profile`), salida estructurada `--json` y autocompletado (`completions`) para `bash`, `zsh`, `fish` y `powershell`.
-- **Cockpit TUI interactivo en vivo (`mule-cli ui` / `top`)**: nuevo panel en terminal con telemetría de tráfico, cola de descargas, mapa de partes, estado P2P/Kad y renderizado de carátulas de la filmoteca directamente en terminales compatibles.
-- **Gestión integral desde terminal**: nuevos subcomandos para `system`, `downloads`, `search`, `media`, `subtitles`, `indexer`, `servers`, `kad`, `network`, `shares`, `settings`, `play`, `identity`, `credits`, `friends`, `update` y llamadas directas `rpc` (HTTP y WebSocket).
-- **Seguridad y estabilidad en NAS / NFS (`mule-daemon`)**: tiempo de espera acotado en la inspección de hardware/montajes NAS para evitar bloqueos en la telemetría de sistema y verificación previa del montaje NFS/red al eliminar archivos o carpetas multimedia, devolviendo errores explícitos si el almacenamiento no está disponible.
-- **Actualización de dependencias**: `tokio` 1.54.1, `clap` 4.6.10, `blake3` 1.8.9, `rust-embed` 8.14.0 y `rand` 0.10.2.
+- **Soporte integral de Anime y Auto-Grab ultrarrápido (`mule-daemon`)**: títulos alternativos desde Skyhook y AniList (español y Romaji), numeración híbrida/ordinal (`S02E47`, `3rd Season`, `2nd Cour`, `14v2`), perfil `1080p-vose`, búsqueda en 2 rondas con salida temprana y exclusión automática de episodios sin fecha en temporadas en curso o futuras.
+- **Reproductor Web modular y subtítulos ASS→WebVTT (`mule-daemon`, `web`)**: reproductor reorganizado en `web/assets/js/player/` con selector de calidad, audio y subtítulos embebidos, sincronización exacta tras *seek*, filtro nativo contra avisos ocultos de fansubs/dibujos `\p1` y selector de subtítulos con insignias de confianza y botón **Fijar**.
+- **Nueva barra lateral y cabecera cinematográfica (`web`)**: cápsulas redondeadas con acento por sección, *tooltips* instantáneos en modo *rail*, cápsula unificada de telemetría (discos + red P2P en vivo), iconografía renovada y protección contra selección accidental.
+- **Menu de Opciones reformulado (`web`)**: 5 secciones claras, búsqueda transversal, acordeones avanzados, diagnósticos en vivo de almacenamiento y red, y cuadrícula 2×2 de Perfiles Inteligentes de Velocidad.
+- **Compartidos con portadas y Ratio P2P (`mule-core`, `mule-daemon`, `web`)**: vista de tarjetas emparejada con la Filmoteca, importación idempotente de `known.met` y cálculo autoritativo de `p2pRatio`.
 
 ### 🔄 De eMule clásico (2002) a Videodrome
 
