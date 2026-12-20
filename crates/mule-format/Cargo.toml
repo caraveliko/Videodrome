@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Pure parser and format library for eD2K hashes, AICH Merkle trees, and eMule binary metadata"
+description = "Biblioteca de análisis y formatos para hashes eD2K, árboles de Merkle AICH y metadatos binarios de eMule"
 
 [dependencies]
 thiserror.workspace = true

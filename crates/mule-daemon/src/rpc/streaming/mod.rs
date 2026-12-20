@@ -17,13 +17,36 @@ use crate::rpc::server::{is_http_request_authorized, ClientIp};
 use crate::services::downloads::now_ms;
 use crate::state::AppState;
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use self::range::{serve_video_with_range, video_mime_for_path};
-use self::resolver::{resolve_media_file, MediaSourceKind, ResolveMediaError};
+use self::resolver::{resolve_media_file, MediaSourceKind, ResolveMediaError, ResolvedMediaFile};
 use self::subtitles::{discover_companion_subtitles, load_subtitle_as_vtt};
 use self::transcode::{probe_media_file, stream_with_ffmpeg, TranscodeOptions};
 
 /// Umbral porcentual a partir del cual una reproducción se considera completada (92 %).
 const COMPLETION_THRESHOLD_RATIO: f64 = 0.92;
+
+/// Duración de la caché en memoria para las preferencias del reproductor.
+const PLAYER_SETTINGS_CACHE_TTL: Duration = Duration::from_secs(15);
+
+/// Duración de la caché en memoria para la resolución de rutas de vídeo en peticiones `Range`.
+const RESOLVED_MEDIA_CACHE_TTL: Duration = Duration::from_secs(30);
+
+/// Número máximo de entradas en la caché de rutas resueltas del reproductor.
+const MAX_RESOLVED_MEDIA_CACHE_ENTRIES: usize = 128;
+
+/// Caché de preferencias del reproductor para no bloquear el mutex de descargas en cada `Range`.
+static PLAYER_SETTINGS_CACHE: OnceLock<Mutex<Option<(Instant, PlayerSettingsSnapshot)>>> =
+    OnceLock::new();
+
+/// Mapa cacheado de rutas multimedia resueltas `(source_kind, id) -> (instante, archivo)`.
+type ResolvedMediaCacheMap = HashMap<(String, String), (Instant, ResolvedMediaFile)>;
+
+/// Caché de rutas multimedia resueltas para evitar bloqueos del mutex en cada petición `Range`.
+static RESOLVED_MEDIA_CACHE: OnceLock<Mutex<ResolvedMediaCacheMap>> = OnceLock::new();
 
 /// Parámetros de consulta compartidos por los endpoints de reproducción multimedia.
 #[derive(Debug, Deserialize, Default)]
@@ -38,6 +61,8 @@ pub struct StreamQueryParams {
     pub audio: Option<usize>,
     /// Calidad máxima solicitada por el reproductor (`original`, `1080p`, `720p`, `480p`).
     pub quality: Option<String>,
+    /// Indica si el navegador del cliente admite decodificación HEVC/H.265 (`1` = sí).
+    pub hevc: Option<u8>,
 }
 
 /// Resuelve la calidad efectiva priorizando la consulta HTTP frente a la preferencia global.
@@ -67,6 +92,7 @@ pub struct SavePlaybackProgressPayload {
 }
 
 /// Preferencias efectivas del reproductor leídas desde los ajustes persistidos.
+#[derive(Clone)]
 struct PlayerSettingsSnapshot {
     accel_mode: String,
     max_quality: String,
@@ -74,6 +100,48 @@ struct PlayerSettingsSnapshot {
     default_aspect: String,
     subtitle_size: String,
     auto_play_next: bool,
+}
+
+async fn load_player_settings_cached(state: &AppState) -> PlayerSettingsSnapshot {
+    let cache = PLAYER_SETTINGS_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((stored_at, snap)) = guard.as_ref() {
+            if stored_at.elapsed() < PLAYER_SETTINGS_CACHE_TTL {
+                return snap.clone();
+            }
+        }
+    }
+    let snap = load_player_settings(state).await;
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), snap.clone()));
+    }
+    snap
+}
+
+async fn resolve_media_file_cached(
+    state: &AppState,
+    kind: MediaSourceKind,
+    id: &str,
+) -> Result<ResolvedMediaFile, ResolveMediaError> {
+    let key = (source_kind_key(kind).to_string(), id.trim().to_string());
+    let cache = RESOLVED_MEDIA_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((stored_at, resolved)) = guard.get(&key) {
+            if stored_at.elapsed() < RESOLVED_MEDIA_CACHE_TTL {
+                return Ok(resolved.clone());
+            }
+        }
+    }
+    let resolved = resolve_media_file(state, kind, id).await?;
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= MAX_RESOLVED_MEDIA_CACHE_ENTRIES && !guard.contains_key(&key) {
+            if let Some(oldest_key) = guard.keys().next().cloned() {
+                guard.remove(&oldest_key);
+            }
+        }
+        guard.insert(key, (Instant::now(), resolved.clone()));
+    }
+    Ok(resolved)
 }
 
 async fn load_player_settings(state: &AppState) -> PlayerSettingsSnapshot {
@@ -274,6 +342,7 @@ pub(crate) async fn handle_media_info(
     }
     let mime = video_mime_for_path(&resolved.path);
     let prefs = load_player_settings(&state).await;
+    let effective_accel_mode = transcode::resolve_effective_accel_mode(&prefs.accel_mode).await;
 
     let playback_state = if prefs.resume_enabled {
         let dl_svc = state.downloads.lock().await;
@@ -337,6 +406,7 @@ pub(crate) async fn handle_media_info(
         "seriesEpisodes": series_episodes,
         "playbackState": playback_state,
         "nextEpisode": next_episode,
+        "effectiveAccelMode": effective_accel_mode,
         "playerPrefs": {
             "accelMode": prefs.accel_mode,
             "maxQuality": prefs.max_quality,
@@ -365,12 +435,12 @@ pub(crate) async fn handle_media_stream(
         return map_resolve_error(ResolveMediaError::InvalidSource);
     };
 
-    let resolved = match resolve_media_file(&state, kind, &id).await {
+    let resolved = match resolve_media_file_cached(&state, kind, &id).await {
         Ok(r) => r,
         Err(err) => return map_resolve_error(err),
     };
 
-    let prefs = load_player_settings(&state).await;
+    let prefs = load_player_settings_cached(&state).await;
     let probe = probe_media_file(&resolved.path).await;
     let effective_quality = resolve_effective_quality(query.quality.as_deref(), &prefs.max_quality);
     let needs_ffmpeg = query.transcode.unwrap_or(0) == 1
@@ -388,6 +458,7 @@ pub(crate) async fn handle_media_stream(
         audio_track_index: query.audio,
         accel_mode: prefs.accel_mode,
         max_quality: effective_quality,
+        allow_hevc_copy: query.hevc.unwrap_or(0) == 1,
     };
     stream_with_ffmpeg(&resolved.path, &probe, &opts).await
 }

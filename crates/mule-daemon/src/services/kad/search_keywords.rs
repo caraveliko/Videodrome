@@ -30,6 +30,74 @@ pub const KAD_KEYWORD_PUBLISH_PACING_MS: u64 = 2000;
 pub const MAX_KAD_FALLBACK_KEYWORDS: usize = 2;
 /// Longitud mínima preferida para considerar una palabra clave como específica en Kad.
 const MIN_SPECIFIC_KEYWORD_LEN: usize = 4;
+/// Vigencia de la caché en memoria de resultados brutos Kad por hash de palabra clave.
+const KAD_KEYWORD_RAW_CACHE_TTL: Duration = Duration::from_secs(45);
+/// Máximo de entradas retenidas en la caché en memoria de búsquedas Kad.
+const MAX_KAD_KEYWORD_CACHE_ENTRIES: usize = 64;
+
+type RawKeywordCache =
+    std::collections::HashMap<[u8; 16], (std::time::Instant, Vec<serde_json::Value>)>;
+
+/// Caché global de resultados brutos (sin filtrar por tamaño) indexada por `KadId` de palabra clave.
+static KAD_KEYWORD_RAW_CACHE: std::sync::LazyLock<std::sync::Mutex<RawKeywordCache>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Recupera de caché los resultados brutos vigentes de una palabra clave Kad, si existen.
+fn get_cached_raw_entries(keyword_kad_id: &KadId) -> Option<Vec<serde_json::Value>> {
+    let now = std::time::Instant::now();
+    let mut cache = KAD_KEYWORD_RAW_CACHE.lock().ok()?;
+    cache.retain(|_, (ts, _)| now.duration_since(*ts) < KAD_KEYWORD_RAW_CACHE_TTL);
+    cache.get(&keyword_kad_id.0).map(|(_, v)| v.clone())
+}
+
+/// Guarda en caché los resultados brutos de una palabra clave Kad acotando el tamaño máximo.
+fn put_cached_raw_entries(keyword_kad_id: &KadId, entries: Vec<serde_json::Value>) {
+    if entries.is_empty() {
+        return;
+    }
+    if let Ok(mut cache) = KAD_KEYWORD_RAW_CACHE.lock() {
+        let now = std::time::Instant::now();
+        cache.retain(|_, (ts, _)| now.duration_since(*ts) < KAD_KEYWORD_RAW_CACHE_TTL);
+        if cache.len() >= MAX_KAD_KEYWORD_CACHE_ENTRIES {
+            if let Some(oldest_key) = cache
+                .iter()
+                .min_by_key(|(_, (ts, _))| *ts)
+                .map(|(k, _)| *k)
+            {
+                cache.remove(&oldest_key);
+            }
+        }
+        cache.insert(keyword_kad_id.0, (now, entries));
+    }
+}
+
+/// Incorpora entradas brutas de Kad aplicando los filtros locales de tamaño y deduplicación por hash.
+fn append_filtered_entries(
+    raw_entries: &[serde_json::Value],
+    min_size: Option<u64>,
+    max_size: Option<u64>,
+    seen_hashes: &mut std::collections::HashSet<String>,
+    discovered_entries: &mut Vec<serde_json::Value>,
+) {
+    for entry in raw_entries {
+        let file_size = entry["fileSize"].as_u64().unwrap_or(0);
+        if let Some(min) = min_size {
+            if file_size < min {
+                continue;
+            }
+        }
+        if let Some(max) = max_size {
+            if file_size > max {
+                continue;
+            }
+        }
+        if let Some(file_hash_hex) = entry["fileHash"].as_str() {
+            if seen_hashes.insert(file_hash_hex.to_string()) {
+                discovered_entries.push(entry.clone());
+            }
+        }
+    }
+}
 
 /// Elemento de archivo a indexar por palabras clave en Kad DHT.
 #[derive(Debug, Clone)]
@@ -124,9 +192,14 @@ pub const LOW_SPECIFICITY_WORDS: &[&str] = &[
     "black",
     "white",
     "american",
+    "america",
     "americana",
     "americanos",
     "americanas",
+    "south",
+    "north",
+    "east",
+    "west",
     "espanola",
     "española",
     "french",
@@ -272,6 +345,18 @@ async fn query_single_kad_keyword(
     seen_hashes: &mut std::collections::HashSet<String>,
     discovered_entries: &mut Vec<serde_json::Value>,
 ) -> Result<(), String> {
+    if let Some(cached) = get_cached_raw_entries(&keyword_kad_id) {
+        tracing::info!(
+            "Kad search_keywords: reutilizando {} entradas en caché para '{}' (kw='{}', hash={})",
+            cached.len(),
+            term,
+            norm_word,
+            keyword_kad_id.to_hex()
+        );
+        append_filtered_entries(&cached, min_size, max_size, seen_hashes, discovered_entries);
+        return Ok(());
+    }
+
     {
         let table = routing_table.lock().await;
         if table.find_closest(&keyword_kad_id, 1).is_empty() {
@@ -340,6 +425,8 @@ async fn query_single_kad_keyword(
     }
 
     let results = futures_util::future::join_all(futs).await;
+    let mut raw_entries: Vec<serde_json::Value> = Vec::new();
+    let mut raw_seen = std::collections::HashSet::new();
     for (addr, res) in results {
         match res {
             Ok(wires) => {
@@ -354,23 +441,12 @@ async fn query_single_kad_keyword(
                         continue;
                     }
                     let file_hash_hex = KadId(w.file_hash).to_hash_hex();
-                    if let Some(min) = min_size {
-                        if w.file_size < min {
-                            continue;
-                        }
-                    }
-                    if let Some(max) = max_size {
-                        if w.file_size > max {
-                            continue;
-                        }
-                    }
-
-                    if seen_hashes.insert(file_hash_hex.clone()) {
+                    if raw_seen.insert(file_hash_hex.clone()) {
                         // `ProcessResultKeyword` de eMule (Search.cpp:1165):
                         // el histograma de popularidad AICH y el u32 de información
                         // de publicación acompañan a cada resultado de palabra clave
                         // en nodos Kad >= v9.
-                        discovered_entries.push(serde_json::json!({
+                        raw_entries.push(serde_json::json!({
                             "fileHash": file_hash_hex,
                             "fileName": w.file_name,
                             "fileSize": w.file_size,
@@ -397,6 +473,14 @@ async fn query_single_kad_keyword(
             }
         }
     }
+    append_filtered_entries(
+        &raw_entries,
+        min_size,
+        max_size,
+        seen_hashes,
+        discovered_entries,
+    );
+    put_cached_raw_entries(&keyword_kad_id, raw_entries);
     Ok(())
 }
 

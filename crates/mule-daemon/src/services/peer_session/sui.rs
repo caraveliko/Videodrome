@@ -57,6 +57,8 @@ pub(crate) struct OutboundSui {
     downloads: Option<Arc<Mutex<DownloadService>>>,
     /// User hash del par remoto en hexadecimal (cuando se conoce).
     peer_user_hash_hex: Option<String>,
+    /// Indica si `peer_pubkey_der` se precargó desde la caché SQLite (puede haber quedado obsoleta).
+    pubkey_from_cache: bool,
 }
 
 impl OutboundSui {
@@ -73,6 +75,7 @@ impl OutboundSui {
             peer_verified: false,
             downloads: None,
             peer_user_hash_hex: None,
+            pubkey_from_cache: false,
         }
     }
 
@@ -140,6 +143,7 @@ impl OutboundSui {
                 if let Some(cached) = dl.lock().await.get_verified_peer_pubkey(uh) {
                     if parse_peer_public_key(&cached).is_ok() {
                         self.peer_pubkey_der = Some(cached);
+                        self.pubkey_from_cache = true;
                     }
                 }
             }
@@ -323,6 +327,7 @@ impl OutboundSui {
                             peer = log_peer_addr(target_addr)
                         );
                         self.peer_pubkey_der = Some(pk.key_bytes.to_vec());
+                        self.pubkey_from_cache = false;
                         if let Some((state, challenge)) = self.pending_challenge.take() {
                             self.answer_challenge(state, challenge, target_addr, encoder, stream)
                                 .await;
@@ -507,7 +512,9 @@ impl OutboundSui {
                     Err(e) => {
                         self.bump(|s| &s.signatures_rejected);
                         tracing::warn!(
-                            "[SUI] Peer {peer} signature REJECTED: {e}",
+                            "[SUI] Peer {peer} signature REJECTED ({version:?}, kind={kind:?}, sig_len={sig_len}, key_len={}, from_cache={}): {e}",
+                            peer_der.len(),
+                            self.pubkey_from_cache,
                             peer = log_peer_addr(target_addr)
                         );
                     }

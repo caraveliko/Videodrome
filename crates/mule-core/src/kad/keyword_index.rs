@@ -60,6 +60,8 @@ pub fn extract_kad_keywords(file_name: &str) -> Vec<(String, KadId)> {
                     | '?'
                     | ':'
                     | '\''
+                    | '’'
+                    | '‘'
                     | '"'
                     | '@'
                     | '#'

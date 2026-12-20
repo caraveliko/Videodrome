@@ -18,9 +18,8 @@ use crate::services::media_probe::probe_video_file;
 use crate::services::organizer::detect_quality_tag;
 use crate::services::scorer::{
     apply_strict_castilian_filter, castilian_confidence_level, evaluate_release,
-    extract_tv_episode_numbers, is_single_video_file_ed2k, matches_release_with_alts,
-    matches_release_with_options, matches_season_pack_release, spanish_title_search_variants,
-    strip_trailing_year_suffix, ScoredRelease,
+    extract_tv_episode_numbers, matches_release_with_alts, matches_release_with_options,
+    spanish_title_search_variants, strip_trailing_year_suffix, ScoredRelease,
 };
 use crate::state::AppState;
 use mule_core::model::{EpisodeItem, MediaItem};
@@ -74,10 +73,6 @@ pub(super) const UPGRADE_CHECK_INTERVAL_MS: i64 = 12 * 3600 * 1000;
 pub(super) const MIN_UPGRADE_SCORE_DELTA: i32 = 35;
 /// Número mínimo de fuentes confirmadas requerido para iniciar una mejora automática de calidad.
 pub(super) const MIN_UPGRADE_CONFIRMED_SOURCES: u64 = 1;
-/// Número mínimo de episodios faltantes en una misma temporada para buscar primero un paquete de temporada.
-pub(super) const MIN_WANTED_EPS_FOR_SEASON_PACK: usize = 3;
-/// Puntuación mínima requerida para aceptar un paquete de temporada.
-pub(super) const MIN_SEASON_PACK_SCORE: i32 = 25;
 /// Motivo normalizado registrado en lista negra cuando el audio no está en Castellano de España.
 pub const WRONG_LANGUAGE_REASON: &str = "wrong_language_not_castilian";
 /// Prefijo para entradas de lista negra basadas en título normalizado sin hash conocido.
@@ -220,33 +215,85 @@ pub(super) fn summarize_release_sources(releases: &[ScoredRelease]) -> Value {
 impl AutoGrabber {
     pub async fn load_state(state: &AppState) -> AutoGrabberState {
         let mut ag_state = {
-            let dl_svc = state.downloads.lock().await;
-            dl_svc
-                .get_setting(AUTOGRABBER_STATE_KEY)
-                .ok()
-                .flatten()
-                .and_then(|raw| serde_json::from_str::<AutoGrabberState>(&raw).ok())
-                .unwrap_or_default()
+            let mut dl_svc = state.downloads.lock().await;
+            let loaded = dl_svc
+                .db()
+                .load_autograb_tables()
+                .map(|(d, b, g)| {
+                    let empty = d.is_empty() && b.is_empty() && g.is_empty();
+                    (empty, AutoGrabberState::from_sqlite_rows(d, b, g))
+                })
+                .ok();
+
+            match loaded {
+                Some((false, st)) => st,
+                Some((true, empty_st)) => {
+                    // Migración automática única desde el blob JSON heredado en `settings`.
+                    let legacy_raw = dl_svc
+                        .get_setting(AUTOGRABBER_STATE_KEY)
+                        .ok()
+                        .flatten()
+                        .filter(|s| !s.trim().is_empty());
+                    if let Some(raw) = legacy_raw {
+                        if let Ok(mut migrated) = serde_json::from_str::<AutoGrabberState>(&raw) {
+                            migrated.prune_expired_blacklists(now_ms(), STALL_BLACKLIST_TTL_MS);
+                            let (diag_rows, bl_rows, grab_rows) = migrated.to_sqlite_rows();
+                            if dl_svc
+                                .db_mut()
+                                .save_autograb_tables(&diag_rows, &bl_rows, &grab_rows)
+                                .is_ok()
+                            {
+                                let orphans =
+                                    dl_svc.db_mut().prune_autograb_orphans().unwrap_or(0);
+                                let _ = dl_svc.set_setting(AUTOGRABBER_STATE_KEY, "");
+                                tracing::info!(
+                                    diagnostics = diag_rows.len(),
+                                    blacklists = bl_rows.len(),
+                                    active_grabs = grab_rows.len(),
+                                    orphans_pruned = orphans,
+                                    "AutoGrabber: migrado autograbber_state_v1 a tablas SQLite dedicadas"
+                                );
+                                // Recargar tras la poda SQL para que memoria y disco coincidan.
+                                dl_svc
+                                    .db()
+                                    .load_autograb_tables()
+                                    .map(|(d, b, g)| AutoGrabberState::from_sqlite_rows(d, b, g))
+                                    .unwrap_or(migrated)
+                            } else {
+                                migrated
+                            }
+                        } else {
+                            empty_st
+                        }
+                    } else {
+                        empty_st
+                    }
+                }
+                None => AutoGrabberState::default(),
+            }
         };
         ag_state.prune_expired_blacklists(now_ms(), STALL_BLACKLIST_TTL_MS);
         ag_state
     }
 
     pub async fn save_state(state: &AppState, ag_state: &AutoGrabberState) {
-        if let Ok(raw) = serde_json::to_string(ag_state) {
-            let mut dl_svc = state.downloads.lock().await;
-            let _ = dl_svc.set_setting(AUTOGRABBER_STATE_KEY, &raw);
+        let (diag_rows, bl_rows, grab_rows) = ag_state.to_sqlite_rows();
+        let mut dl_svc = state.downloads.lock().await;
+        if let Err(e) = dl_svc
+            .db_mut()
+            .save_autograb_tables(&diag_rows, &bl_rows, &grab_rows)
+        {
+            warn!("AutoGrabber: error guardando estado en SQLite: {e}");
         }
     }
 
     /// Devuelve el último `last_status` registrado por el AutoGrabber para cada `media_id`.
     pub async fn get_last_statuses_map(state: &AppState) -> HashMap<String, String> {
-        let ag_state = Self::load_state(state).await;
-        ag_state
-            .diagnostics
-            .into_iter()
-            .map(|(id, diag)| (id, diag.last_status))
-            .collect()
+        let dl_svc = state.downloads.lock().await;
+        dl_svc
+            .db()
+            .load_autograb_last_statuses()
+            .unwrap_or_default()
     }
 
     /// Devuelve el informe de diagnóstico completo para una ficha multimedia (película o serie).
@@ -380,7 +427,7 @@ impl AutoGrabber {
         if item.media_type == "movie" {
             // Si la película está en 'wanted' o es elegible para una mejora (o forzada), iniciar la búsqueda
             if let Some(m) =
-                Self::process_movie_item(state, aggregator, &item, &mut ag_state, true).await
+                Self::process_movie_item(state, aggregator, &item, &mut ag_state, true, true).await
             {
                 grabbed_movies.push(m);
             }
@@ -473,6 +520,17 @@ impl AutoGrabber {
         aggregator: &IndexerAggregator,
         force: bool,
     ) -> Value {
+        Self::run_auto_grab_round_with_options(state, aggregator, force, !force).await
+    }
+
+    /// Variante de `run_auto_grab_round` que permite controlar explícitamente si se evalúan
+    /// mejoras de calidad sobre películas ya completadas (`include_upgrades`).
+    pub async fn run_auto_grab_round_with_options(
+        state: &AppState,
+        aggregator: &IndexerAggregator,
+        force: bool,
+        include_upgrades: bool,
+    ) -> Value {
         let round_start_ms = now_ms();
         let today = time::OffsetDateTime::now_utc().date();
         let (healed_downloads, media_items) = {
@@ -489,6 +547,34 @@ impl AutoGrabber {
                 let dl_svc = state.downloads.lock().await;
                 dl_svc.db().list_media_items(None, None).unwrap_or_default()
             };
+
+            // Purgar diagnósticos y listas negras huérfanos de medios/episodios eliminados
+            // para evitar que `autograbber_state_v1` crezca sin límite en SQLite.
+            {
+                let mut valid_ids: HashSet<String> = HashSet::with_capacity(items.len());
+                let dl_svc = state.downloads.lock().await;
+                for item in &items {
+                    valid_ids.insert(item.id.clone());
+                    if item.media_type == "tv" {
+                        if let Ok(eps) = dl_svc.db().get_episodes_for_media(&item.id) {
+                            for ep in eps {
+                                valid_ids.insert(ep.id);
+                            }
+                        }
+                    }
+                }
+                drop(dl_svc);
+                let orphans_pruned = ag_state.prune_orphans(&valid_ids);
+                if orphans_pruned > 0 {
+                    tracing::info!(
+                        orphans_pruned,
+                        diagnostics_remaining = ag_state.diagnostics.len(),
+                        blacklists_remaining = ag_state.blacklisted_hashes.len(),
+                        "AutoGrabber: entradas huérfanas purgadas de autograbber_state_v1"
+                    );
+                    Self::save_state(state, &ag_state).await;
+                }
+            }
 
             // 2. Cola de prioridad: primero 'wanted', luego estrenos recientes (últimos 7 días) y menor número de fallos
             items.sort_by_key(|item| {
@@ -528,6 +614,7 @@ impl AutoGrabber {
         let mut grabbed_movies = Vec::new();
         let mut grabbed_episodes = Vec::new();
         let mut active_searches_in_round: usize = 0;
+        let mut cached_ag_state = Self::load_state(state).await;
 
         for item in media_items {
             if !item.monitored {
@@ -550,18 +637,26 @@ impl AutoGrabber {
             }
 
             let _pass_guard = autograb_pass_mutex().lock().await;
-            let mut ag_state = Self::load_state(state).await;
-            let prev_search_ms = ag_state
+            let prev_search_ms = cached_ag_state
                 .diagnostics
                 .get(&item.id)
                 .map(|d| d.last_search_ms)
                 .unwrap_or(0);
 
+            let mut did_grab = false;
             if item.media_type == "movie" {
-                if let Some(grabbed) =
-                    Self::process_movie_item(state, aggregator, &item, &mut ag_state, force).await
+                if let Some(grabbed) = Self::process_movie_item(
+                    state,
+                    aggregator,
+                    &item,
+                    &mut cached_ag_state,
+                    force,
+                    include_upgrades,
+                )
+                .await
                 {
                     grabbed_movies.push(grabbed);
+                    did_grab = true;
                 }
             } else if item.media_type == "tv" {
                 let mut eps = Self::process_series_item(
@@ -570,14 +665,21 @@ impl AutoGrabber {
                     &item,
                     None,
                     None,
-                    &mut ag_state,
+                    &mut cached_ag_state,
                     force,
                 )
                 .await;
+                if !eps.is_empty() {
+                    did_grab = true;
+                }
                 grabbed_episodes.append(&mut eps);
             }
+            if did_grab {
+                // Resincronizar tras una captura porque `grab_release_for_target` persiste `active_grabs`.
+                cached_ag_state = Self::load_state(state).await;
+            }
 
-            let updated_diag = ag_state.diagnostics.get(&item.id);
+            let updated_diag = cached_ag_state.diagnostics.get(&item.id);
             let did_active_search = updated_diag.is_some_and(|d| {
                 d.last_search_ms >= round_start_ms
                     && d.last_search_ms > prev_search_ms

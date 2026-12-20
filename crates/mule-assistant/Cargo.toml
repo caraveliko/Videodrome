@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Assistant IA local pour eMuleRust : boucle tool-calling LLM loopback → JSON-RPC du daemon"
+description = "Asistente de IA local para eMuleRust: bucle de llamada a herramientas del LLM en bucle local → JSON-RPC del demonio"
 
 [dependencies]
 mule-mcp = { path = "../mule-mcp" }

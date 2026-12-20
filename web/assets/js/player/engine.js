@@ -10,10 +10,29 @@
   const NEXT_EPISODE_PROMPT_SECONDS = 40;
   const RESUME_MIN_THRESHOLD_SECONDS = 5;
   const AUTO_NEXT_COUNTDOWN_SECS = 5;
+  const TRANSCODE_SEEK_DEBOUNCE_MS = 320;
 
   let audioCtx = null;
   let audioSourceNode = null;
   let audioGainNode = null;
+  let seekDebounceTimer = null;
+  let cachedHevcSupport = null;
+
+  function browserSupportsHevc() {
+    if (cachedHevcSupport !== null) return cachedHevcSupport;
+    const probeVideo = document.createElement('video');
+    if (typeof probeVideo.canPlayType !== 'function') {
+      cachedHevcSupport = false;
+      return false;
+    }
+    const candidates = [
+      'video/mp4; codecs="hvc1.1.6.L120.90"',
+      'video/mp4; codecs="hvc1.2.4.L120.B0"',
+      'video/mp4; codecs="hev1.1.6.L120.90"',
+    ];
+    cachedHevcSupport = candidates.some((mime) => probeVideo.canPlayType(mime) === 'probably' || probeVideo.canPlayType(mime) === 'maybe');
+    return cachedHevcSupport;
+  }
 
   function store() {
     return window.VideodromePlayer?.store;
@@ -23,9 +42,19 @@
     return window.VideodromePlayer?.ui;
   }
 
+  function clearSeekDebounce() {
+    if (seekDebounceTimer) {
+      clearTimeout(seekDebounceTimer);
+      seekDebounceTimer = null;
+    }
+  }
+
   function getCurrentPlaybackTime() {
     const s = store();
     if (!s) return 0;
+    if (s.state.pendingSeekSeconds !== null && Number.isFinite(s.state.pendingSeekSeconds)) {
+      return s.state.pendingSeekSeconds;
+    }
     const video = s.getEl('pc-player-video');
     const raw = video && Number.isFinite(video.currentTime) ? video.currentTime : 0;
     return s.state.isTranscoding ? s.state.seekOffsetSeconds + raw : raw;
@@ -117,7 +146,20 @@
     ui()?.updateNextEpisodeCard(show ? 1 : 0, 0);
   }
 
-  function shiftTrackCues(track, effectiveOffsetSeconds) {
+  function applyCueLinePosition(cue, pos) {
+    if (!cue || typeof cue.line === 'undefined') return;
+    if (pos === 'high') {
+      cue.snapToLines = true;
+      cue.line = -5;
+    } else if (pos === 'top') {
+      cue.snapToLines = true;
+      cue.line = 2;
+    } else {
+      cue.line = 'auto';
+    }
+  }
+
+  function shiftTrackCues(track, effectiveOffsetSeconds, subPos = 'normal') {
     if (!track || !track.cues) return;
     for (let i = 0; i < track.cues.length; i++) {
       const cue = track.cues[i];
@@ -134,6 +176,7 @@
         cue.startTime = Math.max(0, shiftedStart);
         cue.endTime = Math.max(cue.startTime + 0.05, shiftedEnd);
       }
+      applyCueLinePosition(cue, subPos);
     }
   }
 
@@ -143,12 +186,40 @@
     if (!s || !video || !video.textTracks) return;
     const transcodeShift = s.state.isTranscoding ? -s.state.seekOffsetSeconds : 0;
     const effectiveOffsetSec = (s.state.subtitleOffsetMs / 1000) + transcodeShift;
+    const subPos = s.state.subtitlePos || 'normal';
     for (let i = 0; i < video.textTracks.length; i++) {
       const tr = video.textTracks[i];
       if (tr.mode === 'showing') {
-        shiftTrackCues(tr, effectiveOffsetSec);
+        shiftTrackCues(tr, effectiveOffsetSec, subPos);
       }
     }
+  }
+
+  function loadDeferredSubtitleTrack(trackEl, tr) {
+    const s = store();
+    if (!s || !trackEl || !tr || !tr.embedded || trackEl.getAttribute('src')) return;
+    if (trackEl.dataset.loading === '1') return;
+    trackEl.dataset.loading = '1';
+    const sessionSource = s.state.source;
+    const sessionId = s.state.id;
+    const url = `/api/media/subtitles/${encodeURIComponent(sessionSource)}/${encodeURIComponent(sessionId)}/${encodeURIComponent(tr.id)}${s.buildAuthQuery()}`;
+    fetch(url)
+      .then((r) => (r.ok ? r.text() : null))
+      .then((vtt) => {
+        trackEl.dataset.loading = '0';
+        if (!vtt || !s.state.isOpen || s.state.source !== sessionSource || s.state.id !== sessionId) return;
+        const blobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt;charset=utf-8' }));
+        trackEl.dataset.blobUrl = blobUrl;
+        trackEl.src = blobUrl;
+        if (String(s.state.subtitleTrackId) === String(tr.id) && trackEl.track) {
+          trackEl.track.mode = 'showing';
+          applySubtitleOffsetToActiveTrack();
+        }
+      })
+      .catch((err) => {
+        trackEl.dataset.loading = '0';
+        console.debug('[Videodrome Player] subtítulo embebido diferido:', err);
+      });
   }
 
   function applySubtitleSelection(trackIdOrOff) {
@@ -159,10 +230,18 @@
     const targetIdx = trackIdOrOff === 'off'
       ? -1
       : list.findIndex((t) => String(t.id) === String(trackIdOrOff));
+    const trackEls = video.querySelectorAll('track');
 
     s.setState({ subtitleTrackId: targetIdx >= 0 ? list[targetIdx].id : 'off' });
     for (let i = 0; i < video.textTracks.length; i++) {
-      video.textTracks[i].mode = (i === targetIdx) ? 'showing' : 'disabled';
+      const isTarget = i === targetIdx;
+      const trackEl = trackEls[i];
+      if (isTarget && list[i]?.embedded && trackEl && !trackEl.getAttribute('src')) {
+        video.textTracks[i].mode = 'disabled';
+        loadDeferredSubtitleTrack(trackEl, list[i]);
+      } else {
+        video.textTracks[i].mode = isTarget ? 'showing' : 'disabled';
+      }
     }
     applySubtitleOffsetToActiveTrack();
     ui()?.renderSettingsMenu();
@@ -172,19 +251,16 @@
     const s = store();
     const video = s?.getEl('pc-player-video');
     if (!s || !video) return;
-    video.querySelectorAll('track').forEach((t) => t.remove());
+    video.querySelectorAll('track').forEach((t) => {
+      if (t.dataset.blobUrl) {
+        URL.revokeObjectURL(t.dataset.blobUrl);
+      }
+      t.remove();
+    });
 
     const list = Array.isArray(tracks) ? tracks : [];
-    list.forEach((tr, idx) => {
-      const trackEl = document.createElement('track');
-      trackEl.kind = 'subtitles';
-      trackEl.label = tr.label || `Pista ${idx + 1}`;
-      trackEl.srclang = tr.lang || 'und';
-      trackEl.src = `/api/media/subtitles/${encodeURIComponent(s.state.source)}/${encodeURIComponent(s.state.id)}/${encodeURIComponent(tr.id)}${s.buildAuthQuery()}`;
-      trackEl.addEventListener('load', applySubtitleOffsetToActiveTrack);
-      trackEl.addEventListener('cuechange', applySubtitleOffsetToActiveTrack);
-      video.appendChild(trackEl);
-    });
+    const sessionSource = s.state.source;
+    const sessionId = s.state.id;
 
     let selectedTrack = null;
     if (preferredTrackId === 'off') {
@@ -196,7 +272,51 @@
       const spanish = list.find((t) => t.lang === 'es');
       selectedTrack = spanish ? spanish.id : 'off';
     }
-    applySubtitleSelection(selectedTrack);
+
+    list.forEach((tr, idx) => {
+      const trackEl = document.createElement('track');
+      trackEl.kind = 'subtitles';
+      trackEl.label = tr.label || `Pista ${idx + 1}`;
+      trackEl.srclang = tr.lang || 'und';
+      trackEl.addEventListener('load', applySubtitleOffsetToActiveTrack);
+      trackEl.addEventListener('cuechange', applySubtitleOffsetToActiveTrack);
+
+      const url = `/api/media/subtitles/${encodeURIComponent(sessionSource)}/${encodeURIComponent(sessionId)}/${encodeURIComponent(tr.id)}${s.buildAuthQuery()}`;
+      if (tr.embedded) {
+        // Cargar subtítulos embebidos en segundo plano vía fetch/Blob para que nunca
+        // bloqueen el arranque ni congelen el reloj del elemento <video>.
+        if (String(tr.id) === String(selectedTrack)) {
+          fetch(url)
+            .then((r) => (r.ok ? r.text() : null))
+            .then((vtt) => {
+              if (!vtt || !s.state.isOpen || s.state.source !== sessionSource || s.state.id !== sessionId) return;
+              const blobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt;charset=utf-8' }));
+              trackEl.dataset.blobUrl = blobUrl;
+              trackEl.src = blobUrl;
+              if (String(s.state.subtitleTrackId) === String(tr.id) && trackEl.track) {
+                trackEl.track.mode = 'showing';
+                applySubtitleOffsetToActiveTrack();
+              }
+            })
+            .catch((err) => console.debug('[Videodrome Player] subtítulo embebido diferido:', err));
+        }
+      } else {
+        trackEl.src = url;
+      }
+      video.appendChild(trackEl);
+    });
+
+    // Registrar selección sin activar aún `mode='showing'` en `<track>` embebidos sin cargar.
+    s.setState({ subtitleTrackId: selectedTrack });
+    for (let i = 0; i < video.textTracks.length; i++) {
+      const tr = list[i];
+      const trackEl = video.querySelectorAll('track')[i];
+      const isSelected = tr && String(tr.id) === String(selectedTrack);
+      const isReady = trackEl && Boolean(trackEl.getAttribute('src'));
+      video.textTracks[i].mode = (isSelected && isReady) ? 'showing' : 'disabled';
+    }
+    applySubtitleOffsetToActiveTrack();
+    ui()?.renderSettingsMenu();
   }
 
   function setupMediaSession(title, subtitle) {
@@ -237,6 +357,7 @@
     const video = s?.getEl('pc-player-video');
     if (!s || !video || !s.state.source || !s.state.id) return;
 
+    clearSeekDebounce();
     clearAutoNextCountdown();
     const isTranscoding = Boolean(transcode || s.state.quality !== 'original' || s.state.audioTrackIndex > 0);
     const seekOffset = isTranscoding && startSeconds > 0 ? startSeconds : 0;
@@ -244,6 +365,7 @@
     s.setState({
       isTranscoding,
       seekOffsetSeconds: seekOffset,
+      pendingSeekSeconds: null,
       playState: 'loading',
       lastError: null,
     });
@@ -253,7 +375,9 @@
       start: isTranscoding && startSeconds > 0 ? startSeconds.toFixed(2) : undefined,
       audio: s.state.audioTrackIndex > 0 ? s.state.audioTrackIndex : undefined,
       quality: s.state.quality !== 'original' ? s.state.quality : undefined,
+      hevc: isTranscoding && s.state.quality === 'original' && browserSupportsHevc() ? 1 : undefined,
     });
+    video.preload = 'auto';
     video.src = `/api/media/stream/${encodeURIComponent(s.state.source)}/${encodeURIComponent(s.state.id)}${query}`;
     video.load();
     applySubtitleOffsetToActiveTrack();
@@ -272,7 +396,15 @@
       : Math.max(0, targetSeconds);
 
     if (s.state.isTranscoding) {
-      loadVideoStream({ transcode: true, startSeconds: clamped });
+      // Acumular saltos rápidos (teclas o arrastre) para no matar y relanzar ffmpeg en cada pulsación.
+      s.setState({ pendingSeekSeconds: clamped });
+      clearSeekDebounce();
+      seekDebounceTimer = setTimeout(() => {
+        seekDebounceTimer = null;
+        if (s.state.isOpen && s.state.isTranscoding) {
+          loadVideoStream({ transcode: true, startSeconds: clamped });
+        }
+      }, TRANSCODE_SEEK_DEBOUNCE_MS);
     } else {
       video.currentTime = clamped;
     }
@@ -367,7 +499,7 @@
     if (!s) return;
     const val = ['white', 'yellow', 'cyan'].includes(color) ? color : 'white';
     s.setState({ subtitleColor: val });
-    s.saveSubtitleVisualPrefs(val, s.state.subtitleBg);
+    s.saveSubtitleVisualPrefs(val, s.state.subtitleBg, s.state.subtitlePos);
     ui()?.renderSettingsMenu();
   }
 
@@ -376,7 +508,17 @@
     if (!s) return;
     const val = ['translucent', 'solid', 'none'].includes(bg) ? bg : 'translucent';
     s.setState({ subtitleBg: val });
-    s.saveSubtitleVisualPrefs(s.state.subtitleColor, val);
+    s.saveSubtitleVisualPrefs(s.state.subtitleColor, val, s.state.subtitlePos);
+    ui()?.renderSettingsMenu();
+  }
+
+  function setSubtitlePos(pos) {
+    const s = store();
+    if (!s) return;
+    const val = ['normal', 'high', 'top'].includes(pos) ? pos : 'normal';
+    s.setState({ subtitlePos: val });
+    s.saveSubtitleVisualPrefs(s.state.subtitleColor, s.state.subtitleBg, val);
+    applySubtitleOffsetToActiveTrack();
     ui()?.renderSettingsMenu();
   }
 
@@ -511,6 +653,7 @@
   }
 
   function closePulseVideoPlayer() {
+    clearSeekDebounce();
     savePlaybackProgress(true);
     clearAutoNextCountdown();
     clearMediaSession();
@@ -564,8 +707,10 @@
       subtitleOffsetMs: 0,
       playbackRate: 1,
       resumePendingSeconds: 0,
+      pendingSeekSeconds: null,
       brightness: 1,
       hasTriedTranscodeFallback: false,
+      hasRetriedNetworkError: false,
       lastError: null,
     });
     ui()?.updateHeaderText();
@@ -739,6 +884,7 @@
     setSubtitleSize,
     setSubtitleColor,
     setSubtitleBg,
+    setSubtitlePos,
     setAudioBoost,
     adjustSubtitleOffset,
     bakeSubtitleOffsetToSrt,

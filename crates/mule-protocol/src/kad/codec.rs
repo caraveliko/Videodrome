@@ -11,33 +11,33 @@ pub use super::types::*;
 use crate::ed2k::Ed2kParseError;
 use bytes::Bytes;
 
-/// Unified codec facade maintaining full backward compatibility.
+/// Fachada de códec unificada que mantiene la compatibilidad completa con versiones anteriores.
 pub struct KadCodec;
 
 impl KadCodec {
-    /// Decodes a raw UDP packet into a KadMessage.
+    /// Decodifica un paquete UDP en bruto en un `KadMessage`.
     #[inline]
     pub fn decode(raw: &[u8]) -> Result<KadMessage, Ed2kParseError> {
         KadDecoder::decode(raw)
     }
 
-    /// Encodes a KadPing request packet.
+    /// Codifica un paquete de petición `KadPing`.
     #[inline]
     pub fn encode_ping(kad_id: &KadIdBytes, udp_port: u16) -> Bytes {
         KadEncoder::encode_ping(kad_id, udp_port)
     }
 
-    /// Encodes a KadPong response packet.
+    /// Codifica un paquete de respuesta `KadPong`.
     #[inline]
     pub fn encode_pong(client_port: u16) -> Bytes {
         KadEncoder::encode_pong(client_port)
     }
 
-    /// Encodes a Kad2 Hello request packet.
+    /// Codifica un paquete de petición Kad2 Hello.
     ///
-    /// `misc_options`: eMule `KADMISCOPTIONS` byte (bit0 = UDP firewalled,
-    /// bit1 = TCP firewalled, bit2 = request HELLO_RES_ACK) — sent only for
-    /// Kad >= 8, pass `None` to omit.
+    /// `misc_options`: byte `KADMISCOPTIONS` de eMule (bit 0 = UDP tras cortafuegos,
+    /// bit 1 = TCP tras cortafuegos, bit 2 = solicitar `HELLO_RES_ACK`) — se envía solo para
+    /// Kad >= 8; pasar `None` para omitirlo.
     #[inline]
     pub fn encode_hello_req(
         kad_id: &KadIdBytes,
@@ -61,20 +61,20 @@ impl KadCodec {
         KadEncoder::encode_hello_res(kad_id, udp_port, version, tcp_port, misc_options)
     }
 
-    /// Encodes a `KADEMLIA2_HELLO_RES_ACK` (0x22) — `[kadID 16][tag_count u8][tags]`.
+    /// Codifica un `KADEMLIA2_HELLO_RES_ACK` (0x22): `[kadID 16][tag_count u8][tags]`.
     #[inline]
     pub fn encode_hello_res_ack(kad_id: &KadIdBytes) -> Bytes {
         KadEncoder::encode_hello_res_ack(kad_id)
     }
 
-    /// Encodes a `KADEMLIA_FIREWALLED_REQ` (0x50) — `[tcp_port u16 LE]`
-    /// (legacy form for contacts older than Kad version 7).
+    /// Codifica un `KADEMLIA_FIREWALLED_REQ` (0x50): `[tcp_port u16 LE]`
+    /// (forma heredada para contactos anteriores a la versión 7 de Kad).
     #[inline]
     pub fn encode_firewalled_req(tcp_port: u16) -> Bytes {
         KadEncoder::encode_firewalled_req(tcp_port)
     }
 
-    /// Encodes a `KADEMLIA_FIREWALLED2_REQ` (0x53) —
+    /// Codifica un `KADEMLIA_FIREWALLED2_REQ` (0x53):
     /// `[tcp_port u16][user_hash 16][connect_options u8]` (Kad ≥ 7).
     #[inline]
     pub fn encode_firewalled2_req(
@@ -85,22 +85,22 @@ impl KadCodec {
         KadEncoder::encode_firewalled2_req(tcp_port, user_hash, connect_options)
     }
 
-    /// Encodes a `KADEMLIA_FIREWALLED_RES` (0x58) — `[ip u32 LE]`.
+    /// Codifica un `KADEMLIA_FIREWALLED_RES` (0x58): `[ip u32 LE]`.
     #[inline]
     pub fn encode_firewalled_res(ip: u32) -> Bytes {
         KadEncoder::encode_firewalled_res(ip)
     }
 
-    /// Encodes a Kad2 Bootstrap request packet (0x01).
+    /// Codifica un paquete de petición Kad2 Bootstrap (0x01).
     #[inline]
     pub fn encode_bootstrap_req(kad_id: &KadIdBytes, udp_port: u16) -> Bytes {
         KadEncoder::encode_bootstrap_req(kad_id, udp_port)
     }
 
-    /// Encodes a Kad2 Bootstrap response packet (0x09) with a list of contacts.
+    /// Codifica un paquete de respuesta Kad2 Bootstrap (0x09) con una lista de contactos.
     ///
-    /// `tcp_port` is the responder's eD2K **TCP** port (eMule
-    /// `thePrefs.GetPort()` in the response header).
+    /// `tcp_port` es el puerto **TCP** eD2K del respondedor (eMule
+    /// `thePrefs.GetPort()` en la cabecera de la respuesta).
     #[inline]
     pub fn encode_bootstrap_res(
         bootstrap_id: &KadIdBytes,
@@ -111,20 +111,20 @@ impl KadCodec {
         KadEncoder::encode_bootstrap_res(bootstrap_id, tcp_port, version, contacts)
     }
 
-    /// Encodes a Kad2 Find Node request packet.
+    /// Codifica un paquete de petición Kad2 Find Node.
     #[inline]
     pub fn encode_find_node_req(target_id: &KadIdBytes, receiver_id: &KadIdBytes) -> Bytes {
         KadEncoder::encode_find_node_req(target_id, receiver_id)
     }
 
-    /// Encodes a Kad2 Find Node response packet (0x29).
+    /// Codifica un paquete de respuesta Kad2 Find Node (0x29).
     #[inline]
     pub fn encode_find_node_res(target_id: &KadIdBytes, contacts: &[KadContactWire]) -> Bytes {
         KadEncoder::encode_find_node_res(target_id, contacts)
     }
 
-    /// Encodes a Kad2 Search Source request packet (0x34).
-    /// Official format: [target_file_hash 16] [start_pos u16] [file_size u64]
+    /// Codifica un paquete de petición Kad2 Search Source (0x34).
+    /// Formato oficial: [target_file_hash 16] [start_pos u16] [file_size u64]
     #[inline]
     pub fn encode_search_source_req(
         target_file_hash: &KadIdBytes,
@@ -134,7 +134,7 @@ impl KadCodec {
         KadEncoder::encode_search_source_req(target_file_hash, start_pos, file_size)
     }
 
-    /// Encodes a Kad2 Search Source response packet (0x3B, unified search response).
+    /// Codifica un paquete de respuesta Kad2 Search Source (0x3B, respuesta de búsqueda unificada).
     #[inline]
     pub fn encode_search_source_res(
         target_file_hash: &KadIdBytes,
@@ -143,8 +143,8 @@ impl KadCodec {
         KadEncoder::encode_search_source_res(target_file_hash, sources)
     }
 
-    /// Splits a source search response into consecutive
-    /// `KADEMLIA2_SEARCH_RES` datagrams, each under `UDP_KAD_MAXFRAGMENT`
+    /// Divide una respuesta de búsqueda de fuentes en datagramas `KADEMLIA2_SEARCH_RES`
+    /// consecutivos, cada uno por debajo de `UDP_KAD_MAXFRAGMENT`
     /// (eMule `CIndexed::SendValidSourceResult`, `Indexed.cpp:688`).
     #[inline]
     pub fn encode_search_source_res_fragmented(
@@ -154,7 +154,7 @@ impl KadCodec {
         KadEncoder::encode_search_source_res_fragmented(target_file_hash, sources)
     }
 
-    /// Encodes a Kad2 Publish Source request packet (0x44).
+    /// Codifica un paquete de petición Kad2 Publish Source (0x44).
     #[inline]
     pub fn encode_publish_source_req(
         target_file_hash: &KadIdBytes,
@@ -165,21 +165,21 @@ impl KadCodec {
         KadEncoder::encode_publish_source_req(target_file_hash, contact, file_size, connect_options)
     }
 
-    /// Encodes a Kad2 Publish Source response packet (0x4B, unified publish response).
+    /// Codifica un paquete de respuesta Kad2 Publish Source (0x4B, respuesta de publicación unificada).
     #[inline]
     pub fn encode_publish_source_res(target_file_hash: &KadIdBytes, status: u8) -> Bytes {
         KadEncoder::encode_publish_source_res(target_file_hash, status)
     }
 
-    /// Encodes a Kad2 Search Keyword request packet (0x33) —
-    /// `[keyword_hash 16][start_pos u16]`; `start_pos` carries the `0x8000`
-    /// restrictive-search flag.
+    /// Codifica un paquete de petición Kad2 Search Keyword (0x33):
+    /// `[keyword_hash 16][start_pos u16]`; `start_pos` lleva el indicador `0x8000`
+    /// de búsqueda restrictiva.
     #[inline]
     pub fn encode_search_keyword_req(keyword_hash: &KadIdBytes, start_pos: u16) -> Bytes {
         KadEncoder::encode_search_keyword_req(keyword_hash, start_pos)
     }
 
-    /// Encodes a Kad2 Search Keyword response packet (0x3B, unified search response).
+    /// Codifica un paquete de respuesta Kad2 Search Keyword (0x3B, respuesta de búsqueda unificada).
     #[inline]
     pub fn encode_search_keyword_res(
         keyword_hash: &KadIdBytes,
@@ -188,8 +188,8 @@ impl KadCodec {
         KadEncoder::encode_search_keyword_res(keyword_hash, entries)
     }
 
-    /// Splits a keyword search response into consecutive
-    /// `KADEMLIA2_SEARCH_RES` datagrams, each under `UDP_KAD_MAXFRAGMENT`
+    /// Divide una respuesta de búsqueda por palabra clave en datagramas `KADEMLIA2_SEARCH_RES`
+    /// consecutivos, cada uno por debajo de `UDP_KAD_MAXFRAGMENT`
     /// (eMule `CIndexed::SendValidKeywordResult`, `Indexed.cpp:601`).
     #[inline]
     pub fn encode_search_keyword_res_fragmented(
@@ -199,7 +199,7 @@ impl KadCodec {
         KadEncoder::encode_search_keyword_res_fragmented(keyword_hash, entries)
     }
 
-    /// Encodes a Kad2 Publish Keyword request packet (0x43).
+    /// Codifica un paquete de petición Kad2 Publish Keyword (0x43).
     #[inline]
     pub fn encode_publish_keyword_req(
         keyword_hash: &KadIdBytes,
@@ -208,13 +208,13 @@ impl KadCodec {
         KadEncoder::encode_publish_keyword_req(keyword_hash, entries)
     }
 
-    /// Encodes a Kad2 Publish Keyword response packet (0x4B, unified publish response).
+    /// Codifica un paquete de respuesta Kad2 Publish Keyword (0x4B, respuesta de publicación unificada).
     #[inline]
     pub fn encode_publish_keyword_res(keyword_hash: &KadIdBytes, status: u8) -> Bytes {
         KadEncoder::encode_publish_keyword_res(keyword_hash, status)
     }
 
-    /// Encodes a KADEMLIA2_FIREWALLUDP (0x62) test packet.
+    /// Codifica un paquete de prueba `KADEMLIA2_FIREWALLUDP` (0x62).
     #[inline]
     pub fn encode_firewall_udp(error_code: u8, udp_port: u16) -> Bytes {
         KadEncoder::encode_firewall_udp(error_code, udp_port)
@@ -230,7 +230,7 @@ impl KadCodec {
         KadEncoder::encode_findbuddy_req(buddy_id, user_id, tcp_port)
     }
 
-    /// Encodes a KADEMLIA_FINDBUDDY_RES (0x5A) packet.
+    /// Codifica un paquete `KADEMLIA_FINDBUDDY_RES` (0x5A).
     #[inline]
     pub fn encode_findbuddy_res(
         buddy_id: &KadIdBytes,
@@ -241,7 +241,7 @@ impl KadCodec {
         KadEncoder::encode_findbuddy_res(buddy_id, client_id, tcp_port, connect_options)
     }
 
-    /// Encodes a KADEMLIA_CALLBACK_REQ (0x52) packet.
+    /// Codifica un paquete `KADEMLIA_CALLBACK_REQ` (0x52).
     #[inline]
     pub fn encode_callback_req(
         buddy_id: &KadIdBytes,
@@ -251,13 +251,13 @@ impl KadCodec {
         KadEncoder::encode_callback_req(buddy_id, file_id, tcp_port)
     }
 
-    /// Encodes a KADEMLIA2_SEARCH_NOTES_REQ (0x35) packet.
+    /// Codifica un paquete `KADEMLIA2_SEARCH_NOTES_REQ` (0x35).
     #[inline]
     pub fn encode_search_notes_req(target_file_hash: &KadIdBytes, file_size: u64) -> Bytes {
         super::encoder::encode_search_notes_req_payload(target_file_hash, file_size)
     }
 
-    /// Encodes a notes search response (unified 0x3B form).
+    /// Codifica una respuesta de búsqueda de notas (forma unificada 0x3B).
     #[inline]
     pub fn encode_search_notes_res(
         sender_id: &KadIdBytes,
@@ -267,7 +267,7 @@ impl KadCodec {
         super::encoder::encode_search_notes_res(sender_id, target_file_hash, notes)
     }
 
-    /// Encodes a KADEMLIA2_PUBLISH_NOTES_REQ (0x45) packet.
+    /// Codifica un paquete `KADEMLIA2_PUBLISH_NOTES_REQ` (0x45).
     #[inline]
     pub fn encode_publish_notes_req(
         target_file_hash: &KadIdBytes,
@@ -277,16 +277,16 @@ impl KadCodec {
         super::encoder::encode_publish_notes_req(target_file_hash, source_id, tags)
     }
 
-    /// Encodes a KADEMLIA2_PUBLISH_RES (0x4B) notes response.
+    /// Codifica una respuesta de notas `KADEMLIA2_PUBLISH_RES` (0x4B).
     #[inline]
     pub fn encode_publish_notes_res(target_file_hash: &KadIdBytes, load: u8) -> Bytes {
         super::encoder::encode_publish_notes_res(target_file_hash, load)
     }
 
-    /// Re-decodes a raw datagram payload as a notes search response — used
-    /// cuando el contexto de transacción pendiente indica que la respuesta `0x3B` pertenece a
+    /// Vuelve a decodificar una carga útil de datagrama en bruto como respuesta de búsqueda de notas:
+    /// se usa cuando el contexto de transacción pendiente indica que la respuesta `0x3B` pertenece a
     /// una búsqueda de notas (el decodificador genérico no puede distinguirla de una
-    /// keyword response by content alone).
+    /// respuesta de palabras clave solo por su contenido).
     #[inline]
     pub fn decode_search_notes_res(
         protocol: u8,

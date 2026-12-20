@@ -15,6 +15,8 @@ use crate::state::AppState;
 
 /// Tiempo de espera HTTP por indexador Torznab (en segundos).
 const INDEXER_HTTP_TIMEOUT_SECS: u64 = 10;
+/// Número máximo de consultas HTTP Torznab simultáneas para acotar picos de RAM/TLS.
+const MAX_CONCURRENT_TORZNAB_QUERIES: usize = 4;
 /// Tiempo de vida de la caché de resultados de indexadores en memoria (10 minutos).
 const SEARCH_CACHE_TTL_MS: i64 = 10 * 60 * 1000;
 /// Número máximo de peticiones conservadas en la caché de indexadores.
@@ -557,14 +559,20 @@ impl IndexerAggregator {
         }
         let encoded_q: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
         let cat = if is_movie { "2000" } else { "5000" };
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_TORZNAB_QUERIES));
         let futs = enabled_indexers.iter().map(|idx| {
             let client = self.http.clone();
+            let sem = std::sync::Arc::clone(&sem);
             let eq = encoded_q.clone();
             let prof = quality_profile.to_string();
             let base_url = idx.base_url.clone();
             let api_key = idx.api_key.clone();
             let name = idx.name.clone();
             async move {
+                let _permit = match sem.acquire_owned().await {
+                    Ok(p) => p,
+                    Err(_) => return Vec::new(),
+                };
                 let sep = if base_url.contains('?') { "&" } else { "?" };
                 let url = format!("{base_url}{sep}t=search&q={eq}&cat={cat}");
                 let mut req = client.get(&url);

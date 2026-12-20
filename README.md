@@ -71,13 +71,32 @@
 > [!NOTE]
 > **Neutralidad tecnológica:** Videodrome es un motor de transporte descentralizado; **no incluye, no aloja ni indexa** archivos multimedia, enlaces ni listas de servidores de terceros. El uso final es responsabilidad exclusiva del usuario.
 
-### ✨ Novedades en v0.5.7
+### ✨ Novedades en v0.6.0
 
-- **Soporte integral de Anime y Auto-Grab ultrarrápido (`mule-daemon`)**: títulos alternativos desde Skyhook y AniList (español y Romaji), numeración híbrida/ordinal (`S02E47`, `3rd Season`, `2nd Cour`, `14v2`), perfil `1080p-vose`, búsqueda en 2 rondas con salida temprana y exclusión automática de episodios sin fecha en temporadas en curso o futuras.
-- **Reproductor Web modular y subtítulos ASS→WebVTT (`mule-daemon`, `web`)**: reproductor reorganizado en `web/assets/js/player/` con selector de calidad, audio y subtítulos embebidos, sincronización exacta tras *seek*, filtro nativo contra avisos ocultos de fansubs/dibujos `\p1` y selector de subtítulos con insignias de confianza y botón **Fijar**.
-- **Nueva barra lateral y cabecera cinematográfica (`web`)**: cápsulas redondeadas con acento por sección, *tooltips* instantáneos en modo *rail*, cápsula unificada de telemetría (discos + red P2P en vivo), iconografía renovada y protección contra selección accidental.
-- **Menu de Opciones reformulado (`web`)**: 5 secciones claras, búsqueda transversal, acordeones avanzados, diagnósticos en vivo de almacenamiento y red, y cuadrícula 2×2 de Perfiles Inteligentes de Velocidad.
-- **Compartidos con portadas y Ratio P2P (`mule-core`, `mule-daemon`, `web`)**: vista de tarjetas emparejada con la Filmoteca, importación idempotente de `known.met` y cálculo autoritativo de `p2pRatio`.
+- **Fichas de películas resilientes con respaldo múltiple y retratos (`mule-daemon`, `web`)**:
+  - Respaldo automático con **Cinemeta** cuando `api.radarr.video` no responde o hace *timeout* (límite acotado de 3 s y presupuesto RPC ampliado a 10 s), evitando además cachear fichas vacías en `details_cache`.
+  - Retratos de dirección y reparto obtenidos desde **IMDb Suggestions** (`nm*`) con respaldo mejorado en **Wikipedia** (resolución de desambiguaciones mediante MediaWiki Search) y sin cachear fallos temporales.
+  - Nueva clave opcional **`tmdbApiKey`** en Ajustes de Filmoteca para cargar dirección, guion, música, fotografía, productora, certificación, reparto con personaje y fotos `w185` directamente desde TMDB v3 en una sola petición.
+- **Auto-Grab persistente en SQLite y búsquedas más rápidas (`mule-core`, `mule-daemon`)**:
+  - Migración del estado del Auto-Grabber a tablas relacionales SQLite (`autograb_diagnostics`, `autograb_blacklist`, `autograb_active_grabs`) con módulo dedicado `mule-core::persistence::sqlite::autograb` y purga automática de entradas huérfanas (`prune_orphans`).
+  - Optimización de búsquedas en películas (fases rápida/respaldo con parada temprana y deduplicación de variantes normalizadas) y en series (evitando pool base cuando hay 1–2 episodios pendientes y filtrando alias ruidosos).
+  - Control explícito de mejoras de calidad en películas (`run_auto_grab_round_with_options`) y mejoras de precisión en `scorer`.
+- **Reproductor Web, transcodificación fluida y streaming (`mule-daemon`, `web`)**:
+  - Caché en memoria de preferencias del reproductor, rutas resueltas y resultados de `ffprobe` para eliminar bloqueos del mutex en cada petición `Range`.
+  - Respuestas `Range` optimizadas con lectura por bloques de 512 KiB, `ETag` débil, soporte `If-Range`/`If-None-Match` y `Cache-Control: private, max-age=3600`.
+  - Transcodificación al vuelo ajustada para fluidez sostenida en tiempo real (incluyendo ARM Cortex-A76): `ultrafast`, `CRF 26`, GOP 48, `probesize` 1 M, caché de aceleradores hardware fallidos por sesión, búfer de prelectura (32 × 256 KiB) y detección de soporte HEVC/H.265 del navegador.
+  - En el reproductor (`web/assets/js/player/`): carga diferida de subtítulos embebidos vía `fetch`/`Blob` sin bloquear el arranque, *debounce* en saltos rápidos, reintento automático único ante micro-cortes de red y control de posición vertical de subtítulos persistido.
+- **Interfaz Web coherente con el tema activo (`web`)**:
+  - **Barra lateral izquierda**: eliminados los colores fijos (`--item-accent` y override de `--sidebar-accent`) y los fondos oscuros hardcodeados para heredar fielmente las variables del tema activo (`indigo`, `graphite`, `cinema`, `black`, `daylight`).
+  - **Barra de desplazamiento global**: adaptada con `color-mix()` y las variables del tema tanto en Chromium/WebKit como en Firefox.
+  - **Spinner de carga de fichas**: sustituida la claqueta genérica por la mascota (`assets/max-renn-cinema.png`).
+- **Endurecimiento de protocolo P2P, red y memoria (`mule-protocol`, `mule-daemon`, `mule-core`)**:
+  - Reintento único de compatibilidad en texto plano en `peer_session::handshake` cuando un par reinicia o cierra la conexión durante el saludo con etiquetas `pc26_*`.
+  - Mejoras en el códec Kad/eD2K (`encode_glob_get_sources2` para archivos > 4 GiB, `OP_SERVER_DESC_RES` y documentación/comentarios de wire format en español de España).
+  - Purga periódica y `shrink_to_fit()` de mapas de seguimiento y enfriamientos caducados en `swarm_coordinator::strategy::maintenance`.
+  - Dependencias compartidas centralizadas en `[workspace.dependencies]` (`tower`, `fs4`, `windows`, `tikv-jemallocator`) y descripciones de crates y comentarios unificados en español de España.
+
+> **Notas anteriores:** consulta el historial completo en [docs/CHANGELOG.md](docs/CHANGELOG.md) y las notas de cada lanzamiento en [docs/releases/](docs/releases/).
 
 ### 🔄 De eMule clásico (2002) a Videodrome
 

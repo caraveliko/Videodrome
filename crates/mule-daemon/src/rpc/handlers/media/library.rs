@@ -10,7 +10,7 @@ use crate::services::downloads::now_ms;
 use crate::state::AppState;
 
 /// Tiempo máximo de espera (en segundos) para enriquecer los detalles externos de una ficha en `media.get`.
-const MEDIA_DETAILS_RPC_TIMEOUT_SECS: u64 = 6;
+const MEDIA_DETAILS_RPC_TIMEOUT_SECS: u64 = 10;
 /// Tiempo máximo de espera (en segundos) para inspeccionar pistas de vídeo de episodios en `media.get`.
 const MEDIA_PROBE_RPC_TIMEOUT_SECS: u64 = 4;
 
@@ -144,7 +144,7 @@ pub async fn handle_media_get(
         .as_str()
         .ok_or_else(|| JsonRpcError::invalid_params("Missing 'id' parameter"))?;
 
-    let (mut item, episodes) = {
+    let (mut item, episodes, saved_tmdb_key) = {
         let dl_svc = state.downloads.lock().await;
         let item = dl_svc
             .db()
@@ -153,8 +153,17 @@ pub async fn handle_media_get(
             .ok_or_else(|| JsonRpcError::business(format!("Media item '{id}' not found")))?;
 
         let episodes = dl_svc.db().get_episodes_for_media(id).unwrap_or_default();
-        (item, episodes)
+        let saved_tmdb_key = dl_svc
+            .db()
+            .get_setting("tmdb_api_key")
+            .ok()
+            .flatten()
+            .filter(|k| !k.trim().is_empty());
+        (item, episodes, saved_tmdb_key)
     };
+
+    // Sincronizar la API key opcional de TMDB v3 desde SQLite antes de consultar metadatos.
+    state.media_metadata.set_tmdb_api_key(saved_tmdb_key).await;
 
     let details = tokio::time::timeout(
         std::time::Duration::from_secs(MEDIA_DETAILS_RPC_TIMEOUT_SECS),

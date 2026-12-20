@@ -19,6 +19,7 @@ use crate::persistence::traits::{
 use crate::ranges::RangeSet;
 
 pub mod aich_hashes;
+pub mod autograb;
 pub mod cancelled;
 pub mod categories;
 pub mod credits;
@@ -1345,5 +1346,32 @@ impl Database {
     /// Poda notificaciones antiguas manteniendo las `max_keep` más recientes.
     pub fn prune_old_notifications(&mut self, max_keep: usize) -> Result<usize, CoreError> {
         notifications::prune_old_notifications(&mut self.conn, max_keep)
+    }
+
+    /// Carga todas las tablas relacionales del AutoGrabber (diagnósticos, lista negra y capturas activas).
+    pub fn load_autograb_tables(&self) -> Result<autograb::AutoGrabTablesData, CoreError> {
+        autograb::load_all(&self.conn)
+    }
+
+    /// Reemplaza transaccionalmente las tres tablas relacionales del AutoGrabber.
+    pub fn save_autograb_tables(
+        &mut self,
+        diagnostics: &[autograb::AutoGrabDiagnosticRow],
+        blacklists: &[autograb::AutoGrabBlacklistRow],
+        active_grabs: &[autograb::AutoGrabActiveGrabRow],
+    ) -> Result<(), CoreError> {
+        autograb::replace_all(&mut self.conn, diagnostics, blacklists, active_grabs)
+    }
+
+    /// Carga únicamente el mapa `target_id -> last_status` del AutoGrabber.
+    pub fn load_autograb_last_statuses(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, CoreError> {
+        autograb::load_last_statuses(&self.conn)
+    }
+
+    /// Purga en SQLite los registros huérfanos del AutoGrabber cuyos medios o episodios ya no existen.
+    pub fn prune_autograb_orphans(&mut self) -> Result<usize, CoreError> {
+        autograb::prune_orphans(&mut self.conn)
     }
 }

@@ -13,12 +13,16 @@ use tokio::sync::RwLock;
 const MAX_CREATIVE_CREDITS: usize = 6;
 /// Número máximo de actores principales devueltos en la ficha multimedia.
 const MAX_CAST_CREDITS: usize = 16;
-/// Número máximo de personas para las cuales se intenta una foto de respaldo de Wikipedia por llamada.
-const MAX_PHOTO_FALLBACK_LOOKUPS: usize = 6;
+/// Número máximo de personas para las cuales se intenta una foto de respaldo por llamada.
+const MAX_PHOTO_FALLBACK_LOOKUPS: usize = 10;
 /// Tiempo máximo de espera (en segundos) para una petición de foto de Wikipedia de respaldo.
-const PHOTO_FALLBACK_TIMEOUT_SECS: u64 = 4;
-/// Tiempo máximo total (en segundos) dedicado al enriquecimiento paralelo de fotos de reparto.
-const PHOTO_ENRICH_TOTAL_TIMEOUT: Duration = Duration::from_secs(3);
+const PHOTO_FALLBACK_TIMEOUT_SECS: u64 = 3;
+/// Tiempo máximo de espera (en segundos) para buscar la foto de una persona en IMDb Suggestions.
+const PERSON_PHOTO_IMDB_TIMEOUT_SECS: u64 = 3;
+/// Tiempo máximo de espera (en segundos) para la búsqueda de desambiguación en Wikipedia.
+const WIKIPEDIA_SEARCH_TIMEOUT_SECS: u64 = 3;
+/// Tiempo máximo total dedicado al enriquecimiento paralelo de fotos de reparto y equipo.
+const PHOTO_ENRICH_TOTAL_TIMEOUT: Duration = Duration::from_secs(4);
 /// Tiempo máximo de espera (en segundos) para la traducción automática de sinopsis al español.
 const TRANSLATION_FALLBACK_TIMEOUT_SECS: u64 = 4;
 /// Tiempo máximo total dedicado a traducir la sinopsis principal de una ficha.
@@ -41,8 +45,49 @@ const METADATA_SEARCH_MAX_ATTEMPTS: usize = 2;
 const METADATA_RETRY_BACKOFF_MS: u64 = 350;
 /// Tiempo máximo de espera (en segundos) para el proveedor de respaldo de IMDb.
 const IMDB_FALLBACK_TIMEOUT_SECS: u64 = 8;
+/// Tiempo máximo de espera (en segundos) para consultar detalles de película en api.radarr.video.
+const RADARR_MOVIE_DETAILS_TIMEOUT_SECS: u64 = 3;
+/// Tiempo máximo de espera (en segundos) para consultar el respaldo de detalles en Cinemeta.
+const CINEMETA_MOVIE_DETAILS_TIMEOUT_SECS: u64 = 4;
+/// Punto de acceso público de Cinemeta (Stremio) para obtener ficha de película por IMDb ID.
+const CINEMETA_MOVIE_META_BASE_URL: &str = "https://v3-cinemeta.strem.io/meta/movie";
+/// Punto de acceso base de la API v3 de TMDB (requiere API key opcional).
+const TMDB_API_BASE_URL: &str = "https://api.themoviedb.org/3";
+/// Punto de acceso base para imágenes oficiales de TMDB.
+const TMDB_IMAGE_BASE_URL: &str = "https://image.tmdb.org/t/p";
+/// Tiempo máximo de espera (en segundos) para consultar detalles de película en TMDB v3.
+const TMDB_MOVIE_DETAILS_TIMEOUT_SECS: u64 = 5;
 /// Punto de acceso GraphQL público de AniList para obtener títulos Romaji y sinónimos de anime.
 const ANILIST_GRAPHQL_URL: &str = "https://graphql.anilist.co";
+
+/// Filtra entradas de títulos alternativos / traducciones para conservar solo español o inglés
+/// (o entradas sin metadatos de idioma/país), evitando ruido de otros idiomas en las búsquedas.
+fn is_allowed_alt_title_locale(entry: &serde_json::Value) -> bool {
+    let lang = entry["Language"]
+        .as_str()
+        .or_else(|| entry["language"].as_str())
+        .map(|s| s.trim().to_ascii_lowercase());
+    if let Some(l) = lang.filter(|s| !s.is_empty()) {
+        return l == "es"
+            || l == "spa"
+            || l == "spanish"
+            || l.starts_with("es-")
+            || l.starts_with("es_")
+            || l == "en"
+            || l == "eng"
+            || l == "english"
+            || l.starts_with("en-")
+            || l.starts_with("en_");
+    }
+    let country = entry["Country"]
+        .as_str()
+        .or_else(|| entry["country"].as_str())
+        .map(|s| s.trim().to_ascii_uppercase());
+    if let Some(c) = country.filter(|s| !s.is_empty()) {
+        return matches!(c.as_str(), "ES" | "US" | "GB" | "MX");
+    }
+    true
+}
 /// Tiempo máximo de espera (en segundos) para la consulta de títulos alternativos en AniList.
 const ANILIST_TIMEOUT_SECS: u64 = 3;
 /// Número máximo de sinónimos en español extraídos de AniList por serie.
@@ -498,6 +543,7 @@ pub struct MediaMetadataService {
     details_cache: Arc<RwLock<HashMap<String, MediaExtendedDetails>>>,
     person_photo_cache: Arc<RwLock<HashMap<String, Option<String>>>>,
     es_overview_cache: Arc<RwLock<HashMap<String, String>>>,
+    tmdb_api_key: Arc<RwLock<Option<String>>>,
 }
 
 /// Detecta de forma heurística si una sinopsis está redactada en inglés.
@@ -638,6 +684,381 @@ pub fn translate_genre_to_spanish(genre: &str) -> String {
     .to_string()
 }
 
+/// Indica si la ficha contiene metadatos enriquecidos reales más allá de los campos básicos
+/// copiados de la base de datos local (evita cachear respuestas vacías por fallo o timeout).
+fn has_extended_details_metadata(details: &MediaExtendedDetails) -> bool {
+    !details.genres.is_empty()
+        || !details.directors.is_empty()
+        || !details.cast.is_empty()
+        || details.runtime_mins.is_some()
+        || details.ratings.imdb.is_some()
+        || details.ratings.tmdb.is_some()
+        || !details.episode_meta.is_empty()
+}
+
+/// Extrae una duración en minutos desde cadenas como `"109 min"` o números JSON.
+fn parse_runtime_minutes(value: &serde_json::Value) -> Option<u32> {
+    if let Some(n) = value.as_u64() {
+        return (n > 0).then_some(n as u32);
+    }
+    let text = value.as_str()?.trim();
+    let digits: String = text.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u32>().ok().filter(|&m| m > 0)
+}
+
+/// Rellena los campos faltantes de `MediaExtendedDetails` a partir de la respuesta de Cinemeta
+/// para una película. Devuelve la sinopsis original para que el llamador pueda traducirla.
+fn parse_cinemeta_movie_details(
+    val: &serde_json::Value,
+    details: &mut MediaExtendedDetails,
+) -> Option<String> {
+    let meta = val.get("meta")?;
+    if !meta.is_object() {
+        return None;
+    }
+
+    if details.imdb_id.is_none() {
+        details.imdb_id = meta["imdb_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+    }
+    if details.tmdb_id.is_none() {
+        details.tmdb_id = meta["moviedb_id"].as_u64();
+    }
+    if details.runtime_mins.is_none() {
+        details.runtime_mins = parse_runtime_minutes(&meta["runtime"]);
+    }
+    if details.release_date.is_none() {
+        details.release_date = meta["released"]
+            .as_str()
+            .map(str::trim)
+            .and_then(|s| s.get(..10))
+            .filter(|s| s.len() == 10 && s.as_bytes().get(4) == Some(&b'-'))
+            .map(String::from);
+    }
+    if details.poster_url.is_none() {
+        details.poster_url = meta["poster"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+    }
+    if details.backdrop_url.is_none() {
+        details.backdrop_url = meta["background"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+    }
+    if details.trailer_youtube_id.is_none() {
+        details.trailer_youtube_id = meta["trailers"]
+            .as_array()
+            .and_then(|arr| arr.iter().find_map(|t| t["source"].as_str()))
+            .or_else(|| {
+                meta["trailerStreams"]
+                    .as_array()
+                    .and_then(|arr| arr.iter().find_map(|t| t["ytId"].as_str()))
+            })
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+    }
+    if details.ratings.imdb.is_none() {
+        details.ratings.imdb = meta["imdbRating"]
+            .as_str()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .or_else(|| meta["imdbRating"].as_f64())
+            .filter(|&r| r > 0.0);
+    }
+    if details.genres.is_empty() {
+        if let Some(genres) = meta["genres"]
+            .as_array()
+            .or_else(|| meta["genre"].as_array())
+        {
+            details.genres = genres
+                .iter()
+                .filter_map(|g| g.as_str().map(translate_genre_to_spanish))
+                .collect();
+        }
+    }
+    if details.directors.is_empty() {
+        let mut seen = Vec::new();
+        for (key, role_label, dept) in [
+            ("director", "Director", "directing"),
+            ("writer", "Guion", "writing"),
+        ] {
+            if let Some(names) = meta[key].as_array() {
+                for entry in names {
+                    if details.directors.len() >= MAX_CREATIVE_CREDITS {
+                        break;
+                    }
+                    let Some(name) = entry.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    if seen
+                        .iter()
+                        .any(|(existing_name, existing_dept): &(String, &'static str)| {
+                            existing_name == name && *existing_dept == dept
+                        })
+                    {
+                        continue;
+                    }
+                    seen.push((name.to_string(), dept));
+                    details.directors.push(CreditPerson {
+                        name: name.to_string(),
+                        role: role_label.to_string(),
+                        department: dept.to_string(),
+                        photo_url: None,
+                    });
+                }
+            }
+        }
+    }
+    if details.cast.is_empty() {
+        if let Some(cast) = meta["cast"].as_array() {
+            for entry in cast.iter().take(MAX_CAST_CREDITS) {
+                let Some(name) = entry.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                details.cast.push(CreditPerson {
+                    name: name.to_string(),
+                    role: String::new(),
+                    department: "acting".to_string(),
+                    photo_url: None,
+                });
+            }
+        }
+    }
+
+    meta["description"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// Extrae la URL del retrato de una persona desde la respuesta de `v3.sg.media-imdb.com/suggestion`.
+/// Solo acepta entradas de persona (`id` que empieza por `"nm"`) con imagen válida y nombre coincidente.
+fn extract_imdb_person_photo_url(val: &serde_json::Value, target_name: &str) -> Option<String> {
+    let entries = val.get("d")?.as_array()?;
+    let target_lower = target_name.trim().to_ascii_lowercase();
+    if target_lower.is_empty() {
+        return None;
+    }
+
+    let mut fallback_url: Option<String> = None;
+    for entry in entries {
+        let Some(id) = entry["id"].as_str() else {
+            continue;
+        };
+        if !id.starts_with("nm") {
+            continue;
+        }
+        let Some(img_url) = entry["i"]["imageUrl"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let label_lower = entry["l"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+        if label_lower == target_lower {
+            return Some(img_url.to_string());
+        }
+        if fallback_url.is_none() && label_lower.contains(&target_lower) {
+            fallback_url = Some(img_url.to_string());
+        }
+    }
+    fallback_url
+}
+
+/// Rellena los campos de `MediaExtendedDetails` a partir de la respuesta de la API v3 de TMDB
+/// (`append_to_response=credits,videos,release_dates`).
+fn parse_tmdb_movie_details(
+    val: &serde_json::Value,
+    details: &mut MediaExtendedDetails,
+) -> Option<String> {
+    let id = val.get("id").and_then(|v| v.as_u64())?;
+    details.tmdb_id = Some(id);
+    if details.imdb_id.is_none() {
+        details.imdb_id = val["imdb_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+    }
+    details.runtime_mins = val["runtime"]
+        .as_u64()
+        .filter(|&r| r > 0)
+        .map(|v| v as u32)
+        .or(details.runtime_mins);
+    details.original_language = val["original_language"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| details.original_language.clone());
+    details.release_date = val["release_date"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| details.release_date.clone());
+    details.studio_or_network = val["production_companies"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|c| c["name"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| details.studio_or_network.clone());
+
+    if let Some(title) = val["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        details.spanish_title = Some(title.to_string());
+    }
+    if let Some(ov) = val["overview"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        details.spanish_overview = Some(ov.to_string());
+    }
+    if let Some(poster) = val["poster_path"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        details.poster_url = Some(format!("{TMDB_IMAGE_BASE_URL}/w500{poster}"));
+    }
+    if let Some(backdrop) = val["backdrop_path"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        details.backdrop_url = Some(format!("{TMDB_IMAGE_BASE_URL}/w1280{backdrop}"));
+    }
+    if let Some(vote) = val["vote_average"].as_f64().filter(|&v| v > 0.0) {
+        details.ratings.tmdb = Some(vote);
+    }
+    if let Some(genres) = val["genres"].as_array() {
+        let parsed: Vec<String> = genres
+            .iter()
+            .filter_map(|g| g["name"].as_str().map(translate_genre_to_spanish))
+            .collect();
+        if !parsed.is_empty() {
+            details.genres = parsed;
+        }
+    }
+
+    if let Some(results) = val["release_dates"]["results"].as_array() {
+        for country in ["ES", "US", "GB", "FR", "MX"] {
+            if let Some(cert) = results.iter().find_map(|entry| {
+                if entry["iso_3166_1"].as_str() != Some(country) {
+                    return None;
+                }
+                entry["release_dates"].as_array().and_then(|dates| {
+                    dates.iter().find_map(|d| {
+                        d["certification"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                    })
+                })
+            }) {
+                details.certification = Some(cert);
+                break;
+            }
+        }
+    }
+
+    if details.trailer_youtube_id.is_none() {
+        if let Some(videos) = val["videos"]["results"].as_array() {
+            details.trailer_youtube_id = videos
+                .iter()
+                .find(|v| {
+                    v["site"].as_str() == Some("YouTube") && v["type"].as_str() == Some("Trailer")
+                })
+                .and_then(|v| v["key"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+        }
+    }
+
+    if let Some(crew) = val["credits"]["crew"].as_array() {
+        let mut seen: Vec<(String, &'static str)> = Vec::new();
+        let role_priority = [
+            ("Director", "Director", "directing"),
+            ("Screenplay", "Guion", "writing"),
+            ("Writer", "Guion", "writing"),
+            ("Original Music Composer", "Música", "music"),
+            ("Director of Photography", "Fotografía", "camera"),
+        ];
+        details.directors.clear();
+        for (job_key, role_label, dept) in role_priority {
+            for member in crew {
+                if details.directors.len() >= MAX_CREATIVE_CREDITS {
+                    break;
+                }
+                if member["job"].as_str() != Some(job_key) {
+                    continue;
+                }
+                let name = member["name"].as_str().unwrap_or("").trim().to_string();
+                if name.is_empty()
+                    || seen
+                        .iter()
+                        .any(|(existing, existing_dept)| existing == &name && *existing_dept == dept)
+                {
+                    continue;
+                }
+                seen.push((name.clone(), dept));
+                let photo_url = member["profile_path"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|p| format!("{TMDB_IMAGE_BASE_URL}/w185{p}"));
+                details.directors.push(CreditPerson {
+                    name,
+                    role: role_label.to_string(),
+                    department: dept.to_string(),
+                    photo_url,
+                });
+            }
+        }
+    }
+
+    if let Some(cast) = val["credits"]["cast"].as_array() {
+        details.cast.clear();
+        for actor in cast.iter().take(MAX_CAST_CREDITS) {
+            let name = actor["name"].as_str().unwrap_or("").trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let character = actor["character"].as_str().unwrap_or("").trim().to_string();
+            let photo_url = actor["profile_path"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|p| format!("{TMDB_IMAGE_BASE_URL}/w185{p}"));
+            details.cast.push(CreditPerson {
+                name,
+                role: character,
+                department: "acting".to_string(),
+                photo_url,
+            });
+        }
+    }
+
+    details.spanish_overview.clone()
+}
+
 impl MediaMetadataService {
     pub fn new() -> Self {
         let client = Client::builder()
@@ -652,7 +1073,27 @@ impl MediaMetadataService {
             details_cache: Arc::new(RwLock::new(HashMap::new())),
             person_photo_cache: Arc::new(RwLock::new(HashMap::new())),
             es_overview_cache: Arc::new(RwLock::new(HashMap::new())),
+            tmdb_api_key: Arc::new(RwLock::new(None)),
         }
+    }
+
+    /// Configura o limpia en caliente la clave API opcional de TMDB v3 e invalida
+    /// la caché de fichas para que las siguientes consultas aprovechen la clave.
+    pub async fn set_tmdb_api_key(&self, key: Option<String>) {
+        let normalized = key
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty());
+        let mut guard = self.tmdb_api_key.write().await;
+        if *guard != normalized {
+            *guard = normalized;
+            drop(guard);
+            self.details_cache.write().await.clear();
+        }
+    }
+
+    /// Devuelve la clave API opcional de TMDB v3 actualmente configurada.
+    pub async fn get_tmdb_api_key(&self) -> Option<String> {
+        self.tmdb_api_key.read().await.clone()
     }
 
     /// Extrae el título y la sinopsis traducidos al español (prioridad `es-ES`, luego `es-MX` / `es`)
@@ -1538,7 +1979,9 @@ impl MediaMetadataService {
             details.trailer_youtube_id = Some(es_trailer);
         }
 
-        {
+        // Solo cachear respuestas con metadatos enriquecidos para que un timeout o caída
+        // temporal del proveedor no deje la ficha vacía hasta reiniciar el daemon.
+        if has_extended_details_metadata(&details) {
             let mut cache = self.details_cache.write().await;
             bounded_cache_insert(&mut cache, item.id.clone(), details.clone());
         }
@@ -1564,27 +2007,142 @@ impl MediaMetadataService {
                     .or_else(|| results.first())
                 {
                     tmdb_id = best.tmdb_id;
+                    if details.imdb_id.is_none() {
+                        details.imdb_id = best.imdb_id.clone();
+                    }
                 }
             }
         }
 
-        let Some(tid) = tmdb_id else {
-            return details;
-        };
-        details.tmdb_id = Some(tid);
+        if let Some(tid) = tmdb_id {
+            details.tmdb_id = Some(tid);
+            // Si el usuario ha configurado una API key de TMDB v3, es la fuente más completa y rápida.
+            if let Some(api_key) = self.get_tmdb_api_key().await {
+                if self
+                    .try_populate_movie_details_tmdb(tid, &api_key, &mut details)
+                    .await
+                {
+                    if details.cast.iter().any(|c| c.photo_url.is_none())
+                        || details.directors.iter().any(|d| d.photo_url.is_none())
+                    {
+                        self.enrich_missing_photos(&mut details).await;
+                    }
+                    return details;
+                }
+            }
+            if self.try_populate_movie_details_radarr(tid, &mut details).await {
+                self.enrich_missing_photos(&mut details).await;
+                return details;
+            }
+        }
 
-        let url = format!("https://api.radarr.video/v1/movie/{tid}");
-        let Ok(resp) = self.client.get(&url).send().await else {
-            return details;
+        // Respaldo independiente de api.radarr.video mediante Cinemeta usando el IMDb ID.
+        if details.imdb_id.is_none() {
+            if let Ok(results) = self
+                .search_imdb_suggestions(&item.title, true, item.year)
+                .await
+            {
+                if let Some(best) = results
+                    .iter()
+                    .find(|r| item.year.is_none() || r.year == item.year)
+                    .or_else(|| results.first())
+                {
+                    details.imdb_id = best.imdb_id.clone();
+                }
+            }
+        }
+
+        if let Some(imdb_id) = details.imdb_id.clone() {
+            if let Some(raw_overview) = self
+                .try_populate_movie_details_cinemeta(&imdb_id, &mut details)
+                .await
+            {
+                if details.spanish_overview.is_none() {
+                    details.spanish_overview = self
+                        .ensure_spanish_overview(&format!("movie:{imdb_id}"), Some(raw_overview))
+                        .await;
+                }
+            }
+        }
+
+        self.enrich_missing_photos(&mut details).await;
+        details
+    }
+
+    /// Consulta la API v3 de TMDB usando la clave opcional configurada por el usuario.
+    async fn try_populate_movie_details_tmdb(
+        &self,
+        tid: u64,
+        api_key: &str,
+        details: &mut MediaExtendedDetails,
+    ) -> bool {
+        let encoded_key: String = url::form_urlencoded::byte_serialize(api_key.as_bytes()).collect();
+        let url = format!(
+            "{TMDB_API_BASE_URL}/movie/{tid}?api_key={encoded_key}&language=es-ES&append_to_response=credits,videos,release_dates"
+        );
+        let Ok(Ok(resp)) = tokio::time::timeout(
+            Duration::from_secs(TMDB_MOVIE_DETAILS_TIMEOUT_SECS),
+            self.client.get(&url).send(),
+        )
+        .await
+        else {
+            tracing::debug!(
+                tmdb_id = tid,
+                "TMDB v3 no respondió a tiempo para detalles de película; se probará respaldo"
+            );
+            return false;
         };
         if !resp.status().is_success() {
-            return details;
+            tracing::debug!(
+                tmdb_id = tid,
+                status = %resp.status(),
+                "TMDB v3 devolvió error HTTP para detalles de película; se probará respaldo"
+            );
+            return false;
         }
         let Ok(bytes) = resp.bytes().await else {
-            return details;
+            return false;
         };
         let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            return details;
+            return false;
+        };
+        parse_tmdb_movie_details(&val, details);
+        has_extended_details_metadata(details)
+    }
+
+    /// Intenta obtener los detalles extendidos de una película desde `api.radarr.video`
+    /// con un tiempo de espera acotado para permitir conmutar rápidamente al respaldo.
+    async fn try_populate_movie_details_radarr(
+        &self,
+        tid: u64,
+        details: &mut MediaExtendedDetails,
+    ) -> bool {
+        let url = format!("https://api.radarr.video/v1/movie/{tid}");
+        let Ok(Ok(resp)) = tokio::time::timeout(
+            Duration::from_secs(RADARR_MOVIE_DETAILS_TIMEOUT_SECS),
+            self.client.get(&url).send(),
+        )
+        .await
+        else {
+            tracing::debug!(
+                tmdb_id = tid,
+                "api.radarr.video no respondió a tiempo para detalles de película; se usará respaldo"
+            );
+            return false;
+        };
+        if !resp.status().is_success() {
+            tracing::debug!(
+                tmdb_id = tid,
+                status = %resp.status(),
+                "api.radarr.video devolvió estado no exitoso para detalles de película; se usará respaldo"
+            );
+            return false;
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            return false;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return false;
         };
 
         if details.imdb_id.is_none() {
@@ -1608,9 +2166,12 @@ impl MediaMetadataService {
         details.digital_release_date = dig_date;
         details.release_status = rel_status;
 
-        // Extraer títulos alternativos y traducciones oficiales (especialmente español 'es-ES', 'es', etc.)
+        // Extraer títulos alternativos y traducciones oficiales solo en español o inglés
         if let Some(translations) = val["Translations"].as_array() {
             for t in translations {
+                if !is_allowed_alt_title_locale(t) {
+                    continue;
+                }
                 if let Some(t_title) = t["Title"].as_str().map(str::trim).filter(|s| !s.is_empty())
                 {
                     if !details
@@ -1625,6 +2186,9 @@ impl MediaMetadataService {
         }
         if let Some(alts) = val["AlternativeTitles"].as_array() {
             for a in alts {
+                if !is_allowed_alt_title_locale(a) {
+                    continue;
+                }
                 if let Some(a_title) = a["Title"].as_str().map(str::trim).filter(|s| !s.is_empty())
                 {
                     if !details
@@ -1741,8 +2305,40 @@ impl MediaMetadataService {
             }
         }
 
-        self.enrich_missing_photos(&mut details).await;
-        details
+        has_extended_details_metadata(details)
+    }
+
+    /// Consulta el respaldo público de Cinemeta para completar la ficha de una película por IMDb ID.
+    /// Devuelve la sinopsis original (si está presente) para su posible traducción al español.
+    async fn try_populate_movie_details_cinemeta(
+        &self,
+        imdb_id: &str,
+        details: &mut MediaExtendedDetails,
+    ) -> Option<String> {
+        let encoded_id: String = url::form_urlencoded::byte_serialize(imdb_id.as_bytes()).collect();
+        let url = format!("{CINEMETA_MOVIE_META_BASE_URL}/{encoded_id}.json");
+        let Ok(Ok(resp)) = tokio::time::timeout(
+            Duration::from_secs(CINEMETA_MOVIE_DETAILS_TIMEOUT_SECS),
+            self.client.get(&url).send(),
+        )
+        .await
+        else {
+            tracing::debug!(
+                imdb_id = %imdb_id,
+                "Respaldo Cinemeta no respondió a tiempo para detalles de película"
+            );
+            return None;
+        };
+        if !resp.status().is_success() {
+            return None;
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            return None;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return None;
+        };
+        parse_cinemeta_movie_details(&val, details)
     }
 
     async fn fetch_show_extended_details(&self, item: &MediaItem) -> MediaExtendedDetails {
@@ -1815,6 +2411,9 @@ impl MediaMetadataService {
         for key in ["aliases", "alternativeTitles", "translations"] {
             if let Some(entries) = val[key].as_array() {
                 for entry in entries {
+                    if !is_allowed_alt_title_locale(entry) {
+                        continue;
+                    }
                     if let Some(alt_title) = entry["title"]
                         .as_str()
                         .or_else(|| entry["name"].as_str())
@@ -2069,8 +2668,16 @@ impl MediaMetadataService {
     }
 
     async fn enrich_missing_photos(&self, details: &mut MediaExtendedDetails) {
+        // Priorizar director principal y reparto protagonista antes que el resto del equipo
+        // para que los actores nunca queden fuera por culpa del límite de consultas.
         let mut names_to_lookup: Vec<String> = Vec::new();
-        for person in details.directors.iter().chain(details.cast.iter()) {
+        let prioritized_iter = details
+            .directors
+            .iter()
+            .filter(|d| d.department == "directing")
+            .chain(details.cast.iter())
+            .chain(details.directors.iter());
+        for person in prioritized_iter {
             if person.photo_url.is_some() || names_to_lookup.contains(&person.name) {
                 continue;
             }
@@ -2084,7 +2691,7 @@ impl MediaMetadataService {
         }
         let futs = names_to_lookup
             .iter()
-            .map(|name| self.scrape_person_photo_wikipedia(name));
+            .map(|name| self.resolve_person_photo(name));
         let Ok(resolved) = tokio::time::timeout(
             PHOTO_ENRICH_TOTAL_TIMEOUT,
             futures_util::future::join_all(futs),
@@ -2106,43 +2713,120 @@ impl MediaMetadataService {
         }
     }
 
-    async fn scrape_person_photo_wikipedia(&self, name: &str) -> Option<String> {
-        if let Some(cached) = self.person_photo_cache.read().await.get(name).cloned() {
-            return cached;
+    /// Resuelve la fotografía de una persona priorizando IMDb Suggestions y usando Wikipedia
+    /// (con resolución de desambiguaciones mediante MediaWiki Search) como respaldo.
+    /// Solo almacena en caché aciertos positivos para no bloquear reintentos tras timeouts puntuales.
+    async fn resolve_person_photo(&self, name: &str) -> Option<String> {
+        if let Some(Some(cached)) = self.person_photo_cache.read().await.get(name).cloned() {
+            return Some(cached);
         }
 
-        let wiki_slug = name.trim().replace(' ', "_");
+        let mut photo = self.fetch_person_photo_imdb(name).await;
+        if photo.is_none() {
+            photo = self.scrape_person_photo_wikipedia(name).await;
+        }
+
+        if let Some(ref url) = photo {
+            let mut cache = self.person_photo_cache.write().await;
+            bounded_cache_insert(&mut cache, name.to_string(), Some(url.clone()));
+        }
+        photo
+    }
+
+    /// Consulta la API pública de sugerencias de IMDb para obtener el retrato de una persona (`nm*`).
+    async fn fetch_person_photo_imdb(&self, name: &str) -> Option<String> {
+        let encoded_name: String =
+            url::form_urlencoded::byte_serialize(name.trim().as_bytes()).collect();
+        let url = format!("https://v3.sg.media-imdb.com/suggestion/x/{encoded_name}.json");
+        let Ok(Ok(resp)) = tokio::time::timeout(
+            Duration::from_secs(PERSON_PHOTO_IMDB_TIMEOUT_SECS),
+            self.client.get(&url).send(),
+        )
+        .await
+        else {
+            return None;
+        };
+        if !resp.status().is_success() {
+            return None;
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            return None;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return None;
+        };
+        extract_imdb_person_photo_url(&val, name)
+    }
+
+    async fn fetch_wikipedia_summary_thumbnail(&self, title_slug: &str) -> (Option<String>, bool) {
         let encoded_slug: String =
-            url::form_urlencoded::byte_serialize(wiki_slug.as_bytes()).collect();
+            url::form_urlencoded::byte_serialize(title_slug.as_bytes()).collect();
         // Restablecer los guiones bajos intactos para la API REST de Wikipedia
         let encoded_slug = encoded_slug.replace("%5F", "_");
         let url = format!("https://en.wikipedia.org/api/rest_v1/page/summary/{encoded_slug}");
 
-        let photo = match tokio::time::timeout(
+        let Ok(Ok(resp)) = tokio::time::timeout(
             Duration::from_secs(PHOTO_FALLBACK_TIMEOUT_SECS),
             self.client.get(&url).send(),
         )
         .await
-        {
-            Ok(Ok(resp)) if resp.status().is_success() => {
-                if let Ok(bytes) = resp.bytes().await {
-                    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                        val["thumbnail"]["source"].as_str().map(String::from)
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-            _ => None,
+        else {
+            return (None, false);
         };
-
-        {
-            let mut cache = self.person_photo_cache.write().await;
-            bounded_cache_insert(&mut cache, name.to_string(), photo.clone());
+        if !resp.status().is_success() {
+            return (None, false);
         }
-        photo
+        let Ok(bytes) = resp.bytes().await else {
+            return (None, false);
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return (None, false);
+        };
+        let is_disambig = val["type"].as_str() == Some("disambiguation");
+        let thumb = val["thumbnail"]["source"].as_str().map(String::from);
+        (thumb, is_disambig)
+    }
+
+    async fn scrape_person_photo_wikipedia(&self, name: &str) -> Option<String> {
+        let wiki_slug = name.trim().replace(' ', "_");
+        let (thumb, is_disambig) = self.fetch_wikipedia_summary_thumbnail(&wiki_slug).await;
+        if thumb.is_some() && !is_disambig {
+            return thumb;
+        }
+
+        // Si cayó en desambiguación o no devolvió foto, buscar el artículo correcto en MediaWiki.
+        let query = format!("{} (actor OR actress OR director OR writer)", name.trim());
+        let encoded_q: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+        let search_url = format!(
+            "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={encoded_q}&srlimit=2&format=json"
+        );
+        let Ok(Ok(resp)) = tokio::time::timeout(
+            Duration::from_secs(WIKIPEDIA_SEARCH_TIMEOUT_SECS),
+            self.client.get(&search_url).send(),
+        )
+        .await
+        else {
+            return None;
+        };
+        if !resp.status().is_success() {
+            return None;
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            return None;
+        };
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return None;
+        };
+        let first_title = val["query"]["search"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|item| item["title"].as_str())
+            .map(|t| t.trim().replace(' ', "_"))?;
+        if first_title.eq_ignore_ascii_case(&wiki_slug) {
+            return None;
+        }
+        let (resolved_thumb, _) = self.fetch_wikipedia_summary_thumbnail(&first_title).await;
+        resolved_thumb
     }
 
     /// Consulta la API GraphQL pública de AniList para obtener el título Romaji y los sinónimos en español
@@ -2525,6 +3209,140 @@ mod tests {
                 "Los diarios de la boticaria".to_string(),
                 "Kusuriya no Hitorigoto".to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn parse_cinemeta_movie_details_populates_missing_fields() {
+        let payload = serde_json::json!({
+            "meta": {
+                "imdb_id": "tt0077533",
+                "moviedb_id": 12237,
+                "name": "Faces of Death",
+                "description": "A collection of death scenes.",
+                "director": ["John Alan Schwartz"],
+                "writer": ["John Alan Schwartz", "Alan Black"],
+                "cast": ["Michael Carr", "Samuel Berkowitz", "Mary Ellen Brighton"],
+                "genres": ["Documentary", "Horror"],
+                "imdbRating": "4.2",
+                "runtime": "109 min",
+                "released": "1978-11-10T00:00:00.000Z",
+                "country": "United States",
+                "poster": "https://images.metahub.space/poster/small/tt0077533/img",
+                "background": "https://images.metahub.space/background/medium/tt0077533/img",
+                "trailers": [{ "source": "TXH7T74xdIQ", "type": "Trailer" }]
+            }
+        });
+
+        let mut details = MediaExtendedDetails::default();
+        let overview = parse_cinemeta_movie_details(&payload, &mut details);
+
+        assert_eq!(overview.as_deref(), Some("A collection of death scenes."));
+        assert_eq!(details.imdb_id.as_deref(), Some("tt0077533"));
+        assert_eq!(details.tmdb_id, Some(12237));
+        assert_eq!(details.runtime_mins, Some(109));
+        assert_eq!(details.ratings.imdb, Some(4.2));
+        assert_eq!(details.genres, vec!["Documental", "Terror"]);
+        assert_eq!(details.release_date.as_deref(), Some("1978-11-10"));
+        assert_eq!(details.trailer_youtube_id.as_deref(), Some("TXH7T74xdIQ"));
+        assert_eq!(details.directors.len(), 3);
+        assert_eq!(details.directors[0].department, "directing");
+        assert_eq!(details.directors[0].name, "John Alan Schwartz");
+        assert_eq!(details.directors[1].department, "writing");
+        assert_eq!(details.cast.len(), 3);
+        assert_eq!(details.cast[0].name, "Michael Carr");
+        assert!(has_extended_details_metadata(&details));
+    }
+
+    #[test]
+    fn has_extended_details_metadata_rejects_empty_shell() {
+        let shell = MediaExtendedDetails {
+            tmdb_id: Some(12237),
+            imdb_id: Some("tt0077533".to_string()),
+            ..Default::default()
+        };
+        assert!(!has_extended_details_metadata(&shell));
+    }
+
+    #[test]
+    fn extract_imdb_person_photo_url_filters_only_nm_people() {
+        let payload = serde_json::json!({
+            "d": [
+                {
+                    "id": "tt13536078",
+                    "l": "Doug Bradley",
+                    "i": { "imageUrl": "https://example.com/movie-poster.jpg" }
+                },
+                {
+                    "id": "nm0103208",
+                    "l": "Doug Bradley",
+                    "i": { "imageUrl": "https://m.media-amazon.com/images/doug.jpg" }
+                }
+            ]
+        });
+
+        let url = extract_imdb_person_photo_url(&payload, "Doug Bradley");
+        assert_eq!(
+            url.as_deref(),
+            Some("https://m.media-amazon.com/images/doug.jpg")
+        );
+    }
+
+    #[test]
+    fn parse_tmdb_movie_details_populates_full_movie_sheet() {
+        let payload = serde_json::json!({
+            "id": 11569,
+            "imdb_id": "tt0104409",
+            "title": "Hellraiser III: Infierno en la Tierra",
+            "overview": "El propietario de un club nocturno...",
+            "runtime": 93,
+            "release_date": "1992-09-11",
+            "original_language": "en",
+            "vote_average": 5.9,
+            "poster_path": "/poster.jpg",
+            "backdrop_path": "/backdrop.jpg",
+            "genres": [{ "name": "Horror" }],
+            "production_companies": [{ "name": "Dimension Films" }],
+            "release_dates": {
+                "results": [
+                    {
+                        "iso_3166_1": "ES",
+                        "release_dates": [{ "certification": "18" }]
+                    }
+                ]
+            },
+            "videos": {
+                "results": [{ "site": "YouTube", "type": "Trailer", "key": "abc123" }]
+            },
+            "credits": {
+                "crew": [
+                    { "job": "Director", "name": "Anthony Hickox", "profile_path": "/dir.jpg" },
+                    { "job": "Original Music Composer", "name": "Randy Miller", "profile_path": "/mus.jpg" }
+                ],
+                "cast": [
+                    { "name": "Doug Bradley", "character": "Pinhead", "profile_path": "/pinhead.jpg" }
+                ]
+            }
+        });
+
+        let mut details = MediaExtendedDetails::default();
+        parse_tmdb_movie_details(&payload, &mut details);
+
+        assert_eq!(details.tmdb_id, Some(11569));
+        assert_eq!(details.runtime_mins, Some(93));
+        assert_eq!(details.studio_or_network.as_deref(), Some("Dimension Films"));
+        assert_eq!(details.certification.as_deref(), Some("18"));
+        assert_eq!(details.ratings.tmdb, Some(5.9));
+        assert_eq!(details.genres, vec!["Terror"]);
+        assert_eq!(details.directors.len(), 2);
+        assert_eq!(
+            details.directors[0].photo_url.as_deref(),
+            Some("https://image.tmdb.org/t/p/w185/dir.jpg")
+        );
+        assert_eq!(details.cast[0].role, "Pinhead");
+        assert_eq!(
+            details.cast[0].photo_url.as_deref(),
+            Some("https://image.tmdb.org/t/p/w185/pinhead.jpg")
         );
     }
 }

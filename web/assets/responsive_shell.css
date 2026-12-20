@@ -45,11 +45,11 @@ html, body {
   display: flex;
   flex-direction: column;
   background:
-    radial-gradient(130% 130px at 50% 0%, color-mix(in srgb, var(--sidebar-accent) 15%, transparent) 0%, transparent 74%),
-    linear-gradient(180deg, #0d111c 0%, #090c14 54%, #06080d 100%);
+    radial-gradient(130% 130px at 50% 0%, color-mix(in srgb, var(--sidebar-accent) 16%, transparent) 0%, transparent 74%),
+    linear-gradient(180deg, var(--bg-surface-1) 0%, var(--bg-base) 58%, color-mix(in srgb, var(--bg-base) 92%, #000000) 100%);
   backdrop-filter: blur(22px) saturate(140%);
   -webkit-backdrop-filter: blur(22px) saturate(140%);
-  border-right: 1px solid rgba(255, 255, 255, 0.075);
+  border-right: 1px solid var(--border);
   box-shadow:
     inset -1px 0 0 color-mix(in srgb, var(--sidebar-accent) 14%, transparent),
     6px 0 24px rgba(0, 0, 0, 0.34);
@@ -102,7 +102,7 @@ html, body {
 .app-sidebar .brand-stage-plate {
   width: 54px;
   height: 44px;
-  background: radial-gradient(circle at 50% 52%, color-mix(in srgb, var(--sidebar-accent) 36%, transparent) 0%, rgba(56, 189, 248, 0.14) 50%, transparent 76%);
+  background: radial-gradient(circle at 50% 52%, color-mix(in srgb, var(--sidebar-accent) 32%, transparent) 0%, color-mix(in srgb, var(--accent, var(--primary)) 12%, transparent) 50%, transparent 76%);
 }
 
 .app-sidebar .brand-mark-img {
@@ -231,7 +231,7 @@ html:not([data-usage-mode="direct"]) .direct-mode-only {
 
 /* Navegación principal: cápsulas cinematográficas con acento por sección */
 .sidebar-nav-btn {
-  --nav-accent: var(--item-accent, var(--primary));
+  --nav-accent: var(--primary);
   position: relative;
   display: flex;
   align-items: center;
@@ -242,7 +242,7 @@ html:not([data-usage-mode="direct"]) .direct-mode-only {
   border-radius: 11px;
   border: 1px solid transparent;
   background: transparent;
-  color: rgba(148, 163, 184, 0.88);
+  color: var(--text-muted);
   font-family: var(--font-sans);
   font-size: 0.86rem;
   font-weight: 600;
@@ -806,8 +806,8 @@ body.sidebar-collapsed:not(.sidebar-expanded-overlay) .app-sidebar .sidebar-nav-
   font-weight: 800;
   border-radius: 999px;
   background: var(--nav-accent);
-  color: #041315;
-  border: 2px solid #080b12;
+  color: var(--primary-fg, #0b0d12);
+  border: 2px solid var(--bg-base);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3141,7 +3141,7 @@ body.sidebar-collapsed:not(.sidebar-expanded-overlay) .telemetry-sheet {
     border-radius: 999px;
     background: var(--nav-accent);
     color: #041315;
-    border: 2px solid #080b12;
+    border: 2px solid var(--bg-base);
     display: inline-flex;
     align-items: center;
     justify-content: center;

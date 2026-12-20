@@ -609,6 +609,52 @@ pub fn init_schema(conn: &Connection) -> Result<(), CoreError> {
             PRIMARY KEY (source_kind, item_id)
         );
 
+        CREATE TABLE IF NOT EXISTS autograb_diagnostics (
+            target_id TEXT PRIMARY KEY,
+            last_search_ms INTEGER NOT NULL DEFAULT 0,
+            consecutive_empty_searches INTEGER NOT NULL DEFAULT 0,
+            next_eligible_search_ms INTEGER NOT NULL DEFAULT 0,
+            total_candidates INTEGER NOT NULL DEFAULT 0,
+            valid_candidates INTEGER NOT NULL DEFAULT 0,
+            last_status TEXT NOT NULL DEFAULT '',
+            summary_message TEXT NOT NULL DEFAULT '',
+            top_rejection_reasons_json TEXT NOT NULL DEFAULT '[]',
+            grabbed_title TEXT,
+            grabbed_quality TEXT,
+            grabbed_language TEXT,
+            grabbed_score INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS autograb_blacklist (
+            target_id TEXT NOT NULL,
+            hash TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            timestamp_ms INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (target_id, hash)
+        );
+        CREATE INDEX IF NOT EXISTS idx_autograb_blacklist_target
+            ON autograb_blacklist(target_id);
+
+        CREATE TABLE IF NOT EXISTS autograb_active_grabs (
+            download_id TEXT PRIMARY KEY,
+            target_id TEXT NOT NULL,
+            media_id TEXT NOT NULL,
+            is_episode INTEGER NOT NULL DEFAULT 0,
+            hash TEXT NOT NULL DEFAULT '',
+            release_title TEXT NOT NULL DEFAULT '',
+            protocol TEXT NOT NULL DEFAULT '',
+            quality TEXT NOT NULL DEFAULT '',
+            language TEXT NOT NULL DEFAULT '',
+            score INTEGER NOT NULL DEFAULT 0,
+            started_at_ms INTEGER NOT NULL DEFAULT 0,
+            last_progress_bytes INTEGER NOT NULL DEFAULT 0,
+            last_progress_at_ms INTEGER NOT NULL DEFAULT 0,
+            is_upgrade INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_autograb_active_grabs_target
+            ON autograb_active_grabs(target_id);
+
         DROP TABLE IF EXISTS dht_torrent_catalog;
         DROP TABLE IF EXISTS dht_torrent_files;
         DROP TABLE IF EXISTS hybrid_bridges;

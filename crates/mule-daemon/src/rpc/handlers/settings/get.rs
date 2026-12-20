@@ -229,6 +229,16 @@ pub async fn handle_settings_get(state: &AppState) -> Result<Value, JsonRpcError
                 "hasOpensubtitlesApiKey".to_string(),
                 json!(!os_key.is_empty()),
             );
+            let tmdb_key = get_str("tmdb_api_key").unwrap_or_default();
+            obj.insert(
+                "tmdbApiKey".to_string(),
+                json!(if tmdb_key.is_empty() {
+                    ""
+                } else {
+                    MASKED_SECRET_SENTINEL
+                }),
+            );
+            obj.insert("hasTmdbApiKey".to_string(), json!(!tmdb_key.is_empty()));
             obj.insert(
                 "playerAccelMode".to_string(),
                 json!(get_str("player_accel_mode").unwrap_or("auto")),

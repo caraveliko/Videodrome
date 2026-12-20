@@ -34,7 +34,7 @@ use mule_protocol::framing::PacketCodec;
 
 use super::share_browser;
 
-use super::types::{InboundListenerService, MAX_READ_BUFFER_SIZE};
+use super::types::{InboundListenerService, INITIAL_READ_BUFFER_SIZE, MAX_READ_BUFFER_SIZE};
 use crate::services::obfuscation_stream::ObfuscatedStream;
 use crate::services::peer_session::source_exchange as sx;
 use crate::services::upload_queue::UploadSlotState;
@@ -74,7 +74,7 @@ fn emule_info_ext_req_version(info: &mule_protocol::ed2k::Ed2kEmuleInfo) -> Opti
 }
 
 impl InboundListenerService {
-    /// Dispatches post-handshake incoming peer requests.
+    /// Despacha las peticiones entrantes de pares posteriores al saludo.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn dispatch_requests(
         &self,
@@ -92,7 +92,7 @@ impl InboundListenerService {
         peer_sec_ident: u8,
         peer_pc26_caps: Option<mule_protocol::ed2k::pc26::Pc26PeerCaps>,
     ) {
-        let mut read_buf = BytesMut::with_capacity(65536);
+        let mut read_buf = BytesMut::with_capacity(INITIAL_READ_BUFFER_SIZE);
         let mut raw_buf = [0u8; 8192];
         let codec = PacketCodec::new();
         let decoder = Ed2kDecoder::default();
@@ -1308,8 +1308,8 @@ impl InboundListenerService {
                                             sf.file_size.div_ceil(9728000).max(1) as u16
                                         };
                                         let avail: Vec<u16> = if sf.is_partial {
-                                            // eMule CPartFile: advertise only
-                                            // fully-received parts (PARTSTATUS).
+                                            // eMule CPartFile: anuncia solo
+                                            // las partes recibidas por completo (PARTSTATUS).
                                             sf.completed_parts.clone()
                                         } else {
                                             (0..part_count).collect()
@@ -1787,9 +1787,9 @@ impl InboundListenerService {
                                                  .await;
                                              for target_range in &req_ranges {
                                                  let (start, end) = *target_range;
-                                                 // Partial share (in-progress download): only
-                                                 // ranges fully inside a completed eD2K part may
-                                                 // be served — anything else must be refused.
+                                                 // Recurso compartido parcial (descarga en curso): solo
+                                                 // pueden servirse rangos completamente dentro de una parte eD2K
+                                                 // completada; cualquier otro debe rechazarse.
                                                  if shared_file.is_partial {
                                                      let part_size =
                                                          mule_protocol::ed2k::ED2K_PART_SIZE as u64;

@@ -204,7 +204,7 @@ impl UploadManager {
     /// `FindBestClientInQueue`). Pasar `Some(set)` activa la purga de las
     /// entradas de la cola cuyo archivo ya no esté compartido.
     pub fn set_shared_hashes(&self, hashes: std::collections::HashSet<String>) {
-        *self.shared_hashes.write().unwrap() = Some(hashes);
+        *self.shared_hashes.write().unwrap_or_else(|e| e.into_inner()) = Some(hashes);
     }
 
     /// `true` cuando el hash no está en la instantánea de compartidos —
@@ -213,7 +213,7 @@ impl UploadManager {
     fn hash_still_shared(&self, file_hash: &str) -> bool {
         self.shared_hashes
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .as_ref()
             .is_none_or(|set| set.contains(file_hash))
     }
@@ -221,12 +221,15 @@ impl UploadManager {
     /// Carga los totales subidos por archivo persistidos en SQLite
     /// (`share_upload_stats`) — llamado una vez al arrancar.
     pub fn set_file_upload_totals(&self, totals: std::collections::HashMap<String, u64>) {
-        *self.file_upload_totals.write().unwrap() = totals;
+        *self.file_upload_totals.write().unwrap_or_else(|e| e.into_inner()) = totals;
     }
 
     /// Copia de los totales subidos por archivo (hash en minúsculas).
     pub fn per_file_uploaded_bytes(&self) -> std::collections::HashMap<String, u64> {
-        self.file_upload_totals.read().unwrap().clone()
+        self.file_upload_totals
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Velocidad efectiva actual acumulada por archivo (suma de ranuras activas
@@ -269,7 +272,8 @@ impl UploadManager {
     /// por `AppState` mediante una clausura que lee
     /// `upload_bucket.rate_per_sec()`.
     pub fn set_upload_speed_probe(&self, probe: impl Fn() -> u64 + Send + Sync + 'static) {
-        *self.upload_speed_probe.write().unwrap() = Some(std::sync::Arc::new(probe));
+        *self.upload_speed_probe.write().unwrap_or_else(|e| e.into_inner()) =
+            Some(std::sync::Arc::new(probe));
     }
 
     /// Velocidad de subida configurada/efectiva en bytes/s (0 = ilimitado o sonda
@@ -277,7 +281,7 @@ impl UploadManager {
     fn max_upload_speed_bps(&self) -> u64 {
         self.upload_speed_probe
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .as_ref()
             .map(|p| p())
             .unwrap_or(0)
@@ -291,12 +295,12 @@ impl UploadManager {
 
     /// Instala el conjunto de claves de clientes amigos (entradas `uh:<userhash>`).
     pub fn set_friends(&self, friends: std::collections::HashSet<String>) {
-        *self.friends.write().unwrap() = friends;
+        *self.friends.write().unwrap_or_else(|e| e.into_inner()) = friends;
     }
 
     /// Añade o elimina una clave de cliente amigo en tiempo de ejecución (mediante RPC).
     pub fn set_friend(&self, client_key: &str, is_friend: bool) {
-        let mut f = self.friends.write().unwrap();
+        let mut f = self.friends.write().unwrap_or_else(|e| e.into_inner());
         if is_friend {
             f.insert(client_key.to_string());
         } else {
@@ -306,7 +310,10 @@ impl UploadManager {
 
     /// Devuelve verdadero si `client_key` corresponde a un amigo configurado.
     fn is_friend(&self, client_key: &str) -> bool {
-        self.friends.read().unwrap().contains(client_key)
+        self.friends
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(client_key)
     }
 
     /// IPs recién caídas bajo `BAD_CLIENT_BAN` — el despachador las
@@ -318,8 +325,8 @@ impl UploadManager {
 
     /// Instala el canal de difusión utilizado para emitir `upload.uploadsUpdated`.
     pub fn set_event_channel(&self, tx: broadcast::Sender<String>, seq: Arc<AtomicU64>) {
-        *self.event_tx.write().unwrap() = Some(tx);
-        *self.sequence.write().unwrap() = Some(seq);
+        *self.event_tx.write().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+        *self.sequence.write().unwrap_or_else(|e| e.into_inner()) = Some(seq);
     }
 
     /// Emite la instantánea completa de subidas (ranuras activas + cola + tasa
@@ -328,8 +335,16 @@ impl UploadManager {
     /// refresca las velocidades medidas entre envíos de bloques.
     pub async fn emit_uploads_updated(&self) {
         let (tx, seq) = {
-            let tx = self.event_tx.read().unwrap().clone();
-            let seq = self.sequence.read().unwrap().clone();
+            let tx = self
+                .event_tx
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let seq = self
+                .sequence
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             (tx, seq)
         };
         let (Some(tx), Some(seq)) = (tx, seq) else {
@@ -370,13 +385,13 @@ impl UploadManager {
     /// Instala la bandera de aceptación de nuevos clientes de USS
     /// (semántica `LastCommonRouteFinder::AcceptNewClient`).
     pub fn set_uss_gate(&self, flag: Arc<AtomicBool>) {
-        *self.uss_gate.write().unwrap() = flag;
+        *self.uss_gate.write().unwrap_or_else(|e| e.into_inner()) = flag;
     }
 
     /// Instala la compuerta de cuota diaria (`dailyUploadQuotaGb`) — `false`
     /// bloquea cualquier nueva petición de ranura.
     pub fn set_quota_gate(&self, flag: Arc<AtomicBool>) {
-        *self.quota_gate.write().unwrap() = flag;
+        *self.quota_gate.write().unwrap_or_else(|e| e.into_inner()) = flag;
     }
 
     /// Bytes subidos acumulados desde el inicio del daemon.
@@ -451,7 +466,12 @@ impl UploadManager {
 
         // Cuota diaria alcanzada (`dailyUploadQuotaGb`): no se acepta
         // ninguna nueva petición hasta el restablecimiento del contador.
-        if !self.quota_gate.read().unwrap().load(Ordering::SeqCst) {
+        if !self
+            .quota_gate
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .load(Ordering::SeqCst)
+        {
             return Err("Daily upload quota reached".to_string());
         }
 

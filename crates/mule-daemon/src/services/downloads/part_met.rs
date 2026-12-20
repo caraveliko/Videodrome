@@ -253,7 +253,7 @@ pub fn import_part_met(
         // Huérfano ya dentro de nuestro propio directorio temporal: adoptar en el lugar mediante renombrado
         // (traslado atómico), recurriendo a copia+borrado en sistemas de archivos exóticos.
         if std::fs::rename(&actual_part_path, &internal_temp_path).is_err() {
-            std::fs::copy(&actual_part_path, &internal_temp_path)
+            mule_core::storage::finalizer::copy_chunked(&actual_part_path, &internal_temp_path)
                 .and_then(|_| std::fs::remove_file(&actual_part_path))
                 .map_err(|e| {
                     DaemonError::Business(format!(
@@ -262,9 +262,10 @@ pub fn import_part_met(
                 })?;
         }
     } else {
-        std::fs::copy(&actual_part_path, &internal_temp_path).map_err(|e| {
-            DaemonError::Business(format!("Failed to stage .part file into sandbox: {e}"))
-        })?;
+        mule_core::storage::finalizer::copy_chunked(&actual_part_path, &internal_temp_path)
+            .map_err(|e| {
+                DaemonError::Business(format!("Failed to stage .part file into sandbox: {e}"))
+            })?;
     }
 
     let mut part_file =

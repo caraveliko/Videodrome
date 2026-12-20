@@ -30,7 +30,7 @@ use super::source_exchange::{
 };
 use super::types::{
     PeerConnectionStatus, PeerError, PeerTimeouts, SwarmInnerState, DOWNLOAD_EVENT_INTERVAL,
-    MAX_PEER_READ_BUFFER_SIZE,
+    INITIAL_PEER_READ_BUFFER_SIZE, MAX_PEER_READ_BUFFER_SIZE,
 };
 use super::PeerSessionManager;
 use crate::services::downloads::DownloadService;
@@ -610,7 +610,7 @@ pub(crate) async fn run_transfer_loop(
     let encoder = Ed2kEncoder::default();
     let decoder = Ed2kDecoder::default().with_extended_requests_version(peer_ext_req);
     let codec = PacketCodec::new();
-    let mut read_buf = BytesMut::with_capacity(65536);
+    let mut read_buf = BytesMut::with_capacity(INITIAL_PEER_READ_BUFFER_SIZE);
     let mut raw_buf = [0u8; 8192];
     // Estado del par capturado antes de que `file_status` sea consumido por el
     // secuenciador: estado de partes del solicitante (`reqstatus` de eMule para

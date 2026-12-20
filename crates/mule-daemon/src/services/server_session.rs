@@ -184,9 +184,13 @@ impl ServerSessionManager {
         let packet = request.encode(&limits).map_err(|e| {
             DaemonError::Business(format!("Failed to encode get sources request: {e}"))
         })?;
+        let large_file = request.file_size > u32::MAX as u64;
         info!(
-            "Sending eD2K OP_GETSOURCES (obfuscation={}) to server for file hash: {}",
+            "Sending eD2K OP_GETSOURCES (opcode=0x{:02X}, obfuscation={}, size={}, large_file={}) to server for file hash: {}",
+            packet.opcode,
             request.obfuscation,
+            request.file_size,
+            large_file,
             hex::encode(request.file_hash)
         );
         tx.send(packet).await.map_err(|_| {

@@ -395,9 +395,9 @@ impl Ed2kSession {
             Ed2kMessage::SendingPartI64(part) => Ok(Some(Ed2kMessage::SendingPartI64(part))),
             Ed2kMessage::CompressedPartI64(part) => Ok(Some(Ed2kMessage::CompressedPartI64(part))),
             Ed2kMessage::CompressedPart(part) => Ok(Some(Ed2kMessage::CompressedPart(part))),
-            // eMule 0.72a extended messages (hashset2, multipacket, queue, chat,
-            // CAPTCHA…): decoded but not yet wired into the session state
-            // machine — counted as unhandled like `Raw` packets.
+            // Mensajes extendidos de eMule 0.72a (hashset2, multipacket, cola, chat,
+            // CAPTCHA…): se decodifican pero aún no están conectados a la máquina de
+            // estados de la sesión — se cuentan como no gestionados, igual que los paquetes `Raw`.
             msg @ (Ed2kMessage::Message(_)
             | Ed2kMessage::QueueRank(_)
             | Ed2kMessage::QueueRanking(_)

@@ -3,6 +3,33 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/), y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.6.0] - 2026-12-20
+
+- **Fichas de películas resilientes con respaldo múltiple y retratos (`mule-daemon`, `web`)**:
+  - Tiempo de espera acotado (`RADARR_MOVIE_DETAILS_TIMEOUT_SECS = 3 s`) en `api.radarr.video` y presupuesto RPC ampliado (`MEDIA_DETAILS_RPC_TIMEOUT_SECS = 10 s`) con respaldo automático mediante **Cinemeta** (`https://v3-cinemeta.strem.io/meta/movie/{imdb_id}.json`).
+  - Validación `has_extended_details_metadata` para impedir que respuestas vacías por errores o *timeouts* envenenen `details_cache`.
+  - Resolución de retratos de equipo y reparto priorizando **IMDb Suggestions** (`id` con prefijo `nm`) y usando **Wikipedia** mejorado (resolución de desambiguaciones mediante MediaWiki Search) como respaldo, sin cachear fallos temporales.
+  - Nuevo ajuste opcional `tmdbApiKey` (`tmdb_api_key` en SQLite, enmascarado con `MASKED_SECRET_SENTINEL` en `settings.get`) y campo en Ajustes de Filmoteca para cargar la ficha completa desde TMDB v3 en una sola petición.
+- **Persistencia relacional del Auto-Grabber y optimización de búsquedas (`mule-core`, `mule-daemon`)**:
+  - Nuevas tablas SQLite `autograb_diagnostics`, `autograb_blacklist` y `autograb_active_grabs` con módulo dedicado `crates/mule-core/src/persistence/sqlite/autograb.rs` y purga de huérfanos (`prune_orphans`).
+  - Búsqueda de películas en dos fases (rápida y respaldo) con parada temprana (`STRONG_MOVIE_HIT_SCORE = 80`) y deduplicación de consultas normalizadas.
+  - Búsqueda de series optimizada evitando precargar pool base con 1–2 episodios pendientes y filtrando alias ruidosos (`is_useful_series_alias`).
+  - Nuevo `run_auto_grab_round_with_options` para controlar explícitamente las búsquedas de mejora (*upgrades*) en películas ya completadas y ajustes adicionales en `scorer`.
+- **Reproductor Web, transcodificación fluida y streaming (`mule-daemon`, `web`)**:
+  - Caché en memoria de preferencias del reproductor (15 s), rutas resueltas (30 s) y resultados de `ffprobe` para evitar bloqueos del mutex en peticiones `Range`.
+  - Respuestas `Range` con bloques de 512 KiB, `ETag` débil, soporte `If-Range`/`If-None-Match` y `Cache-Control: private, max-age=3600`.
+  - Transcodificación optimizada para tiempo real (`libx264` `ultrafast`, `CRF 26`, GOP 48, `probesize` 1 M, búfer de prelectura de 32 × 256 KiB), caché de aceleradores hardware fallidos por sesión y soporte de consulta HEVC/H.265 del cliente (`?hevc=1`).
+  - En `web/assets/js/player/`: carga diferida de subtítulos embebidos vía `fetch`/`Blob`, *debounce* de saltos rápidos, reintento único ante `MEDIA_ERR_NETWORK` y ajuste de posición vertical de subtítulos persistido en preferencias.
+- **Consistencia visual con el tema activo y mascota en carga (`web`)**:
+  - Eliminación de colores fijos (`--item-accent` en `index.html`, override de `--sidebar-accent` en `11_shell_and_ux.js` y fondos azules hardcodeados en `responsive_shell.css`) para que la barra lateral izquierda se adapte a todos los temas.
+  - Adaptación completa de la barra de desplazamiento global (`base.css`) mediante `color-mix()` y variables de tema en WebKit/Chromium, Firefox y modo `daylight`.
+  - Sustitución de la claqueta del spinner de carga de la ficha multimedia por la mascota oficial (`assets/max-renn-cinema.png`).
+- **Protocolo P2P, mantenimiento de memoria y workspace (`mule-protocol`, `mule-daemon`, `Cargo.toml`)**:
+  - Reintento único de compatibilidad en texto plano en `peer_session::handshake` cuando un par reinicia o cierra el saludo con etiquetas `pc26_*`.
+  - Mejoras y normalización en español de España en los códecs eD2K/Kad (`encode_glob_get_sources2` para archivos > 4 GiB, `OP_SERVER_DESC_RES` y documentación de wire format).
+  - Purga periódica y `shrink_to_fit()` de mapas de seguimiento y enfriamientos caducados en `swarm_coordinator::strategy::maintenance`.
+  - Centralización de dependencias compartidas en `[workspace.dependencies]` (`tower`, `fs4`, `windows`, `tikv-jemallocator`) y descripciones de crates en español de España.
+
 ## [0.5.7] - 2026-12-17
 
 - **Soporte integral de Anime, Auto-Grab y Puntuador (`mule-daemon`)**:

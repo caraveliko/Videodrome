@@ -19,7 +19,8 @@ use mule_protocol::framing::PacketCodec;
 
 use super::events::emit_event;
 use super::types::{
-    PeerConnectionStatus, PeerError, PeerTimeouts, SwarmInnerState, MAX_PEER_READ_BUFFER_SIZE,
+    PeerConnectionStatus, PeerError, PeerTimeouts, SwarmInnerState, INITIAL_PEER_READ_BUFFER_SIZE,
+    MAX_PEER_READ_BUFFER_SIZE,
 };
 use crate::services::downloads::DownloadService;
 use crate::services::hello_caps::{
@@ -140,7 +141,7 @@ pub(crate) async fn perform_peer_handshake(
     let pc26_attempt = (obfuscation_enabled && peer_known_pc26)
         || (obfuscation_required && target_user_hash.is_none());
 
-    let mut stream = if pc26_attempt {
+    let stream = if pc26_attempt {
         match ObfuscatedStream::connect_peer_pc26_outgoing(
             tcp_stream,
             mule_crypto::pc26_handshake::Pc26Suite::HybridMlKem768ChaCha20Poly1305,
@@ -286,7 +287,6 @@ pub(crate) async fn perform_peer_handshake(
     }
 
     // 2. Enviar OP_HELLO
-    let encoder = Ed2kEncoder::default();
     let udp_verified_open = match kad_service {
         Some(kad) => {
             let tracker = kad.udp().firewall_tracker();
@@ -300,48 +300,191 @@ pub(crate) async fn perform_peer_handshake(
         None => None,
     };
     let pc26 = local_pc26_caps(ed25519_pubkey, None, None, obfuscation_enabled);
-    let tags = build_hello_tags(&HelloBuildParams {
-        nickname,
-        tcp_port: client_port,
-        kad_port,
-        sec_ident_cap,
-        tcp_low_id: client_id < 0x0100_0000,
-        udp_verified_open,
-        obfuscation_enabled,
-        obfuscation_required,
-        pc26_caps: Some(&pc26),
-    });
+    let encoder = Ed2kEncoder::default();
 
-    let hello = Ed2kHello {
-        user_hash,
-        client_id,
-        tcp_port: client_port,
-        tags,
-        unknown_tags: vec![],
-        server_ip,
-        server_port,
-    };
+    // Si el par reinicia o cierra la conexión justo tras `OP_HELLO` (por ejemplo,
+    // clientes clásicos eMule 0.70a ante etiquetas `pc26_*` o negociación de ofuscación)
+    // y no exigimos cifrado estricto, realizamos un único reintento de compatibilidad
+    // en texto plano con etiquetas clásicas (sin `pc26_*`).
+    let mut attempt_stream = stream;
+    for attempt in 0..=1u8 {
+        let include_pc26 = attempt == 0;
+        let tags = build_hello_tags(&HelloBuildParams {
+            nickname,
+            tcp_port: client_port,
+            kad_port,
+            sec_ident_cap,
+            tcp_low_id: client_id < 0x0100_0000,
+            udp_verified_open,
+            obfuscation_enabled,
+            obfuscation_required,
+            pc26_caps: include_pc26.then_some(&pc26),
+        });
 
-    let hello_pkt = encoder.encode_hello(&hello).map_err(|e| {
-        PeerError::new(
-            PeerFailureReason::InvalidHandshake,
-            format!("Failed to encode OP_HELLO: {e}"),
+        let hello = Ed2kHello {
+            user_hash,
+            client_id,
+            tcp_port: client_port,
+            tags,
+            unknown_tags: vec![],
+            server_ip,
+            server_port,
+        };
+
+        let hello_pkt = encoder.encode_hello(&hello).map_err(|e| {
+            PeerError::new(
+                PeerFailureReason::InvalidHandshake,
+                format!("Failed to encode OP_HELLO: {e}"),
+            )
+        })?;
+
+        let mut out_wire = Vec::with_capacity(6 + hello_pkt.payload.len());
+        out_wire.push(hello_pkt.protocol);
+        out_wire.extend_from_slice(&(hello_pkt.frame_len() as u32).to_le_bytes());
+        out_wire.push(hello_pkt.opcode);
+        out_wire.extend_from_slice(&hello_pkt.payload);
+
+        tracing::trace!(
+            "Peer {peer}: sending OP_HELLO (attempt={attempt}, obfuscated={}, pc26_tags={include_pc26}, client_id={client_id}, port={client_port}, server={server_ip}:{server_port}, len={}): {:02X?}",
+            attempt_stream.is_obfuscated(),
+            out_wire.len(),
+            &out_wire[..],
+            peer = log_peer_addr(target_addr)
+        );
+
+        let attempt_res = exchange_hello_and_wait(
+            &mut attempt_stream,
+            &encoder,
+            &out_wire,
+            target_addr,
+            connected_ms,
+            file_hash_str,
+            address_str,
+            timeouts,
+            cancel_token,
+            kad_service,
+            downloads,
+            kad_port,
+            sec_ident_cap,
+            initial_rtt_ms,
         )
-    })?;
+        .await;
 
-    let mut out_wire = Vec::with_capacity(6 + hello_pkt.payload.len());
-    out_wire.push(hello_pkt.protocol);
-    out_wire.extend_from_slice(&(hello_pkt.frame_len() as u32).to_le_bytes());
-    out_wire.push(hello_pkt.opcode);
-    out_wire.extend_from_slice(&hello_pkt.payload);
+        match attempt_res {
+            Ok(mut result) => {
+                // Preservar el flujo negociado para la fase de transferencia
+                return Ok(HandshakeResult {
+                    stream: attempt_stream,
+                    peer_supports_sx: result.peer_supports_sx,
+                    peer_supports_sx2: result.peer_supports_sx2,
+                    peer_sx1_version: result.peer_sx1_version,
+                    peer_supports_aich: result.peer_supports_aich,
+                    peer_sec_ident: result.peer_sec_ident,
+                    peer_udp_port: result.peer_udp_port,
+                    peer_udp_version: result.peer_udp_version,
+                    peer_ext_req: result.peer_ext_req,
+                    peer_kad_version: result.peer_kad_version,
+                    peer_multipacket: result.peer_multipacket,
+                    peer_file_identifiers: result.peer_file_identifiers,
+                    peer_pc26_caps: result.peer_pc26_caps.take(),
+                    initial_rtt_ms: result.initial_rtt_ms,
+                    connected_ms: result.connected_ms,
+                });
+            }
+            Err(err) if attempt == 0 && !obfuscation_required && is_reset_during_hello(&err) => {
+                tracing::warn!(
+                    "Peer {peer} reset connection during handshake ({}); retrying once in classic plaintext compatibility mode (no pc26 tags)",
+                    err.message,
+                    peer = log_peer_addr(connected_addr)
+                );
+                let retry_tcp = tokio::select! {
+                    _ = cancel_token.cancelled() => {
+                        return Err(PeerError::new(
+                            PeerFailureReason::KillSwitchAborted,
+                            "Compatibility handshake retry aborted by kill switch",
+                        ));
+                    }
+                    conn = tokio::time::timeout(
+                        timeouts.connect_timeout,
+                        TcpStream::connect(connected_addr),
+                    ) => match conn {
+                        Ok(Ok(s)) => s,
+                        Ok(Err(_)) | Err(_) => return Err(err),
+                    },
+                };
+                let _ = retry_tcp.set_nodelay(true);
+                attempt_stream = ObfuscatedStream::plaintext(retry_tcp);
+                let retry_snapshot = {
+                    let mut g = inner.lock().await;
+                    if let Some(session) = g.sessions.get_mut(address_str) {
+                        session.snapshot.obfuscated = false;
+                        Some(session.snapshot.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(snap) = retry_snapshot {
+                    emit_event(event_tx, sequence, &snap);
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
 
-    tracing::trace!(
-        "Peer {peer}: sending OP_HELLO (client_id={client_id}, port={client_port}, server={server_ip}:{server_port}, len={}): {:02X?}",
-        out_wire.len(),
-        &out_wire[..]
-    , peer = log_peer_addr(target_addr));
+    Err(PeerError::new(
+        PeerFailureReason::ConnectRefused,
+        "Handshake failed after compatibility retry",
+    ))
+}
 
-    if let Err(e) = stream.write_all(&out_wire).await {
+/// Determina si un error de saludo corresponde a un reinicio o cierre inmediato del par
+/// elegible para el reintento único de compatibilidad en texto plano sin etiquetas `pc26_*`.
+fn is_reset_during_hello(err: &PeerError) -> bool {
+    if err.reason != PeerFailureReason::ConnectRefused {
+        return false;
+    }
+    let msg = err.message.to_ascii_lowercase();
+    msg.contains("connection reset")
+        || msg.contains("broken pipe")
+        || msg.contains("peer closed connection during handshake")
+}
+
+/// Metadatos extraídos de `OP_HELLO_ANSWER` / `OP_EMULEINFO` antes de devolver el flujo al llamador.
+struct HelloOutcome {
+    peer_supports_sx: bool,
+    peer_supports_sx2: bool,
+    peer_sx1_version: u8,
+    peer_supports_aich: bool,
+    peer_sec_ident: u8,
+    peer_udp_port: Option<u16>,
+    peer_udp_version: u8,
+    peer_ext_req: u8,
+    peer_kad_version: u8,
+    peer_multipacket: super::source_exchange::MultiPacketLevel,
+    peer_file_identifiers: bool,
+    peer_pc26_caps: Option<mule_protocol::ed2k::pc26::Pc26PeerCaps>,
+    initial_rtt_ms: Option<u32>,
+    connected_ms: i64,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn exchange_hello_and_wait(
+    stream: &mut ObfuscatedStream<TcpStream>,
+    encoder: &Ed2kEncoder,
+    out_wire: &[u8],
+    target_addr: SocketAddr,
+    connected_ms: i64,
+    file_hash_str: &str,
+    address_str: &str,
+    timeouts: &PeerTimeouts,
+    cancel_token: &mule_network_policy::CancellationToken,
+    kad_service: &Option<Arc<crate::services::KadService>>,
+    downloads: &Arc<Mutex<DownloadService>>,
+    kad_port: u16,
+    sec_ident_cap: u8,
+    initial_rtt_ms: Option<u32>,
+) -> Result<HelloOutcome, PeerError> {
+    if let Err(e) = stream.write_all(out_wire).await {
         return Err(PeerError::new(
             PeerFailureReason::ConnectRefused,
             format!("Failed to send OP_HELLO: {e}"),
@@ -378,7 +521,7 @@ pub(crate) async fn perform_peer_handshake(
     // 3. Recibir OP_HELLO_ANSWER con tiempo de espera de apretón de manos
     let decoder = Ed2kDecoder::default();
     let codec = PacketCodec::new();
-    let mut read_buf = BytesMut::with_capacity(65536);
+    let mut read_buf = BytesMut::with_capacity(INITIAL_PEER_READ_BUFFER_SIZE);
     let mut raw_buf = [0u8; 8192];
     let mut received_hello_answer = false;
     let mut peer_supports_sx = false;
@@ -686,8 +829,7 @@ pub(crate) async fn perform_peer_handshake(
     // Preservar paquetes posteriores recibidos en el mismo segmento TCP que OP_HELLO_ANSWER
     stream.put_back_unread(&read_buf);
 
-    Ok(HandshakeResult {
-        stream,
+    Ok(HelloOutcome {
         peer_supports_sx,
         peer_supports_sx2,
         peer_sx1_version,

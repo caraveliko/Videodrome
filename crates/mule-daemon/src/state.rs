@@ -85,14 +85,14 @@ impl LogControl {
     pub fn set(&self, spec: &str) -> Result<(), String> {
         let filter = spec
             .parse::<tracing_subscriber::EnvFilter>()
-            .map_err(|e| format!("spec de filtre invalide: {e}"))?;
+            .map_err(|e| format!("especificación de filtro no válida: {e}"))?;
         let guard = self
             .handle
             .lock()
-            .map_err(|_| "verrou log empoisonné".to_string())?;
+            .map_err(|_| "cerrojo de registro envenenado".to_string())?;
         let handle = guard
             .as_ref()
-            .ok_or_else(|| "handle de reload non installé".to_string())?;
+            .ok_or_else(|| "identificador de recarga no instalado".to_string())?;
         handle.reload(filter).map_err(|e| e.to_string())?;
         drop(guard);
         if let Ok(mut cur) = self.current.lock() {
@@ -199,9 +199,13 @@ pub struct AppState {
     pub hybrid_bridge: crate::services::HybridBridgeService,
 }
 
+/// Capacidad del canal `broadcast` de eventos en tiempo real hacia clientes WS/RPC.
+/// Los suscriptores que se retrasan reciben `event.snapshotRequired` según el contrato RPC.
+const EVENT_BROADCAST_CAPACITY: usize = 256;
+
 impl AppState {
     pub fn new(config: DaemonConfig, mut downloads: DownloadService) -> Self {
-        let (event_tx, _) = broadcast::channel(1024);
+        let (event_tx, _) = broadcast::channel(EVENT_BROADCAST_CAPACITY);
         let (max_per_dl, max_global) = {
             let max_g = downloads
                 .get_setting("max_global_download_peers")
@@ -1638,10 +1642,12 @@ impl AppState {
                 if delta > 0 || stored_day != today {
                     used = used.saturating_add(delta);
                     if let Err(e) = dl.set_setting("upload_quota_day", &today.to_string()) {
-                        tracing::warn!("[QUOTA] Échec persistance upload_quota_day: {e}");
+                        tracing::warn!("[CUOTA] Error al persistir upload_quota_day: {e}");
                     }
                     if let Err(e) = dl.set_setting("upload_quota_used_bytes", &used.to_string()) {
-                        tracing::warn!("[QUOTA] Échec persistance upload_quota_used_bytes: {e}");
+                        tracing::warn!(
+                            "[CUOTA] Error al persistir upload_quota_used_bytes: {e}"
+                        );
                     }
                 }
                 let exhausted = quota_gb > 0 && used >= quota_gb.saturating_mul(1 << 30);
@@ -1655,12 +1661,12 @@ impl AppState {
                     let prev = gate.swap(!exhausted, Ordering::SeqCst);
                     if prev && exhausted {
                         tracing::warn!(
-                            "[QUOTA] Quota journalier d'upload atteint ({} Gio) — nouveaux slots refusés",
+                            "[CUOTA] Cuota diaria de subida alcanzada ({} GiB) — nuevos slots rechazados",
                             quota_gb
                         );
                     } else if !prev && !exhausted {
                         tracing::info!(
-                            "[QUOTA] Quota d'upload réouvert (compteur remis à zéro ou quota relevé)"
+                            "[CUOTA] Cuota de subida reabierta (contador reiniciado o cuota ampliada)"
                         );
                     }
                 }

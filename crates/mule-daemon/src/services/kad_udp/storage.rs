@@ -59,9 +59,11 @@ const FAST_REFRESH_WINDOW: Duration = Duration::from_secs(4 * 60 * 60);
 const PUBLISHER_TTL: Duration = KAD_KEYWORD_TTL;
 
 /// `EqualKadTagStr` de eMule — comparación de nombres de archivo insensible a mayúsculas Unicode
-/// empleada para desduplicar nombres en `MergeIPsAndFilenames`.
+/// empleada para desduplicar nombres en `MergeIPsAndFilenames`, sin asignaciones en heap.
 fn kad_names_equal(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.chars().flat_map(char::to_lowercase))
 }
 
 /// `uIP & ~0xFF` — la clave de subred /24 sobre la cual `AdjustGlobalPublishTracking` de eMule

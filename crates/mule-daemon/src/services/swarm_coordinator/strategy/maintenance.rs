@@ -138,6 +138,62 @@ impl SwarmCoordinator {
             .await;
     }
 
+    /// Purga los mapas de seguimiento en memoria para descargas ya eliminadas o completadas
+    /// y los enfriamientos de servidores caducados, llamando a `shrink_to_fit()` cuando hay bajas.
+    pub(super) async fn prune_stale_tracking_maps(&mut self) {
+        use super::super::types::SERVER_FAIL_COOLDOWN;
+
+        let (active_ids, active_hashes): (
+            std::collections::HashSet<uuid::Uuid>,
+            std::collections::HashSet<String>,
+        ) = {
+            let dl_guard = self.state.downloads.lock().await;
+            match dl_guard.db().get_all_downloads() {
+                Ok(downloads) => {
+                    let mut ids = std::collections::HashSet::with_capacity(downloads.len());
+                    let mut hashes = std::collections::HashSet::with_capacity(downloads.len());
+                    for dl in downloads {
+                        if matches!(
+                            dl.status,
+                            mule_core::model::DownloadStatus::Completed
+                                | mule_core::model::DownloadStatus::Failed
+                        ) {
+                            continue;
+                        }
+                        ids.insert(dl.id);
+                        hashes.insert(hex::encode(dl.ed2k_hash.0));
+                    }
+                    (ids, hashes)
+                }
+                Err(_) => return,
+            }
+        };
+
+        macro_rules! retain_and_shrink {
+            ($map:expr, $pred:expr) => {{
+                let before = $map.len();
+                $map.retain($pred);
+                if $map.len() < before {
+                    $map.shrink_to_fit();
+                }
+            }};
+        }
+
+        retain_and_shrink!(self.last_source_query_tcp, |h, _| active_hashes.contains(h));
+        retain_and_shrink!(self.last_source_query_udp, |h, _| active_hashes.contains(h));
+        retain_and_shrink!(self.udp_server_cursor, |h, _| active_hashes.contains(h));
+        retain_and_shrink!(self.kad_source_search, |h, _| active_hashes.contains(h));
+        retain_and_shrink!(self.last_source_purge, |h, _| active_hashes.contains(h));
+        retain_and_shrink!(self.part_heal_progress, |h, _| active_hashes.contains(h));
+        retain_and_shrink!(self.udp_server_file_last_queried, |(h, _), _| {
+            active_hashes.contains(h)
+        });
+        retain_and_shrink!(self.download_trackers, |id, _| active_ids.contains(id));
+        retain_and_shrink!(self.server_attempts, |_, t| {
+            t.elapsed() < SERVER_FAIL_COOLDOWN
+        });
+    }
+
     /// Emite un latido periódico consolidado del sistema que resume el estado completo del daemon.
     pub(crate) async fn emit_heartbeat(&self) {
         // 1. Server info

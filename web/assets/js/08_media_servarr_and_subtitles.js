@@ -1502,7 +1502,6 @@ async function openMediaDetail(mediaId) {
   const scrollContainer = document.getElementById('media-sheet-scroll-container');
   const titleLoadingEl = document.getElementById('media-loading-title');
   const subLoadingEl = document.getElementById('media-loading-subtitle');
-  const iconLoadingEl = document.getElementById('media-spinner-icon');
 
   // Limpiar rastro visual del título y póster previo
   const posterWrapEl = document.getElementById('series-detail-poster-wrap');
@@ -1523,11 +1522,9 @@ async function openMediaDetail(mediaId) {
         ? 'Cargando temporadas, episodios y ficha técnica...'
         : 'Cargando ficha técnica y metadatos...';
     }
-    if (iconLoadingEl) iconLoadingEl.textContent = cachedItem.mediaType === 'tv' ? '📺' : '🎬';
   } else {
     if (titleLoadingEl) titleLoadingEl.textContent = 'Cargando información multimedia...';
     if (subLoadingEl) subLoadingEl.textContent = 'Consultando catálogo y metadatos técnicos';
-    if (iconLoadingEl) iconLoadingEl.textContent = '🎬';
   }
 
   // Ocultar scroll container y desplegar el círculo de carga elegante

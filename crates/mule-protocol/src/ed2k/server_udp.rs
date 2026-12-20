@@ -103,26 +103,26 @@ pub enum ServerUdpMessage {
     /// `OP_GLOBSEARCHRES` — raw payload kept for the caller (same entry
     /// layout as `OP_SEARCHRESULT`).
     GlobSearchRes(Vec<u8>),
-    /// `OP_SERVER_DESC_RES` (`0xA3`) — server description answer.
+    /// `OP_SERVER_DESC_RES` (`0xA3`) — respuesta de descripción de servidor.
     ///
-    /// Two wire forms share the opcode (`UDPSocket.cpp:438-496`):
-    /// - old: `<u16 len><desc><u16 len><name>` — note eMule reads the
-    ///   **description first** then the list name (the `Opcodes.h`
-    ///   comment documents the opposite order; the code is truth here);
-    /// - new (eserver ≥16.45): `[u32 challenge][u32 tag_count][tags]`
-    ///   where the first u16 equals `INV_SERV_DESC_LEN`. `challenge`
-    ///   is `Some` only for this form.
+    /// Dos formas de cable comparten el opcode (`UDPSocket.cpp:438-496`):
+    /// - antigua: `<u16 len><desc><u16 len><name>` — eMule lee primero la
+    ///   **descripción** y después el nombre de la lista (el comentario de `Opcodes.h`
+    ///   documenta el orden inverso; aquí manda el código);
+    /// - nueva (eserver ≥16.45): `[u32 challenge][u32 tag_count][tags]`
+    ///   donde el primer u16 equivale a `INV_SERV_DESC_LEN`. `challenge`
+    ///   solo es `Some` en esta forma.
     ServerDescRes {
-        /// Challenge echo for the new format, `None` for the old one.
+        /// Eco del desafío para el formato nuevo; `None` para el antiguo.
         challenge: Option<u32>,
-        /// `ST_SERVERNAME` — display name of the server.
+        /// `ST_SERVERNAME` — nombre visible del servidor.
         name: Option<String>,
-        /// `ST_DESCRIPTION` — free-form description.
+        /// `ST_DESCRIPTION` — descripción libre.
         description: Option<String>,
-        /// `ST_DYNIP` — dynamic DNS name, when advertised.
+        /// `ST_DYNIP` — nombre DNS dinámico, cuando se anuncia.
         dyn_ip: Option<String>,
-        /// `ST_VERSION` — normalized `major.minor` string; an integer
-        /// tag is rendered `"{v >> 16}.{v & 0xffff:02}"` like eMule.
+        /// `ST_VERSION` — cadena normalizada `major.minor`; una etiqueta entera
+        /// se representa como `"{v >> 16}.{v & 0xffff:02}"` igual que en eMule.
         version: Option<String>,
     },
     /// Any other opcode on the server UDP channel.
@@ -142,14 +142,22 @@ pub fn encode_server_desc_req(challenge: u32) -> Vec<u8> {
     out
 }
 
-/// Encodes `OP_GLOBGETSOURCES2` (`hash16 + u32 filesize`,
-/// `UDPSocket::SendPacket` for source requests).
-pub fn encode_glob_get_sources2(file_hash: &[u8; 16], file_size: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(22);
+/// Codifica `OP_GLOBGETSOURCES2` (`0x94`).
+///
+/// Para archivos de hasta 4 GiB: `[PR_ED2K, OP_GLOBGETSOURCES2, hash16, size:u32]`.
+/// Para archivos mayores de 4 GiB: `[PR_ED2K, OP_GLOBGETSOURCES2, hash16, 0u32, size:u64]`
+/// (mismo formato de tamaño extendido que `OP_GETSOURCES` en TCP).
+pub fn encode_glob_get_sources2(file_hash: &[u8; 16], file_size: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(if file_size > u32::MAX as u64 { 30 } else { 22 });
     out.push(PR_ED2K);
     out.push(OP_GLOBGETSOURCES2);
     out.extend_from_slice(file_hash);
-    out.extend_from_slice(&file_size.to_le_bytes());
+    if file_size <= u32::MAX as u64 {
+        out.extend_from_slice(&(file_size as u32).to_le_bytes());
+    } else {
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&file_size.to_le_bytes());
+    }
     out
 }
 
@@ -439,6 +447,19 @@ mod tests {
         assert_eq!(pkt[1], 0x94);
         assert_eq!(&pkt[2..18], &hash);
         assert_eq!(&pkt[18..22], &123_456u32.to_le_bytes());
+    }
+
+    #[test]
+    fn getsources2_large_file_wire_format() {
+        let hash = [0xDD; 16];
+        let large_size: u64 = 8_208_452_856;
+        let pkt = encode_glob_get_sources2(&hash, large_size);
+        assert_eq!(pkt.len(), 30);
+        assert_eq!(pkt[0], 0xE3);
+        assert_eq!(pkt[1], 0x94);
+        assert_eq!(&pkt[2..18], &hash);
+        assert_eq!(&pkt[18..22], &0u32.to_le_bytes());
+        assert_eq!(&pkt[22..30], &large_size.to_le_bytes());
     }
 
     #[test]

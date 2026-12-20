@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "CLI inspection tool for eD2K links, hashing, and metadata verification"
+description = "Herramienta de línea de comandos para inspeccionar enlaces eD2K, calcular hashes y verificar metadatos"
 
 [dependencies]
 mule-format = { path = "../mule-format" }

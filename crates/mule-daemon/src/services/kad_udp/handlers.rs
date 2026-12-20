@@ -26,7 +26,7 @@ const KADEMLIA_VERSION7_49A: u8 = 7;
 
 type DownloadsSlot = Arc<tokio::sync::RwLock<Option<Arc<tokio::sync::Mutex<DownloadService>>>>>;
 
-/// Internal dispatcher for incoming messages.
+/// Despachador interno de los mensajes entrantes.
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_incoming_message(
     socket: &Arc<UdpSocket>,
@@ -308,9 +308,9 @@ pub async fn handle_incoming_message(
                 );
                 return;
             }
-            // Only IP-verified contacts may be returned (eMule GetClosestTo
-            // type 2 → bOnlyVerified) — propagating unverified contacts would
-            // relay potentially spoofed entries.
+            // Solo pueden devolverse contactos con IP verificada (eMule GetClosestTo
+            // tipo 2 → bOnlyVerified): propagar contactos no verificados
+            // retransmitiría entradas potencialmente falsificadas.
             let contacts: Vec<KadContactWire> = match &routing_table {
                 Some(table) => table
                     .lock()

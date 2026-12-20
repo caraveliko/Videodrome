@@ -159,6 +159,7 @@ impl SwarmCoordinator {
         // Latido periódico consolidado del sistema (cada 60 s)
         if self.last_heartbeat.elapsed() >= HEARTBEAT_INTERVAL {
             self.last_heartbeat = Instant::now();
+            self.prune_stale_tracking_maps().await;
             self.emit_heartbeat().await;
             // Cadencia SavePartFile de eMule: persistir acompañantes .part.met para
             // descargas en progreso para que una caída nunca pierda más de ~60 s

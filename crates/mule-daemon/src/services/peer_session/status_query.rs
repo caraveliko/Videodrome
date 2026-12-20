@@ -25,7 +25,8 @@ use mule_protocol::framing::{PacketCodec, RawPacket};
 use super::events::{emit_download_update, emit_event};
 use super::source_exchange::{handle_sx_answer, handle_sx_request, PeerSxCaps, SxEnv, SxLocalIds};
 use super::types::{
-    PeerConnectionStatus, PeerError, PeerTimeouts, SwarmInnerState, MAX_PEER_READ_BUFFER_SIZE,
+    PeerConnectionStatus, PeerError, PeerTimeouts, SwarmInnerState, INITIAL_PEER_READ_BUFFER_SIZE,
+    MAX_PEER_READ_BUFFER_SIZE,
 };
 use crate::services::downloads::DownloadService;
 use crate::services::obfuscation_stream::ObfuscatedStream;
@@ -504,7 +505,7 @@ pub(crate) async fn query_file_status_and_enter_queue(
     let decoder = Ed2kDecoder::default().with_extended_requests_version(peer_ext_req);
     let codec = PacketCodec::new();
     let mut out_wire = Vec::with_capacity(64);
-    let mut read_buf = BytesMut::with_capacity(65536);
+    let mut read_buf = BytesMut::with_capacity(INITIAL_PEER_READ_BUFFER_SIZE);
     let mut raw_buf = [0u8; 8192];
 
     info!(
@@ -1033,7 +1034,7 @@ pub(crate) async fn wait_in_queue(
     let encoder = Ed2kEncoder::default();
     let decoder = Ed2kDecoder::default().with_extended_requests_version(peer_ext_req);
     let codec = PacketCodec::new();
-    let mut read_buf = BytesMut::with_capacity(65536);
+    let mut read_buf = BytesMut::with_capacity(INITIAL_PEER_READ_BUFFER_SIZE);
     let mut raw_buf = [0u8; 8192];
 
     if requeue_now {

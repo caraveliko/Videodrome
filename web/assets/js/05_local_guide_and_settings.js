@@ -1431,6 +1431,7 @@ async function loadPreferences() {
     selectOrganizeMode(s.organizeEnabled !== false);
     if (s.mediaServerProfile) setVal('pref-media-server-profile', s.mediaServerProfile);
     setChk('pref-generate-nfo-artwork', s.generateNfoAndArtwork !== false);
+    setVal('pref-tmdb-apikey', s.tmdbApiKey || '');
     setVal('pref-jellyfin-url', s.jellyfinUrl || '');
     setVal('pref-jellyfin-url-integration', s.jellyfinUrl || '');
     setVal('pref-jellyfin-apikey', s.jellyfinApiKey || '');
@@ -1933,6 +1934,8 @@ async function savePreferences() {
     if (msProf) payload.mediaServerProfile = msProf;
     const nfoEn = getBool('pref-generate-nfo-artwork');
     if (nfoEn !== null) payload.generateNfoAndArtwork = nfoEn;
+    const tmdbKey = getStr('pref-tmdb-apikey');
+    if (tmdbKey !== null) payload.tmdbApiKey = tmdbKey;
     const jfUrl = getStr('pref-jellyfin-url');
     if (jfUrl !== null) payload.jellyfinUrl = jfUrl;
     const jfKey = getStr('pref-jellyfin-apikey');

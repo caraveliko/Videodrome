@@ -94,11 +94,11 @@
     if (subEl) subEl.textContent = s.state.subtitle || '';
     if (pill) {
       if (s.state.isTranscoding) {
-        const accel = s.state.info?.playerPrefs?.accelMode || 'auto';
+        const accel = s.state.info?.effectiveAccelMode || s.state.info?.playerPrefs?.accelMode || 'auto';
         const q = s.state.quality !== 'original' ? ` · ${s.state.quality}` : '';
         pill.textContent = (accel !== 'auto' && accel !== 'software')
           ? `Transcode ${accel.toUpperCase()}${q}`
-          : `Transcodificación${q}`;
+          : `Transcode SW${q}`;
         pill.classList.add('is-transcode');
       } else {
         pill.textContent = 'Reproducción directa';
@@ -166,10 +166,11 @@
       timeEl.textContent = `${s.formatPlayerTime(current)} / ${duration > 0 ? s.formatPlayerTime(duration) : '--:--'}`;
     }
 
-    if (bufferEl && duration > 0 && video.buffered && video.buffered.length > 0 && !s.state.isTranscoding) {
-      const bufEnd = video.buffered.end(video.buffered.length - 1);
+    if (bufferEl && duration > 0 && video.buffered && video.buffered.length > 0) {
+      const rawBufEnd = video.buffered.end(video.buffered.length - 1);
+      const bufEnd = s.state.isTranscoding ? s.state.seekOffsetSeconds + rawBufEnd : rawBufEnd;
       bufferEl.style.width = `${Math.min(100, Math.max(0, (bufEnd / duration) * 100))}%`;
-    } else if (bufferEl && s.state.isTranscoding) {
+    } else if (bufferEl) {
       bufferEl.style.width = '0%';
     }
 
@@ -318,10 +319,18 @@
     const vCodec = (info.videoCodec || '—').toUpperCase();
     const aCodec = (info.audioCodec || '—').toUpperCase();
     const pix = info.videoPixFmt || '—';
-    const mode = s.state.isTranscoding ? `Transcode (${s.state.quality})` : 'Directo (HTTP Range)';
+    const effAccel = info.effectiveAccelMode || info.playerPrefs?.accelMode || 'auto';
+    const mode = s.state.isTranscoding
+      ? `Transcode ${effAccel === 'software' || effAccel === 'auto' ? 'SW' : effAccel.toUpperCase()} (${s.state.quality})`
+      : 'Directo (HTTP Range)';
     let bufAhead = 0;
     if (video.buffered && video.buffered.length > 0) {
       bufAhead = Math.max(0, video.buffered.end(video.buffered.length - 1) - video.currentTime);
+    }
+    let framesLabel = '—';
+    if (typeof video.getVideoPlaybackQuality === 'function') {
+      const q = video.getVideoPlaybackQuality();
+      framesLabel = `${q.droppedVideoFrames ?? 0} / ${q.totalVideoFrames ?? 0}`;
     }
 
     panel.innerHTML = `
@@ -335,6 +344,7 @@
         <span>Códecs</span><strong>${s.escapeHtmlLite(vCodec)} / ${s.escapeHtmlLite(aCodec)}</strong>
         <span>Píxel</span><strong>${s.escapeHtmlLite(pix)}</strong>
         <span>Búfer</span><strong>${bufAhead.toFixed(1)} s</strong>
+        <span>Perdidos</span><strong>${framesLabel}</strong>
         <span>Tamaño</span><strong>${s.formatBytesCompact(info.sizeBytes)}</strong>
       </div>
     `;
@@ -533,6 +543,14 @@
             <div class="pc-player-sync-controls">
               ${[['translucent', 'Suave'], ['solid', 'Negro'], ['none', 'Sin']].map(([bg, txt]) =>
                 `<button type="button" class="pc-player-btn pc-player-btn--xs ${s.state.subtitleBg === bg ? 'is-active' : ''}" data-player-action="set-sub-bg" data-value="${bg}">${txt}</button>`
+              ).join('')}
+            </div>
+          </div>
+          <div class="pc-player-pop-row">
+            <span>Posición</span>
+            <div class="pc-player-sync-controls">
+              ${[['normal', 'Normal'], ['high', 'Alta'], ['top', 'Arriba']].map(([pos, txt]) =>
+                `<button type="button" class="pc-player-btn pc-player-btn--xs ${s.state.subtitlePos === pos ? 'is-active' : ''}" data-player-action="set-sub-pos" data-value="${pos}">${txt}</button>`
               ).join('')}
             </div>
           </div>

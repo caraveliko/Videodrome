@@ -194,8 +194,9 @@
       metaWrap.style.setProperty('--section-accent', meta.accent);
     }
     const sidebarEl = document.getElementById('app-sidebar');
-    if (sidebarEl && meta.accent) {
-      sidebarEl.style.setProperty('--sidebar-accent', meta.accent);
+    if (sidebarEl) {
+      // Dejar que --sidebar-accent herede --primary del tema activo en lugar de forzar el color de VIEW_META.
+      sidebarEl.style.removeProperty('--sidebar-accent');
     }
     const emblemUseEl = document.getElementById('topbar-view-emblem-use');
     if (emblemUseEl && meta.icon) {

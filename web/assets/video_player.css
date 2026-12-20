@@ -332,23 +332,94 @@
   z-index: 2;
 }
 
-.pc-player-spinner {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, 0.14);
-  border-top-color: var(--vp-accent);
-  animation: pcPlayerSpin 0.8s linear infinite;
-  display: none;
+.pc-player-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 
-.pc-player-overlay[data-state="loading"] .pc-player-spinner,
-.pc-player-overlay[data-state="buffering"] .pc-player-spinner {
-  display: block;
+.pc-player-brand-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(12, 17, 29, 0.65);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(56, 189, 248, 0.14);
+  flex-shrink: 0;
+}
+
+.pc-player-loader {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 22px;
+  border-radius: 20px;
+  background: rgba(8, 12, 22, 0.56);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.42);
+}
+
+.pc-player-overlay[data-state="loading"] .pc-player-loader,
+.pc-player-overlay[data-state="buffering"] .pc-player-loader {
+  display: flex;
+}
+
+.pc-player-loader-ring {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.14) 0%, rgba(56, 189, 248, 0) 70%);
+}
+
+.pc-player-loader-ring::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.12);
+  border-top-color: var(--vp-accent);
+  animation: pcPlayerSpin 0.9s linear infinite;
+}
+
+.pc-player-loader-mascot {
+  width: 60px;
+  height: 60px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.5));
+  animation: pcPlayerMascotFloat 2.4s ease-in-out infinite;
+}
+
+.pc-player-loader-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: rgba(241, 245, 249, 0.88);
+}
+
+.pc-player-error-mascot {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  margin-bottom: 2px;
+  opacity: 0.95;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.48));
 }
 
 @keyframes pcPlayerSpin {
   to { transform: rotate(360deg); }
+}
+
+@keyframes pcPlayerMascotFloat {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-3px) scale(1.03); }
 }
 
 .pc-player-center-pulse {

@@ -594,7 +594,17 @@ pub async fn handle_media_auto_grab(
         .as_ref()
         .and_then(|p| p.get("force").and_then(|v| v.as_bool()))
         .unwrap_or(true);
+    let include_upgrades = params
+        .as_ref()
+        .and_then(|p| p.get("includeUpgrades").and_then(|v| v.as_bool()))
+        .unwrap_or(!force);
     let aggregator = crate::services::IndexerAggregator::new();
-    let res = crate::services::AutoGrabber::run_auto_grab_round(state, &aggregator, force).await;
+    let res = crate::services::AutoGrabber::run_auto_grab_round_with_options(
+        state,
+        &aggregator,
+        force,
+        include_upgrades,
+    )
+    .await;
     Ok(res)
 }

@@ -837,13 +837,14 @@ fn inject_range_impl(
 }
 
 fn finalize_complete_to_verifying(db: &mut Database, act: &mut ActiveDownload, id: &Uuid) {
-    if let Some(pf) = act.part_file.take() {
+    if let Some(mut pf) = act.part_file.take() {
+        let _ = pf.flush();
         // Balance de E/S del conducto de disco — invariante objetivo: 0 `pread`
         // en recepción (todas las verificaciones pasaron por la preparación en
         // RAM), `pwrite_bytes == total_size`.
         let s = pf.io_stats();
         tracing::info!(
-            "[IO_STATS] '{}' : {} writes/{} o écrits, {} reads/{} o relus, {} fsync",
+            "[IO_STATS] '{}' : {} escrituras/{} B escritos, {} lecturas/{} B leídos, {} fsync",
             act.download.display_name,
             s.write_ops,
             s.write_bytes,

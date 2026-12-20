@@ -12,21 +12,22 @@
   function loadSubtitleVisualPrefs() {
     try {
       const raw = localStorage.getItem(SUB_VISUAL_PREFS_KEY);
-      if (!raw) return { color: 'white', bg: 'translucent' };
+      if (!raw) return { color: 'white', bg: 'translucent', pos: 'normal' };
       const parsed = JSON.parse(raw);
       return {
         color: ['white', 'yellow', 'cyan'].includes(parsed?.color) ? parsed.color : 'white',
         bg: ['translucent', 'solid', 'none'].includes(parsed?.bg) ? parsed.bg : 'translucent',
+        pos: ['normal', 'high', 'top'].includes(parsed?.pos) ? parsed.pos : 'normal',
       };
     } catch (err) {
       console.debug('[Videodrome Player Store] leyendo preferencias de subtítulos:', err);
-      return { color: 'white', bg: 'translucent' };
+      return { color: 'white', bg: 'translucent', pos: 'normal' };
     }
   }
 
-  function saveSubtitleVisualPrefs(color, bg) {
+  function saveSubtitleVisualPrefs(color, bg, pos = state.subtitlePos || 'normal') {
     try {
-      localStorage.setItem(SUB_VISUAL_PREFS_KEY, JSON.stringify({ color, bg }));
+      localStorage.setItem(SUB_VISUAL_PREFS_KEY, JSON.stringify({ color, bg, pos }));
     } catch (err) {
       console.debug('[Videodrome Player Store] guardando preferencias de subtítulos:', err);
     }
@@ -61,13 +62,16 @@
     subtitleSize: 'medium',
     subtitleColor: initialSubPrefs.color,
     subtitleBg: initialSubPrefs.bg,
+    subtitlePos: initialSubPrefs.pos,
     aspectRatio: 'contain',
     playbackRate: 1,
     brightness: DEFAULT_BRIGHTNESS,
     resumePendingSeconds: 0,
+    pendingSeekSeconds: null,
     resumeEnabled: true,
     lastProgressSaveMs: 0,
     hasTriedTranscodeFallback: false,
+    hasRetriedNetworkError: false,
     autoNextTimer: null,
     autoNextRemaining: 0,
     lastError: null,
@@ -93,6 +97,7 @@
     overlay.dataset.subSize = state.subtitleSize || 'medium';
     overlay.dataset.subColor = state.subtitleColor || 'white';
     overlay.dataset.subBg = state.subtitleBg || 'translucent';
+    overlay.dataset.subPos = state.subtitlePos || 'normal';
     overlay.dataset.hasEpisodes = (Array.isArray(state.info?.seriesEpisodes) && state.info.seriesEpisodes.length > 1)
       ? 'true'
       : 'false';
@@ -146,8 +151,10 @@
       subtitleTrackId: null,
       subtitleOffsetMs: 0,
       resumePendingSeconds: 0,
+      pendingSeekSeconds: null,
       brightness: DEFAULT_BRIGHTNESS,
       hasTriedTranscodeFallback: false,
+      hasRetriedNetworkError: false,
       lastError: null,
     });
   }

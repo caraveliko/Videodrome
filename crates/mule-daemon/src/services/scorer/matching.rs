@@ -947,6 +947,18 @@ fn matches_series_or_movie_title_tokens(
         return false;
     }
 
+    // Evitar confundir entregas numeradas de una misma saga en películas
+    // (p. ej. "Dune - Parte 1" frente a "Dune: Parte tres").
+    if is_movie {
+        if let Some(exp_seq) = expected_sequel.filter(|&n| n >= 2) {
+            if let Some(cand_seq) = extract_sequel_num(&cand_main_tokens) {
+                if cand_seq != exp_seq {
+                    return false;
+                }
+            }
+        }
+    }
+
     let matches_segment = |target_tokens: &[String], segment_tokens: &[String]| -> bool {
         if target_tokens.is_empty() || segment_tokens.is_empty() {
             return false;

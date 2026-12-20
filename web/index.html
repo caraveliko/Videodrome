@@ -97,20 +97,20 @@
       <nav class="sidebar-nav-scroll">
         <div class="sidebar-group">
           <div class="sidebar-group-label">Principal</div>
-          <button type="button" class="sidebar-nav-btn active" data-shell-nav="media-library" onclick="navigateShell('media-library')" data-tooltip="Filmoteca" style="--item-accent: #a855f7;">
+          <button type="button" class="sidebar-nav-btn active" data-shell-nav="media-library" onclick="navigateShell('media-library')" data-tooltip="Filmoteca">
             <span class="nav-icon"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-cinema"></use></svg></span>
             <span class="nav-label">Filmoteca</span>
           </button>
-          <button type="button" class="sidebar-nav-btn" data-shell-nav="media-queue" onclick="navigateShell('media-queue')" data-tooltip="Descargas" style="--item-accent: #38bdf8;">
+          <button type="button" class="sidebar-nav-btn" data-shell-nav="media-queue" onclick="navigateShell('media-queue')" data-tooltip="Descargas">
             <span class="nav-icon"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-downloads"></use></svg></span>
             <span class="nav-label">Descargas</span>
             <span id="nav-media-active-badge" class="nav-live-pill" style="display: none;">0</span>
           </button>
-          <button type="button" class="sidebar-nav-btn" data-shell-nav="media-calendar" onclick="navigateShell('media-calendar')" data-tooltip="Calendario de estrenos" style="--item-accent: #f59e0b;">
+          <button type="button" class="sidebar-nav-btn" data-shell-nav="media-calendar" onclick="navigateShell('media-calendar')" data-tooltip="Calendario de estrenos">
             <span class="nav-icon"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-calendar"></use></svg></span>
             <span class="nav-label">Calendario</span>
           </button>
-          <button type="button" class="sidebar-nav-btn nav-btn" data-tab="tab-settings" data-tooltip="Opciones" style="--item-accent: #818cf8;">
+          <button type="button" class="sidebar-nav-btn nav-btn" data-tab="tab-settings" data-tooltip="Opciones">
             <span class="nav-icon"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-settings"></use></svg></span>
             <span class="nav-label">Opciones</span>
           </button>
@@ -120,15 +120,15 @@
 
         <div class="sidebar-group sidebar-advanced-group">
           <div class="sidebar-group-label">Sistema y Red</div>
-          <button type="button" class="sidebar-nav-btn nav-btn" data-tab="tab-servers" data-tooltip="Red P2P (eD2k, Kad e Híbrido)" style="--item-accent: #34d399;">
+          <button type="button" class="sidebar-nav-btn nav-btn" data-tab="tab-servers" data-tooltip="Red P2P (eD2k, Kad e Híbrido)">
             <span class="nav-icon"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-network"></use></svg></span>
             <span class="nav-label">Red P2P</span>
           </button>
-          <button type="button" class="sidebar-nav-btn nav-btn" data-tab="tab-shares" data-tooltip="Archivos compartidos" style="--item-accent: #38bdf8;">
+          <button type="button" class="sidebar-nav-btn nav-btn" data-tab="tab-shares" data-tooltip="Archivos compartidos">
             <span class="nav-icon"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-shares"></use></svg></span>
             <span class="nav-label">Compartidos</span>
           </button>
-          <button type="button" class="sidebar-nav-btn nav-btn" id="btn-header-logs" data-tab="tab-logs" data-tooltip="Registro del daemon y consola en vivo" style="--item-accent: #22d3ee;">
+          <button type="button" class="sidebar-nav-btn nav-btn" id="btn-header-logs" data-tab="tab-logs" data-tooltip="Registro del daemon y consola en vivo">
             <span class="nav-icon"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-terminal"></use></svg></span>
             <span class="nav-label">Registro</span>
           </button>
@@ -1917,6 +1917,15 @@
                     <input type="checkbox" class="opt-switch" id="pref-generate-nfo-artwork">
                   </div>
                 </div>
+                <div class="opt-row">
+                  <div class="opt-row-info">
+                    <div class="opt-row-title">API key de TMDB v3 (opcional)</div>
+                    <div class="opt-row-desc">Si la configuras, las fichas de películas cargan dirección, guion, música, fotografía, productora, reparto con personaje y fotos en alta calidad directamente desde TMDB.</div>
+                  </div>
+                  <div class="opt-row-ctrl">
+                    <input type="password" class="form-control" id="pref-tmdb-apikey" autocomplete="off" placeholder="Opcional (TMDB v3 API Key)" style="max-width: 240px;">
+                  </div>
+                </div>
                 <div class="opt-row-stack opt-advanced-only" id="opt-row-media-notify">
                   <div class="opt-row-title">Notificación automática a tu reproductor libre (opcional)</div>
                   <div class="opt-row-desc">Envía una señal de escaneo al terminar una descarga organizada. Videodrome apuesta por software 100 % libre y gratuito: <a href="https://jellyfin.org" target="_blank" rel="noopener noreferrer">Jellyfin</a> y <a href="https://kodi.tv" target="_blank" rel="noopener noreferrer">Kodi</a>.</div>
@@ -3616,7 +3625,7 @@
         <div class="media-spinner-wrap">
           <div class="media-spinner-circle"></div>
           <div class="media-spinner-inner-pulse"></div>
-          <div class="media-spinner-icon" id="media-spinner-icon">🎬</div>
+          <img class="media-spinner-icon media-spinner-mascot" id="media-spinner-icon" src="assets/max-renn-cinema.png" alt="" aria-hidden="true">
         </div>
         <div style="text-align: center; padding: 0 24px;">
           <h3 class="media-loading-title" id="media-loading-title">Cargando información multimedia...</h3>
@@ -4385,11 +4394,14 @@
     </button>
 
     <div class="pc-player-top">
-      <div class="pc-player-meta">
-        <div class="pc-player-title" id="pc-player-title">Reproductor</div>
-        <div class="pc-player-subtitle-row">
-          <span class="pc-player-subtitle" id="pc-player-subtitle"></span>
-          <span class="pc-player-mode-pill" id="pc-player-mode-pill">Reproducción directa</span>
+      <div class="pc-player-brand">
+        <img class="pc-player-brand-avatar" src="assets/max-renn-bust.png" alt="" aria-hidden="true">
+        <div class="pc-player-meta">
+          <div class="pc-player-title" id="pc-player-title">Reproductor</div>
+          <div class="pc-player-subtitle-row">
+            <span class="pc-player-subtitle" id="pc-player-subtitle"></span>
+            <span class="pc-player-mode-pill" id="pc-player-mode-pill">Reproducción directa</span>
+          </div>
         </div>
       </div>
       <div class="pc-player-top-actions">
@@ -4414,13 +4426,16 @@
     </div>
 
     <div class="pc-player-center-hud">
-      <div class="pc-player-spinner" id="pc-player-spinner"></div>
+      <div class="pc-player-loader" id="pc-player-spinner" role="status" aria-live="polite" aria-label="Cargando vídeo">
+        <div class="pc-player-loader-ring">
+          <img class="pc-player-loader-mascot" src="assets/max-renn-cinema.png" alt="" aria-hidden="true">
+        </div>
+        <span class="pc-player-loader-label">Cargando proyección…</span>
+      </div>
       <div class="pc-player-center-pulse" id="pc-player-center-pulse" aria-hidden="true"></div>
       <div class="pc-player-osd" id="pc-player-osd"></div>
       <div class="pc-player-error-box" id="pc-player-error-box" style="display: none;">
-        <div class="pc-player-error-icon" aria-hidden="true">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-        </div>
+        <img class="pc-player-error-mascot" src="assets/max-renn-cinema.png" alt="" aria-hidden="true">
         <div class="pc-player-error-title" id="pc-player-error-title">Error de reproducción</div>
         <div class="pc-player-error-desc" id="pc-player-error-desc">No se pudo iniciar la reproducción del vídeo.</div>
         <div class="pc-player-error-actions">

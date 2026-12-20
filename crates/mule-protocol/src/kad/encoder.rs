@@ -11,11 +11,11 @@ use crate::ed2k::limits::Ed2kLimits;
 use super::opcodes::*;
 use super::types::*;
 
-/// Bounded wire packet encoder for Kad UDP packets.
+/// Codificador acotado de paquetes de cable para paquetes UDP de Kad.
 pub struct KadEncoder;
 
-/// Asigna un búfer prellenado con la cabecera `[PR_KADEMLIA][opcode]` —
-/// shared frame of every Kad UDP encoder below.
+/// Asigna un búfer prellenado con la cabecera `[PR_KADEMLIA][opcode]`:
+/// trama compartida por todos los codificadores UDP de Kad siguientes.
 fn kad_buf(opcode: u8, capacity: usize) -> BytesMut {
     let mut buf = BytesMut::with_capacity(capacity);
     buf.put_u8(PR_KADEMLIA);
@@ -24,7 +24,7 @@ fn kad_buf(opcode: u8, capacity: usize) -> BytesMut {
 }
 
 impl KadEncoder {
-    /// Encodes a KadPing request packet.
+    /// Codifica un paquete de petición `KadPing`.
     pub fn encode_ping(kad_id: &KadIdBytes, udp_port: u16) -> Bytes {
         let mut buf = kad_buf(KADEMLIA2_PING, 20);
         buf.put_slice(kad_id);
@@ -32,16 +32,16 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a KadPong response packet.
+    /// Codifica un paquete de respuesta `KadPong`.
     pub fn encode_pong(client_port: u16) -> Bytes {
         let mut buf = kad_buf(KADEMLIA2_PONG, 4);
         buf.put_u16_le(client_port);
         buf.freeze()
     }
 
-    /// Encodes a KADEMLIA2_FIREWALLUDP (0x62) test packet:
-    /// [u8 error_code][u16 tested_udp_port] — official eMule format
-    /// (`ProcessFirewallCheckUDPRequest` in BaseClient.cpp).
+    /// Codifica un paquete de prueba `KADEMLIA2_FIREWALLUDP` (0x62):
+    /// `[u8 error_code][u16 tested_udp_port]` — formato oficial de eMule
+    /// (`ProcessFirewallCheckUDPRequest` en BaseClient.cpp).
     pub fn encode_firewall_udp(error_code: u8, udp_port: u16) -> Bytes {
         let mut buf = kad_buf(KADEMLIA2_FIREWALLUDP, 5);
         buf.put_u8(error_code);
@@ -95,8 +95,8 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Hello request packet.
-    /// Shared encoder for `KADEMLIA2_HELLO_REQ`/`RES` (eMule `SendMyDetails`).
+    /// Codifica un paquete de petición Kad2 Hello.
+    /// Codificador compartido para `KADEMLIA2_HELLO_REQ`/`RES` (eMule `SendMyDetails`).
     fn encode_hello(
         opcode: u8,
         kad_id: &KadIdBytes,
@@ -112,7 +112,7 @@ impl KadEncoder {
         buf.put_u8(version);
         buf.put_u8(tag_count);
 
-        // TAG_SOURCEUPORT (0xFC) -> TAGTYPE_UINT16 (0x08), old tag format:
+        // TAG_SOURCEUPORT (0xFC) -> TAGTYPE_UINT16 (0x08), formato antiguo de etiqueta:
         // [type][u16 name_len=1][name byte][value]
         buf.put_u8(0x08);
         buf.put_u16_le(1);
@@ -129,12 +129,12 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Hello request packet.
+    /// Codifica un paquete de petición Kad2 Hello.
     ///
-    /// eMule layout (`SendMyDetails`): `[kadID 16][tcp_port u16][version u8]
-    /// [tag_count u8][tags]` — the UDP port travels inside the
-    /// `TAG_SOURCEUPORT` (0xFC, u16) tag, `TAG_KADMISCOPTIONS` (0xF2, u8)
-    /// carries firewall/ack-request bits for Kad >= 8.
+    /// Diseño de eMule (`SendMyDetails`): `[kadID 16][tcp_port u16][version u8]
+    /// [tag_count u8][tags]` — el puerto UDP viaja dentro de la etiqueta
+    /// `TAG_SOURCEUPORT` (0xFC, u16), y `TAG_KADMISCOPTIONS` (0xF2, u8)
+    /// lleva los bits de cortafuegos y solicitud de acuse para Kad >= 8.
     pub fn encode_hello_req(
         kad_id: &KadIdBytes,
         udp_port: u16,
@@ -170,19 +170,19 @@ impl KadEncoder {
         )
     }
 
-    /// Encodes a `KADEMLIA2_HELLO_RES_ACK` (0x22): `[kadID 16][tag_count u8]`.
+    /// Codifica un `KADEMLIA2_HELLO_RES_ACK` (0x22): `[kadID 16][tag_count u8]`.
     ///
     /// Enviado tras un HELLO_RES que lo solicitó mediante `TAG_KADMISCOPTIONS` bit 2,
-    /// proving our IP is not spoofed (eMule Process_KADEMLIA2_HELLO_RES).
+    /// lo que demuestra que nuestra IP no está falseada (eMule `Process_KADEMLIA2_HELLO_RES`).
     pub fn encode_hello_res_ack(kad_id: &KadIdBytes) -> Bytes {
         let mut buf = kad_buf(KADEMLIA2_HELLO_RES_ACK, 19);
         buf.put_slice(kad_id);
-        buf.put_u8(0); // no tags
+        buf.put_u8(0); // sin etiquetas
         buf.freeze()
     }
 
-    /// Encodes a `KADEMLIA_FIREWALLED_REQ` (0x50): `[tcp_port u16]` — the
-    /// legacy form sent to contacts older than `KADEMLIA_VERSION7_49a`
+    /// Codifica un `KADEMLIA_FIREWALLED_REQ` (0x50): `[tcp_port u16]` — la
+    /// forma heredada que se envía a contactos anteriores a `KADEMLIA_VERSION7_49a`
     /// (eMule `CKademliaUDPListener::FirewalledCheck`, `byKadVersion <=
     /// KADEMLIA_VERSION6_49aBETA`).
     pub fn encode_firewalled_req(tcp_port: u16) -> Bytes {
@@ -191,7 +191,7 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a `KADEMLIA_FIREWALLED2_REQ` (0x53):
+    /// Codifica un `KADEMLIA_FIREWALLED2_REQ` (0x53):
     /// `[tcp_port u16][user_hash 16][connect_options u8]` — 19 bytes.
     pub fn encode_firewalled2_req(
         tcp_port: u16,
@@ -205,23 +205,23 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a `KADEMLIA_FIREWALLED_RES` (0x58): `[ip u32]` echoing the
-    /// requester's public IPv4 address.
+    /// Codifica un `KADEMLIA_FIREWALLED_RES` (0x58): `[ip u32]` que replica la
+    /// dirección IPv4 pública del solicitante.
     pub fn encode_firewalled_res(ip: u32) -> Bytes {
         let mut buf = kad_buf(KADEMLIA_FIREWALLED_RES, 6);
         buf.put_u32_le(ip);
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Bootstrap request packet (0x01).
+    /// Codifica un paquete de petición Kad2 Bootstrap (0x01).
     pub fn encode_bootstrap_req(_kad_id: &KadIdBytes, _udp_port: u16) -> Bytes {
         kad_buf(KADEMLIA2_BOOTSTRAP_REQ, 2).freeze()
     }
 
-    /// Encodes a Kad2 Bootstrap response packet (0x09).
+    /// Codifica un paquete de respuesta Kad2 Bootstrap (0x09).
     ///
-    /// eMule `Process_KADEMLIA2_BOOTSTRAP_REQ`: the header port field is the
-    /// responder's **TCP** port (`thePrefs.GetPort()`), not the UDP port.
+    /// eMule `Process_KADEMLIA2_BOOTSTRAP_REQ`: el campo de puerto de la cabecera es el
+    /// puerto **TCP** del respondedor (`thePrefs.GetPort()`), no el puerto UDP.
     pub fn encode_bootstrap_res(
         kad_id: &KadIdBytes,
         tcp_port: u16,
@@ -247,8 +247,8 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Find Node response packet (0x29, KADEMLIA2_RES).
-    /// Official format: [target_id: 16] [count: u8] followed by count * 25-byte contact records.
+    /// Codifica un paquete de respuesta Kad2 Find Node (0x29, `KADEMLIA2_RES`).
+    /// Formato oficial: [target_id: 16] [count: u8] seguido de `count` registros de contacto de 25 bytes.
     pub fn encode_find_node_res(target_id: &KadIdBytes, contacts: &[KadContactWire]) -> Bytes {
         let count = contacts.len().min(MAX_KAD_RES_CONTACTS);
         let mut buf = kad_buf(KADEMLIA2_RES, 2 + 16 + 1 + count * 25);
@@ -267,7 +267,7 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Find Node request packet.
+    /// Codifica un paquete de petición Kad2 Find Node.
     pub fn encode_find_node_req(target_id: &KadIdBytes, receiver_id: &KadIdBytes) -> Bytes {
         let mut buf = kad_buf(KADEMLIA2_REQ, 35);
         buf.put_u8(KADEMLIA_FIND_NODE);
@@ -276,8 +276,8 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Search Source request packet (0x34).
-    /// Official format: [target_file_hash 16] [start_pos u16] [file_size u64]
+    /// Codifica un paquete de petición Kad2 Search Source (0x34).
+    /// Formato oficial: [target_file_hash 16] [start_pos u16] [file_size u64]
     pub fn encode_search_source_req(
         target_file_hash: &KadIdBytes,
         start_pos: u16,
@@ -290,7 +290,7 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Search Source response packet (0x3B, unified search response).
+    /// Codifica un paquete de respuesta Kad2 Search Source (0x3B, respuesta de búsqueda unificada).
     pub fn encode_search_source_res(
         target_file_hash: &KadIdBytes,
         sources: &[KadSourceWire],
@@ -298,12 +298,12 @@ impl KadEncoder {
         encode_search_source_res_impl(target_file_hash, sources.len(), sources.iter())
     }
 
-    /// eMule `CIndexed::SendValidSourceResult` (`Indexed.cpp:688`) : packs up
-    /// to `MAX_KAD_SEARCH_SOURCES` entries greedily into consecutive
-    /// `KADEMLIA2_SEARCH_RES` datagrams, each staying under
-    /// `UDP_KAD_MAXFRAGMENT` — IP fragmentation would drop Kad answers.
+    /// eMule `CIndexed::SendValidSourceResult` (`Indexed.cpp:688`): empaqueta como máximo
+    /// `MAX_KAD_SEARCH_SOURCES` entradas de forma voraz en datagramas
+    /// `KADEMLIA2_SEARCH_RES` consecutivos, cada uno por debajo de
+    /// `UDP_KAD_MAXFRAGMENT` — la fragmentación IP haría caer las respuestas de Kad.
     /// Devuelve al menos un paquete (posiblemente con 0 entradas cuando `sources`
-    /// is empty).
+    /// está vacío).
     pub fn encode_search_source_res_fragmented(
         target_file_hash: &KadIdBytes,
         sources: &[KadSourceWire],
@@ -328,7 +328,7 @@ impl KadEncoder {
         packets
     }
 
-    /// Encodes a Kad2 Publish Source request packet (0x44).
+    /// Codifica un paquete de petición Kad2 Publish Source (0x44).
     pub fn encode_publish_source_req(
         target_file_hash: &KadIdBytes,
         contact: &KadContactWire,
@@ -375,7 +375,7 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Publish Source response packet.
+    /// Codifica un paquete de respuesta Kad2 Publish Source.
     pub fn encode_publish_source_res(target_file_hash: &KadIdBytes, status: u8) -> Bytes {
         let mut buf = kad_buf(KADEMLIA2_PUBLISH_SOURCE_RES, 19);
         buf.put_slice(target_file_hash);
@@ -383,11 +383,11 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Search Keyword request packet (0x33).
-    /// Official format: `[keyword_hash 16][start_pos u16]` — `start_pos`
-    /// transporta el indicador `0x8000` de búsqueda restrictiva si está activo; una expresión
-    /// tree may follow (not produced by this client, matching eMule's
-    /// solicitante que solo activa el indicador).
+    /// Codifica un paquete de petición Kad2 Search Keyword (0x33).
+    /// Formato oficial: `[keyword_hash 16][start_pos u16]` — `start_pos`
+    /// transporta el indicador `0x8000` de búsqueda restrictiva si está activo; después puede
+    /// seguir un árbol de expresión (no producido por este cliente, igual que el
+    /// solicitante de eMule, que solo activa el indicador).
     pub fn encode_search_keyword_req(keyword_hash: &KadIdBytes, start_pos: u16) -> Bytes {
         let mut buf = kad_buf(KADEMLIA2_SEARCH_KEYWORD_REQ, 20);
         buf.put_slice(keyword_hash);
@@ -395,7 +395,7 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Search Keyword response packet with TagList.
+    /// Codifica un paquete de respuesta Kad2 Search Keyword con lista de etiquetas.
     pub fn encode_search_keyword_res(
         keyword_hash: &KadIdBytes,
         entries: &[KadKeywordEntryWire],
@@ -403,10 +403,10 @@ impl KadEncoder {
         encode_search_keyword_res_impl(keyword_hash, entries.len(), entries.iter())
     }
 
-    /// eMule `CIndexed::SendValidKeywordResult` (`Indexed.cpp:601`) : same
-    /// `UDP_KAD_MAXFRAGMENT` greedy packing as
-    /// [`encode_search_source_res_fragmented`], over at most
-    /// `MAX_KAD_SEARCH_KEYWORDS` entries.
+    /// eMule `CIndexed::SendValidKeywordResult` (`Indexed.cpp:601`): el mismo
+    /// empaquetado voraz con `UDP_KAD_MAXFRAGMENT` que
+    /// [`encode_search_source_res_fragmented`], sobre como máximo
+    /// `MAX_KAD_SEARCH_KEYWORDS` entradas.
     ///
     /// [`encode_search_source_res_fragmented`]: Self::encode_search_source_res_fragmented
     pub fn encode_search_keyword_res_fragmented(
@@ -433,7 +433,7 @@ impl KadEncoder {
         packets
     }
 
-    /// Encodes a Kad2 Publish Keyword request packet (0x43).
+    /// Codifica un paquete de petición Kad2 Publish Keyword (0x43).
     pub fn encode_publish_keyword_req(
         keyword_hash: &KadIdBytes,
         entries: &[KadKeywordEntryWire],
@@ -448,7 +448,7 @@ impl KadEncoder {
         buf.freeze()
     }
 
-    /// Encodes a Kad2 Publish Keyword response packet (0x4B, unified publish response).
+    /// Codifica un paquete de respuesta Kad2 Publish Keyword (0x4B, respuesta de publicación unificada).
     pub fn encode_publish_keyword_res(keyword_hash: &KadIdBytes, status: u8) -> Bytes {
         let mut buf = kad_buf(KADEMLIA2_PUBLISH_KEYWORD_RES, 19);
         buf.put_slice(keyword_hash);
@@ -457,15 +457,15 @@ impl KadEncoder {
     }
 }
 
-// --- Search-result entry writers shared by single-packet and fragmented encoders ---
+// --- Escritores de entradas de resultado de búsqueda compartidos por los codificadores de paquete único y fragmentados ---
 
-/// Exact wire size of one `KADEMLIA2_SEARCH_RES` source entry (kad_id +
-/// sourcetype + tag list + optional buddy hash).
+/// Tamaño exacto en cable de una entrada de fuente `KADEMLIA2_SEARCH_RES` (kad_id +
+/// sourcetype + lista de etiquetas + hash de buddy opcional).
 fn source_entry_wire_len(s: &KadSourceWire) -> usize {
     16 + 1 + 5 + 8 + 6 + 6 + 5 + usize::from(s.buddy_id.is_some()) * (4 + 32)
 }
 
-/// Writes one source entry of a `KADEMLIA2_SEARCH_RES` (0x3B) packet.
+/// Escribe una entrada de fuente de un paquete `KADEMLIA2_SEARCH_RES` (0x3B).
 fn write_source_entry(buf: &mut BytesMut, s: &KadSourceWire) {
     buf.put_slice(&s.kad_id);
     buf.put_u8(if s.buddy_id.is_some() { 6 } else { 5 });
@@ -500,9 +500,9 @@ fn write_source_entry(buf: &mut BytesMut, s: &KadSourceWire) {
     buf.put_u8(0xF3);
     buf.put_u8(s.encryption);
 
-    // 6. TAG_BUDDYHASH (0xF8) -> TAGTYPE_STRING (0x02), 32-char hex
-    //    (eMule CKadTagStr(TAG_BUDDYHASH, md4str(buddyID))) — only on
-    //    LowID sources reachable through a Kad buddy.
+    // 6. TAG_BUDDYHASH (0xF8) -> TAGTYPE_STRING (0x02), hex de 32 caracteres
+    //    (eMule CKadTagStr(TAG_BUDDYHASH, md4str(buddyID))) — solo en
+    //    fuentes LowID alcanzables a través de un buddy de Kad.
     if let Some(buddy) = &s.buddy_id {
         let hex_str: String = buddy.iter().map(|b| format!("{b:02X}")).collect();
         buf.put_u8(0x02);
@@ -513,7 +513,7 @@ fn write_source_entry(buf: &mut BytesMut, s: &KadSourceWire) {
     }
 }
 
-/// Encodes a `KADEMLIA2_SEARCH_RES` source response over borrowed entries.
+/// Codifica una respuesta de fuentes `KADEMLIA2_SEARCH_RES` sobre entradas prestadas.
 fn encode_search_source_res_refs(
     target_file_hash: &KadIdBytes,
     sources: &[&KadSourceWire],
@@ -539,16 +539,16 @@ fn encode_search_source_res_impl<'a>(
     buf.freeze()
 }
 
-/// Exact wire size of one keyword entry — serializes the tag list into a
-/// scratch buffer (stored tags + node-computed AICH/publish tags) instead
-/// of estimating, so the fragmented packet packer stays exact.
+/// Tamaño exacto en cable de una entrada de palabra clave: serializa la lista de etiquetas en un
+/// búfer temporal (etiquetas almacenadas + etiquetas AICH/publicación calculadas por el nodo) en lugar
+/// de estimarlo, para que el empaquetador de paquetes fragmentados sea exacto.
 fn kw_entry_wire_len(e: &KadKeywordEntryWire) -> usize {
     let mut tmp = BytesMut::new();
     write_kw_entry(&mut tmp, e);
     tmp.len()
 }
 
-/// Writes a `TAGTYPE_BSOB` Kad tag: `[0x0A][u16 name_len][name][u8 len][data]`
+/// Escribe una etiqueta Kad `TAGTYPE_BSOB`: `[0x0A][u16 name_len][name][u8 len][data]`
 /// (eMule `CDataIO::WriteTag`/`WriteBsob`).
 fn write_bsob_tag(dst: &mut Vec<u8>, name: u8, data: &[u8]) {
     debug_assert!(data.len() <= u8::MAX as usize);
@@ -559,9 +559,9 @@ fn write_bsob_tag(dst: &mut Vec<u8>, name: u8, data: &[u8]) {
     dst.extend_from_slice(data);
 }
 
-/// Escribe `TAG_FILENAME` (0x01) y `TAG_FILESIZE` (0x02) a partir de la entrada
-/// fields — eMule `WriteTagListInc` emits them before `m_listTag`
-/// (filesize is skipped when zero).
+/// Escribe `TAG_FILENAME` (0x01) y `TAG_FILESIZE` (0x02) a partir de los
+/// campos de la entrada — eMule `WriteTagListInc` los emite antes de `m_listTag`
+/// (el tamaño de archivo se omite cuando es cero).
 fn write_kw_field_tags(tmp: &mut Vec<u8>, entry: &KadKeywordEntryWire) -> usize {
     let mut n = 0;
     let name_bytes = entry.file_name.as_bytes();
@@ -584,9 +584,9 @@ fn write_kw_field_tags(tmp: &mut Vec<u8>, entry: &KadKeywordEntryWire) -> usize 
     n
 }
 
-/// Writes the synthesized minimal tag list (filename/filesize/sources)
-/// utilizado para entradas de formato plano y como reserva si la lista de etiquetas almacenada
-/// fails to re-encode.
+/// Escribe la lista mínima sintetizada de etiquetas (nombre/tamaño/fuentes)
+/// usada para entradas de formato plano y como reserva si la lista de etiquetas almacenada
+/// no se puede recodificar.
 fn write_kw_synth_tags(tmp: &mut Vec<u8>, entry: &KadKeywordEntryWire) {
     write_kw_field_tags(tmp, entry);
     // TAG_SOURCES (0x15) -> TAGTYPE_UINT32 (0x03)
@@ -596,24 +596,24 @@ fn write_kw_synth_tags(tmp: &mut Vec<u8>, entry: &KadKeywordEntryWire) {
     tmp.extend_from_slice(&entry.source_count.to_le_bytes());
 }
 
-/// Writes one keyword entry of a `KADEMLIA2_SEARCH_RES` (0x3B) or
-/// `KADEMLIA2_PUBLISH_KEYWORD_REQ` (0x43) packet.
+/// Escribe una entrada de palabra clave de un paquete `KADEMLIA2_SEARCH_RES` (0x3B) o
+/// `KADEMLIA2_PUBLISH_KEYWORD_REQ` (0x43).
 ///
-/// Tag list layout (eMule `CEntry::WriteTagListInc` /
+/// Disposición de la lista de etiquetas (eMule `CEntry::WriteTagListInc` /
 /// `CKeyEntry::WriteTagListWithPublishInfo`):
-/// 1. `TAG_FILENAME` + `TAG_FILESIZE` de los campos de la entrada (el almacenado
-///    tag list — `m_listTag` — never carries them),
-/// 2. the stored publisher tag list verbatim (`TAG_SOURCES` synthesized
-///    for flat-format entries),
-/// 3. `TAG_KADAICHHASHPUB` (0x36) when publishing our own AICH root,
-/// 4. `TAG_PUBLISHINFO` (0x33) then `TAG_KADAICHHASHRESULT` (0x37) when
-///    serving stored entries — node-computed, never part of `entry.tags`.
+/// 1. `TAG_FILENAME` + `TAG_FILESIZE` de los campos de la entrada (la lista de
+///    etiquetas almacenada — `m_listTag` — nunca las incluye),
+/// 2. la lista de etiquetas del publicador almacenada tal cual (`TAG_SOURCES` sintetizada
+///    para entradas de formato plano),
+/// 3. `TAG_KADAICHHASHPUB` (0x36) cuando se publica nuestro propio hash raíz AICH,
+/// 4. `TAG_PUBLISHINFO` (0x33) y luego `TAG_KADAICHHASHRESULT` (0x37) cuando
+///    se sirven entradas almacenadas — calculadas por el nodo, nunca parte de `entry.tags`.
 fn write_kw_entry(buf: &mut BytesMut, entry: &KadKeywordEntryWire) {
     buf.put_slice(&entry.file_hash);
     let limits = Ed2kLimits::default();
     let mut tmp = Vec::with_capacity(128);
     let mut n = write_kw_field_tags(&mut tmp, entry);
-    // Leave headroom for the node-computed tags below (u8 count field).
+    // Deja margen para las etiquetas calculadas por el nodo indicadas abajo (campo de recuento u8).
     let stored = entry.tags.len().min(u8::MAX as usize - 3);
     if stored > 0 {
         for tag in &entry.tags[..stored] {
@@ -630,21 +630,21 @@ fn write_kw_entry(buf: &mut BytesMut, entry: &KadKeywordEntryWire) {
         write_kw_synth_tags(&mut tmp, entry);
         n = 3;
     } else if stored == 0 {
-        // Flat-format entry: synthesize the TAG_SOURCES tag so the
-        // historical wire shape is preserved.
+        // Entrada de formato plano: sintetiza la etiqueta TAG_SOURCES para
+        // preservar la forma histórica en el cable.
         tmp.push(0x03); // TAGTYPE_UINT32
         tmp.extend_from_slice(&1u16.to_le_bytes());
         tmp.push(0x15);
         tmp.extend_from_slice(&entry.source_count.to_le_bytes());
         n += 1;
     }
-    // `TAG_KADAICHHASHPUB` (0x36) — publish path only.
+    // `TAG_KADAICHHASHPUB` (0x36) — solo en la ruta de publicación.
     if let Some(root) = &entry.aich_pub {
         write_bsob_tag(&mut tmp, TAG_KADAICHHASH_PUB, root);
         n += 1;
     }
-    // `TAG_PUBLISHINFO` (0x33) — u32, eMule `CKadTagUInt` always lands on
-    // TAGTYPE_UINT32 here since the names byte is always non-zero.
+    // `TAG_PUBLISHINFO` (0x33): u32; en eMule `CKadTagUInt` siempre acaba en
+    // TAGTYPE_UINT32 aquí porque el byte de nombres nunca es cero.
     if let Some(info) = entry.publish_info {
         tmp.push(crate::ed2k::tags::TAGTYPE_UINT32);
         tmp.extend_from_slice(&1u16.to_le_bytes());
@@ -652,8 +652,8 @@ fn write_kw_entry(buf: &mut BytesMut, entry: &KadKeywordEntryWire) {
         tmp.extend_from_slice(&info.to_le_bytes());
         n += 1;
     }
-    // `TAG_KADAICHHASHRESULT` (0x37) — BSOB `<u8 count>{<u8 pop><20B root>}`,
-    // capped to `MAX_AICH_RESULT_VOTES` (eMule 250-byte payload bound).
+    // `TAG_KADAICHHASHRESULT` (0x37): BSOB `<u8 count>{<u8 pop><20B root>}`,
+    // acotado a `MAX_AICH_RESULT_VOTES` (límite de 250 bytes de carga útil de eMule).
     if !entry.aich_votes.is_empty() {
         let votes: Vec<&AichHashVote> = entry
             .aich_votes
@@ -676,7 +676,7 @@ fn write_kw_entry(buf: &mut BytesMut, entry: &KadKeywordEntryWire) {
     buf.put_slice(&tmp);
 }
 
-/// Encodes a `KADEMLIA2_SEARCH_RES` keyword response over borrowed entries.
+/// Codifica una respuesta de palabras clave `KADEMLIA2_SEARCH_RES` sobre entradas prestadas.
 fn encode_search_keyword_res_refs(
     keyword_hash: &KadIdBytes,
     entries: &[&KadKeywordEntryWire],
@@ -703,10 +703,10 @@ fn encode_search_keyword_res_impl<'a>(
 }
 
 // ---------------------------------------------------------------------------
-// Kad notes (file comments / ratings)
+// Notas Kad (comentarios / valoraciones de archivos)
 // ---------------------------------------------------------------------------
 
-/// Encodes a `KADEMLIA2_SEARCH_NOTES_REQ` (0x35):
+/// Codifica un `KADEMLIA2_SEARCH_NOTES_REQ` (0x35):
 /// `[target_file_hash:16][file_size:u64]`.
 pub fn encode_search_notes_req_payload(target_file_hash: &KadIdBytes, file_size: u64) -> Bytes {
     let mut buf = kad_buf(KADEMLIA2_SEARCH_NOTES_REQ, 26);
@@ -715,9 +715,9 @@ pub fn encode_search_notes_req_payload(target_file_hash: &KadIdBytes, file_size:
     buf.freeze()
 }
 
-/// Encodes a notes search response on the unified `KADEMLIA2_SEARCH_RES`
-/// (0x3B) form — the exact wire shape eMule `CIndexed::SendValidNoteResult`
-/// emits: `[sender_id:16][target:16][count:u16]` then per entry
+/// Codifica una respuesta de búsqueda de notas en la forma unificada `KADEMLIA2_SEARCH_RES`
+/// (0x3B) — la forma exacta en el cable que emite eMule `CIndexed::SendValidNoteResult`:
+/// `[sender_id:16][target:16][count:u16]` y después, por entrada,
 /// `[source_id:16][tag_count:u8][tags]`.
 ///
 /// Devuelve `None` si alguna etiqueta falla el codificador acotado (cadenas sobredimensionadas,
@@ -753,7 +753,7 @@ pub fn encode_search_notes_res(
     Some(buf.freeze())
 }
 
-/// Encodes a `KADEMLIA2_PUBLISH_NOTES_REQ` (0x45):
+/// Codifica un `KADEMLIA2_PUBLISH_NOTES_REQ` (0x45):
 /// `[target_file_hash:16][source_id:16][tag_count:u8][tags]`.
 pub fn encode_publish_notes_req(
     target_file_hash: &KadIdBytes,
@@ -776,8 +776,8 @@ pub fn encode_publish_notes_req(
     Some(buf.freeze())
 }
 
-/// Encodes a note tag list as a standalone blob (`[tag_count:u8][tags]`) for
-/// persistence; `decode_note_tags_blob` reverses it.
+/// Codifica una lista de etiquetas de notas como bloque autónomo (`[tag_count:u8][tags]`) para
+/// persistencia; `decode_note_tags_blob` hace la operación inversa.
 pub fn encode_note_tags_blob(
     tags: &[crate::ed2k::tags::Ed2kTag],
     unknown_tags: &[crate::ed2k::tags::RawTag],
@@ -799,7 +799,7 @@ pub fn encode_note_tags_blob(
     Some(out)
 }
 
-/// Encodes a `KADEMLIA2_PUBLISH_RES` (0x4B) for notes:
+/// Codifica un `KADEMLIA2_PUBLISH_RES` (0x4B) para notas:
 /// `[target_file_hash:16][load:u8]`.
 pub fn encode_publish_notes_res(target_file_hash: &KadIdBytes, load: u8) -> Bytes {
     let mut buf = kad_buf(KADEMLIA2_PUBLISH_RES, 19);

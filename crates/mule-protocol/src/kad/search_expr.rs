@@ -100,12 +100,12 @@ pub enum KadSearchExpression {
 }
 
 impl KadSearchExpression {
-    /// Parses a trailing search-expression tree from `data`
-    /// (`CreateSearchExpressionTree`). Trailing bytes after a complete tree
-    /// are ignored, like eMule reading from a stream. Returns an
-    /// `Ed2kParseError` on malformed or truncated input, unknown operators,
+    /// Analiza un árbol de expresión de búsqueda situado al final de `data`
+    /// (`CreateSearchExpressionTree`). Los bytes sobrantes tras un árbol completo
+    /// se ignoran, igual que eMule al leer de un flujo. Devuelve un
+    /// `Ed2kParseError` ante entradas malformadas o truncadas, operadores desconocidos
     /// o árboles más profundos que `MAX_SEARCH_EXPR_DEPTH` — el llamador debe descartar
-    /// the datagram, like eMule's `try/catch` in
+    /// el datagrama, igual que el `try/catch` de eMule en
     /// `Process_KADEMLIA2_SEARCH_KEY_REQ`.
     pub fn parse(protocol: u8, opcode: u8, data: &[u8]) -> Result<Self, Ed2kParseError> {
         let mut cur = Cursor {

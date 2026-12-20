@@ -17,7 +17,7 @@ use mule_protocol::ed2k::{
 };
 use mule_protocol::framing::PacketCodec;
 
-use super::types::{InboundListenerService, MAX_READ_BUFFER_SIZE};
+use super::types::{InboundListenerService, INITIAL_READ_BUFFER_SIZE, MAX_READ_BUFFER_SIZE};
 
 impl InboundListenerService {
     /// Construye las etiquetas completas de capacidad para `OP_HELLO` y `OP_HELLO_ANSWER`.
@@ -231,7 +231,7 @@ impl InboundListenerService {
             }
         };
 
-        let mut read_buf = BytesMut::with_capacity(65536);
+        let mut read_buf = BytesMut::with_capacity(INITIAL_READ_BUFFER_SIZE);
         let mut raw_buf = [0u8; 8192];
         let codec = PacketCodec::new();
         let decoder = Ed2kDecoder::default();
@@ -722,7 +722,7 @@ impl InboundListenerService {
         }
 
         // Leer OP_HELLO_ANSWER.
-        let mut read_buf = BytesMut::with_capacity(65536);
+        let mut read_buf = BytesMut::with_capacity(INITIAL_READ_BUFFER_SIZE);
         let mut raw_buf = [0u8; 8192];
         let remote_str = target.to_string();
         let answer = tokio::time::timeout(Duration::from_secs(8), async {

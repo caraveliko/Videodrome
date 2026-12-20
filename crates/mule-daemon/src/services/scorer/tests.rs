@@ -501,6 +501,61 @@ fn test_viaje_a_la_luna_1902_silent_matches_and_not_rejected() {
 }
 
 #[test]
+fn test_silent_in_title_does_not_bypass_foreign_language_filter() {
+    let ita_release = "[TV] Silent Night 1x06 [2026] - Episodio 06 [ITA-POL.SubITA-POL.1080p.WEB-DLMux.DDP5.1.HEVC-KaBiNO].mkv";
+    let scored_ita = evaluate_release(
+        ita_release,
+        "ed2k",
+        "ed2k://|file|silent|1395864371|0123456789abcdef0123456789abcdef|/",
+        "0123456789abcdef0123456789abcdef",
+        1_395_864_371, // 1.3 GB
+        8,
+        "eD2k/Kad",
+        false,
+        "1080p-es",
+        "es",
+    );
+    assert!(
+        scored_ita.is_rejected,
+        "Una descarga ITA/POL con 'Silent' en el título debe descartarse"
+    );
+    assert_eq!(scored_ita.language, "Foreign");
+
+    // También debe rechazar un episodio moderno con 'Silent' en el título y tamaño sospechosamente pequeño (no aplica 35 MB de cine mudo)
+    let small_release = "[TV] Silent Night 1x06 [2026] 1080p Castellano.mkv";
+    let scored_small = evaluate_release(
+        small_release,
+        "ed2k",
+        "ed2k://|file|silent_small|62914560|0123456789abcdef0123456789abcdef|/",
+        "0123456789abcdef0123456789abcdef",
+        60 * 1024 * 1024, // 60 MB (< 180 MB mínimo 1080p H.264)
+        5,
+        "eD2k/Kad",
+        false,
+        "1080p-es",
+        "es",
+    );
+    assert!(scored_small.is_rejected);
+
+    // Un lanzamiento sin idioma con 'Silent' en el título tampoco debe aceptarse como VOSE
+    let unknown_release = "Silent Night 1x06 2026 1080p WEB-DL.mkv";
+    let scored_unknown = evaluate_release(
+        unknown_release,
+        "ed2k",
+        "ed2k://|file|silent_unk|1395864371|0123456789abcdef0123456789abcdef|/",
+        "0123456789abcdef0123456789abcdef",
+        1_395_864_371,
+        5,
+        "eD2k/Kad",
+        false,
+        "1080p-es",
+        "es",
+    );
+    assert!(scored_unknown.is_rejected);
+    assert_eq!(scored_unknown.language, "Unknown");
+}
+
+#[test]
 fn test_roan_inish_matches_spanish_distribution_title() {
     let cand = "El.secreto.de.la.isla.de.las.focas.(John.Sayles,1994).(Spanish.English.Subs).WEBRip.1080p.x265-AC3.AAC.mkv";
     assert!(matches_release(

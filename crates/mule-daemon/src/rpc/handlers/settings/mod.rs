@@ -98,6 +98,7 @@ const KNOWN_SETTINGS_KEYS: &[&str] = &[
     "subtitlesMinScore",
     "subtitlesAutoSync",
     "opensubtitlesApiKey",
+    "tmdbApiKey",
     "cleanerEnabled",
     "mcpEnabled",
     "mcpToolProfile",

@@ -848,6 +848,24 @@ pub async fn handle_settings_set(
             keys.push("opensubtitlesApiKey");
         }
     }
+    if let Some(val) = params.get("tmdbApiKey") {
+        let key = val
+            .as_str()
+            .ok_or_else(|| JsonRpcError::invalid_params("Invalid 'tmdbApiKey'"))?
+            .trim();
+        if key != super::get::MASKED_SECRET_SENTINEL {
+            state
+                .downloads
+                .lock()
+                .await
+                .set_setting("tmdb_api_key", key)?;
+            state
+                .media_metadata
+                .set_tmdb_api_key((!key.is_empty()).then(|| key.to_string()))
+                .await;
+            keys.push("tmdbApiKey");
+        }
+    }
     if let Some(val) = params.get("playerAccelMode") {
         let mode = val
             .as_str()

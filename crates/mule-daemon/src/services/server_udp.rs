@@ -326,6 +326,7 @@ impl ServerUdpService {
 
     /// Envía `OP_GLOBGETSOURCES2` al puerto UDP de un servidor para `file_hash`.
     /// Convencionalmente, `server_udp_addr` es `server_tcp_addr` con puerto + 4.
+    /// Para archivos mayores de 4 GiB utiliza el formato extendido de 64 bits (`0u32 + size:u64`).
     pub async fn send_glob_get_sources(
         &self,
         server_udp_addr: SocketAddr,
@@ -336,10 +337,19 @@ impl ServerUdpService {
         let Some(socket) = socket else {
             return false;
         };
-        let size32 = file_size.min(u32::MAX as u64) as u32;
-        let pkt = server_udp::encode_glob_get_sources2(file_hash, size32);
+        let pkt = server_udp::encode_glob_get_sources2(file_hash, file_size);
+        let large_file = file_size > u32::MAX as u64;
         match socket.send_to(&pkt, server_udp_addr).await {
-            Ok(_) => true,
+            Ok(_) => {
+                if large_file {
+                    tracing::debug!(
+                        "Server UDP: sent OP_GLOBGETSOURCES2 (large_file=true, size={file_size}) to {server} for {}",
+                        hex::encode(file_hash),
+                        server = log_server_addr(server_udp_addr)
+                    );
+                }
+                true
+            }
             Err(e) => {
                 tracing::debug!(
                     "Server UDP: send_glob_get_sources to {server} failed: {e}",

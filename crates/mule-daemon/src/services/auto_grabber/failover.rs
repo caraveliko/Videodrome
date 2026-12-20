@@ -320,69 +320,6 @@ impl AutoGrabber {
         candidates
     }
 
-    /// Busca candidatos de paquete de temporada en modo Castellano de España estricto.
-    async fn search_strict_castilian_season_packs(
-        state: &AppState,
-        aggregator: &IndexerAggregator,
-        ag_state: &AutoGrabberState,
-        item: &MediaItem,
-        season_num: u32,
-    ) -> Vec<ScoredRelease> {
-        let search_title = strip_trailing_year_suffix(&item.title);
-        let es_variants =
-            spanish_title_search_variants(search_title, item.original_title.as_deref());
-
-        let mut pack_queries = vec![
-            format!("{search_title} Temporada {season_num} Castellano"),
-            format!("{search_title} Temporada {season_num}"),
-            format!("{search_title} S{season_num:02} Castellano"),
-            format!("{search_title} S{season_num:02}"),
-        ];
-        for es_t in &es_variants {
-            pack_queries.push(format!("{es_t} Temporada {season_num}"));
-            pack_queries.push(format!("{es_t} S{season_num:02}"));
-        }
-
-        let futs = pack_queries
-            .iter()
-            .map(|q| aggregator.search_all(state, q, false, &item.quality_profile));
-        let batches = join_all(futs).await;
-
-        let mut seen_links = HashSet::new();
-        let mut packs = Vec::new();
-        for rels in batches {
-            for r in rels {
-                if !seen_links.insert(r.link.clone()) {
-                    continue;
-                }
-                if r.is_rejected
-                    || is_single_video_file_ed2k(&r.title, &r.protocol)
-                    || ag_state.is_release_blacklisted(&item.id, &r.hash, &r.title)
-                {
-                    continue;
-                }
-                if matches_season_pack_release(
-                    &r.title,
-                    &item.title,
-                    item.original_title.as_deref(),
-                    item.year,
-                    season_num,
-                ) {
-                    packs.push(r);
-                }
-            }
-        }
-
-        apply_strict_castilian_filter(&mut packs);
-        packs.retain(|r| !r.is_rejected && r.score >= MIN_SEASON_PACK_SCORE);
-        packs.sort_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then_with(|| b.sources.cmp(&a.sources))
-        });
-        packs
-    }
-
     fn candidate_to_json(r: &ScoredRelease) -> Value {
         json!({
             "title": r.title,
@@ -463,114 +400,17 @@ impl AutoGrabber {
                 ));
             }
 
-            let pack_candidates = Self::search_strict_castilian_season_packs(
-                state, aggregator, &ag_state, &item, s_num,
-            )
-            .await;
-            let candidates_json: Vec<Value> = pack_candidates
-                .iter()
-                .map(Self::candidate_to_json)
-                .collect();
-
             if !auto_grab {
                 return Ok(json!({
                     "success": true,
                     "mode": "preview",
-                    "recommendedIndex": if candidates_json.is_empty() { Value::Null } else { json!(0) },
-                    "candidates": candidates_json,
+                    "recommendedIndex": Value::Null,
+                    "candidates": [],
                     "blacklistedCount": blacklisted_count,
                 }));
             }
 
-            if let Some(best_pack) = pack_candidates.into_iter().next() {
-                let target_dest = {
-                    let dl_svc = state.downloads.lock().await;
-                    dl_svc
-                        .get_setting("default_download_directory")
-                        .ok()
-                        .flatten()
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| state.config.default_download_dir.clone())
-                };
-                let now = now_ms();
-                let pack_dl_id = if best_pack.protocol == "ed2k" {
-                    let mut dl_svc = state.downloads.lock().await;
-                    dl_svc
-                        .add_ed2k_link(
-                            &best_pack.link,
-                            &target_dest,
-                            AllocationPolicy::SparseIfSupported,
-                            Some("tv".to_string()),
-                        )
-                        .map_err(|e| format!("eD2k grab error: {e}"))?
-                        .id
-                        .to_string()
-                } else {
-                    let torrent_engine = state
-                        .torrent_engine()
-                        .await
-                        .map_err(|e| format!("BitTorrent engine error: {e}"))?;
-                    torrent_engine
-                        .add_url(&best_pack.link, Some(target_dest), Some("tv".to_string()))
-                        .await
-                        .map_err(|e| format!("BitTorrent grab error: {e}"))?
-                        .info_hash
-                };
-
-                let covered_nums = extract_tv_episode_numbers(&best_pack.title, s_num);
-                let mut linked_eps = 0usize;
-                {
-                    let dl_svc = state.downloads.lock().await;
-                    for sep in &season_eps {
-                        if covered_nums.is_empty() || covered_nums.contains(&sep.episode_number) {
-                            let _ = dl_svc.db().update_episode_status(
-                                &sep.id,
-                                "downloading",
-                                None,
-                                Some(&pack_dl_id),
-                                now,
-                            );
-                            linked_eps += 1;
-                        }
-                    }
-                    let _ = dl_svc.db().update_media_status(
-                        &item.id,
-                        "downloading",
-                        Some(&pack_dl_id),
-                        now,
-                    );
-                }
-
-                let pack_msg = format!(
-                    "Sustitución verificada T.{s_num:02}: '{}' [{} · {} · {} pts]",
-                    best_pack.title, best_pack.quality, best_pack.language, best_pack.score
-                );
-                let show_diag = ag_state.diagnostics.entry(item.id.clone()).or_default();
-                show_diag.last_search_ms = now;
-                show_diag.last_status = "language_failover".to_string();
-                show_diag.summary_message = pack_msg;
-                Self::save_state(state, &ag_state).await;
-
-                return Ok(json!({
-                    "success": true,
-                    "mode": "auto",
-                    "isSeasonPack": true,
-                    "linkedEpisodes": linked_eps,
-                    "grabbed": {
-                        "title": best_pack.title,
-                        "protocol": best_pack.protocol,
-                        "quality": best_pack.quality,
-                        "language": best_pack.language,
-                        "score": best_pack.score,
-                        "castilianConfidence": castilian_confidence_level(&best_pack),
-                        "downloadId": pack_dl_id,
-                    },
-                    "candidates": candidates_json,
-                    "blacklistedCount": blacklisted_count,
-                }));
-            }
-
-            // Respaldo episodio a episodio en Castellano estricto si no hay pack de temporada
+            // Reemplazo episodio a episodio en Castellano estricto (sin packs de temporada)
             let mut grabbed_eps = Vec::new();
             for ep in &season_eps {
                 let ep_candidates = Self::search_strict_castilian_candidates(

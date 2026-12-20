@@ -62,8 +62,8 @@ pub struct KadHelloReq {
     pub version: u8,
     /// Puerto TCP del emisor (0 si no tiene).
     pub tcp_port: u16,
-    /// `TAG_KADMISCOPTIONS` byte if present (Kad >= 8): bit0 UDP firewalled,
-    /// bit1 TCP firewalled, bit2 = requesting `KADEMLIA2_HELLO_RES_ACK`.
+    /// Byte `TAG_KADMISCOPTIONS` si está presente (Kad >= 8): bit 0 UDP tras cortafuegos,
+    /// bit 1 TCP tras cortafuegos, bit 2 = solicita `KADEMLIA2_HELLO_RES_ACK`.
     pub misc_options: Option<u8>,
 }
 
@@ -181,7 +181,7 @@ pub struct KadSourceWire {
     pub tcp_port: u16,
     /// Flags de cifrado/capacidad.
     pub encryption: u8,
-    /// Buddy Kad ID advertised via `TAG_BUDDYHASH`/`FT_BUDDYHASH` (0xF8) —
+    /// ID de buddy Kad anunciado mediante `TAG_BUDDYHASH`/`FT_BUDDYHASH` (0xF8) —
     /// presente en fuentes LowID alcanzables únicamente mediante un contacto
     /// buddy callback (`KADEMLIA_CALLBACK_REQ`).
     pub buddy_id: Option<KadIdBytes>,
@@ -218,8 +218,8 @@ pub struct KadPublishSourceReq {
     pub contact: KadContactWire,
     /// Tamaño del archivo en bytes.
     pub file_size: u64,
-    /// Publisher's connect-options byte (`TAG_ENCRYPTION` 0xF3, eMule
-    /// `GetMyConnectOptions`): crypt bits 0-2, direct-UDP-callback bit 3.
+    /// Byte de opciones de conexión del publicador (`TAG_ENCRYPTION` 0xF3, eMule
+    /// `GetMyConnectOptions`): bits de cifrado 0-2, bit 3 de callback UDP directo.
     /// 0 cuando el publicador no incluyó la etiqueta.
     pub encryption: u8,
 }
@@ -231,176 +231,176 @@ pub struct KadPublishSourceRes {
     pub target_file_hash: KadIdBytes,
     /// Código de estado del resultado (0 = éxito).
     pub status: u8,
-    /// Trailing options byte bit 0 (`KademliaUDPListener.cpp:1438`) — the
-    /// indexer requests a `KADEMLIA2_PUBLISH_RES_ACK` datagram in return.
-    /// "For future use": no released client sets it today.
+    /// Bit 0 del byte de opciones final (`KademliaUDPListener.cpp:1438`): el
+    /// indexador solicita a cambio un datagrama `KADEMLIA2_PUBLISH_RES_ACK`.
+    /// «Para uso futuro»: ningún cliente publicado lo activa hoy.
     pub request_ack: bool,
 }
 
-/// Kad version that introduced AICH root hashes in keyword storage —
+/// Versión de Kad que introdujo los hashes raíz AICH en el almacén de palabras clave —
 /// eMule `KADEMLIA_VERSION9_50a` (`Opcodes.h`).
 pub const KADEMLIA_VERSION_AICH: u8 = 9;
 
-/// Current Kad protocol version — eMule `KADEMLIA_VERSION` (`Opcodes.h`),
-/// advertised by eMule 0.72a.
+/// Versión actual del protocolo Kad — eMule `KADEMLIA_VERSION` (`Opcodes.h`),
+/// anunciada por eMule 0.72a.
 pub const KADEMLIA_VERSION_CURRENT: u8 = 10;
 
-/// `TAG_KADAICHHASHPUB` (`\x36`) — BSOB carrying the publisher's 20-byte
-/// AICH root hash inside a `PUBLISH_KEY_REQ` keyword entry. Introduced by
-/// Kad v9 (`KADEMLIA_VERSION9_50a`, eMule `Opcodes.h`).
+/// `TAG_KADAICHHASHPUB` (`\x36`): BSOB que transporta el hash raíz AICH de
+/// 20 bytes del publicador dentro de una entrada de palabra clave `PUBLISH_KEY_REQ`.
+/// Introducido en Kad v9 (`KADEMLIA_VERSION9_50a`, eMule `Opcodes.h`).
 pub const TAG_KADAICHHASH_PUB: u8 = 0x36;
 
-/// `TAG_KADAICHHASHRESULT` (`\x37`) — BSOB carrying the AICH popularity
-/// histogram synthesized by the storing node inside `SEARCH_RES` keyword
-/// results (eMule `CKeyEntry::WriteTagListWithPublishInfo`).
+/// `TAG_KADAICHHASHRESULT` (`\x37`): BSOB que transporta el histograma de
+/// popularidad AICH sintetizado por el nodo de almacenamiento dentro de los
+/// resultados de palabra clave `SEARCH_RES` (eMule `CKeyEntry::WriteTagListWithPublishInfo`).
 pub const TAG_KADAICHHASH_RESULT: u8 = 0x37;
 
-/// `TAG_PUBLISHINFO` (`\x33`) — u32 `<names u8><publishers u8><trust×100 u16>`
-/// appended by the storing node to keyword search results.
+/// `TAG_PUBLISHINFO` (`\x33`): u32 `<names u8><publishers u8><trust×100 u16>`
+/// añadido por el nodo de almacenamiento a los resultados de búsqueda por palabra clave.
 pub const TAG_PUBLISHINFO: u8 = 0x33;
 
-/// 20-byte AICH root hash (SHA-1) as published via `TAG_KADAICHHASHPUB`.
+/// Hash raíz AICH (SHA-1) de 20 bytes, tal como se publica mediante `TAG_KADAICHHASHPUB`.
 pub const AICH_ROOT_HASH_SIZE: usize = 20;
 
-/// Maximum byte size of the `TAG_KADAICHHASHRESULT` BSOB written by eMule
-/// (`CKeyEntry::WriteTagListWithPublishInfo` writes into a 255-byte buffer
+/// Tamaño máximo en bytes del BSOB `TAG_KADAICHHASHRESULT` escrito por eMule
+/// (`CKeyEntry::WriteTagListWithPublishInfo` escribe en un búfer de 255 bytes
 /// y reserva un byte para el prefijo de recuento).
 pub const MAX_AICH_RESULT_BSOB: usize = 255;
 
-/// Maximum AICH hashes written into one `TAG_KADAICHHASHRESULT` BSOB —
-/// eMule detiene el conteo cuando el siguiente par `<u8 pop><20B hash>` superaría
-/// the payload past 250 bytes (`WriteTagListWithPublishInfo`), yielding at
-/// most 11 entries (`1 + 21*11 = 232`).
+/// Máximo de hashes AICH escritos en un solo BSOB `TAG_KADAICHHASHRESULT`:
+/// eMule detiene el conteo cuando el siguiente par `<u8 pop><20B hash>` haría
+/// superar los 250 bytes de carga útil (`WriteTagListWithPublishInfo`), lo que
+/// produce como máximo 11 entradas (`1 + 21*11 = 232`).
 pub const MAX_AICH_RESULT_VOTES: usize = 11;
 
-/// One AICH root hash and its publisher popularity inside
+/// Un hash raíz AICH y su popularidad de publicadores dentro de
 /// `TAG_KADAICHHASHRESULT` (`<u8 count><u8 pop><20B hash>…`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AichHashVote {
-    /// Number of distinct publishers claiming this root hash.
+    /// Número de publicadores distintos que reclaman este hash raíz.
     pub popularity: u8,
-    /// 20-byte AICH root hash.
+    /// Hash raíz AICH de 20 bytes.
     pub root: [u8; AICH_ROOT_HASH_SIZE],
 }
 
-/// Wire representation of a keyword search entry.
+/// Representación en cable de una entrada de búsqueda por palabra clave.
 ///
-/// Not `Eq` because `tags` may contain `Float32` values.
+/// No implementa `Eq` porque `tags` puede contener valores `Float32`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KadKeywordEntryWire {
-    /// 128-bit file hash.
+    /// Hash de archivo de 128 bits.
     pub file_hash: KadIdBytes,
-    /// File name (UTF-8).
+    /// Nombre de archivo (UTF-8).
     pub file_name: String,
     /// Tamaño del archivo en bytes.
     pub file_size: u64,
-    /// Number of sources advertising this file.
+    /// Número de fuentes que anuncian este archivo.
     pub source_count: u32,
-    /// Published metadata tag list retained verbatim from `PUBLISH_KEY_REQ`
-    /// or the `SEARCH_RES` tag list (eMule `CKeyEntry::m_listTag`). Used to
-    /// evaluate restrictive search expressions
-    /// (`CKeyEntry::SearchTermsMatch`). Vacío para entradas decodificadas desde
-    /// legacy flat format.
+    /// Lista de etiquetas de metadatos publicadas, conservada tal cual de `PUBLISH_KEY_REQ`
+    /// o de la lista de etiquetas de `SEARCH_RES` (eMule `CKeyEntry::m_listTag`). Se usa para
+    /// evaluar expresiones de búsqueda restrictivas
+    /// (`CKeyEntry::SearchTermsMatch`). Vacía para entradas decodificadas desde el
+    /// formato plano heredado.
     pub tags: Vec<Ed2kTag>,
-    /// `TAG_KADAICHHASHPUB` (0x36) decoded from a `PUBLISH_KEY_REQ` entry —
+    /// `TAG_KADAICHHASHPUB` (0x36) decodificado de una entrada `PUBLISH_KEY_REQ`:
     /// el hash raíz AICH que el publicador declara para este archivo (Kad v9+).
-    /// Never set on entries received via `SEARCH_RES` (eMule ignores/strips
-    /// the pub tag in results); the encoder emits it only for our own
-    /// publish requests.
+    /// Nunca se fija en entradas recibidas mediante `SEARCH_RES` (eMule ignora o elimina
+    /// la etiqueta de publicación en los resultados); el codificador solo lo emite en
+    /// nuestras propias peticiones de publicación.
     pub aich_pub: Option<[u8; AICH_ROOT_HASH_SIZE]>,
-    /// `TAG_KADAICHHASHRESULT` (0x37) histogram decoded from a `SEARCH_RES`
-    /// entrada, o sintetizado por el nodo de almacenamiento al servir resultados.
-    /// Entries with `popularity == 0` are filtered on decode (eMule
+    /// Histograma `TAG_KADAICHHASHRESULT` (0x37) decodificado de una entrada `SEARCH_RES`,
+    /// o sintetizado por el nodo de almacenamiento al servir resultados.
+    /// Las entradas con `popularity == 0` se filtran al decodificar (eMule
     /// `ProcessResultKeyword`).
     pub aich_votes: Vec<AichHashVote>,
-    /// `TAG_PUBLISHINFO` (0x33) raw u32 decoded from a `SEARCH_RES` entry,
+    /// u32 en bruto de `TAG_PUBLISHINFO` (0x33) decodificado de una entrada `SEARCH_RES`,
     /// o sintetizado por el nodo de almacenamiento al servir resultados.
     pub publish_info: Option<u32>,
 }
 
-/// Kad2 Search Keyword Request (0x33).
+/// Petición Kad2 Search Keyword (0x33).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KadSearchKeywordReq {
-    /// 128-bit MD4 hash of the keyword.
+    /// Hash MD4 de 128 bits de la palabra clave.
     pub keyword_hash: KadIdBytes,
-    /// `start_pos & 0x8000` on the wire — the requester appended a
-    /// restrictive search-expression tree (`CreateSearchExpressionTree`).
+    /// `start_pos & 0x8000` en el cable: el solicitante añadió un
+    /// árbol de expresión de búsqueda restrictiva (`CreateSearchExpressionTree`).
     pub restrictive: bool,
-    /// Start position for pagination (`start_pos & 0x7FFF` on the wire).
+    /// Posición inicial para la paginación (`start_pos & 0x7FFF` en el cable).
     pub start_pos: u16,
     /// Bytes en bruto de la expresión de búsqueda tras la petición cuando `restrictive`
-    /// is set. Bounded by the frame limit. Parsed via
-    /// `crate::kad::search_expr::KadSearchExpression` and applied by the
-    /// daemon before pagination (eMule `StartSearchTermsMatch`).
+    /// está activo. Acotados por el límite de trama. Se analizan mediante
+    /// `crate::kad::search_expr::KadSearchExpression` y los aplica el
+    /// demonio antes de la paginación (eMule `StartSearchTermsMatch`).
     pub search_expression: Option<Vec<u8>>,
 }
 
-/// Kad2 Search Keyword Response (0x3B, unified search response, or legacy 0x2C).
+/// Respuesta Kad2 Search Keyword (0x3B, respuesta de búsqueda unificada, o heredada 0x2C).
 ///
-/// Not Eq: entries carry metadata tags which may be floats.
+/// No implementa `Eq`: las entradas llevan etiquetas de metadatos que pueden ser flotantes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KadSearchKeywordRes {
-    /// 128-bit MD4 hash of the keyword.
+    /// Hash MD4 de 128 bits de la palabra clave.
     pub keyword_hash: KadIdBytes,
-    /// Discovered file entries.
+    /// Entradas de archivos descubiertas.
     pub entries: Vec<KadKeywordEntryWire>,
 }
 
-/// Kad2 Publish Keyword Request (0x43).
+/// Petición Kad2 Publish Keyword (0x43).
 ///
-/// Not Eq: entries carry metadata tags which may be floats.
+/// No implementa `Eq`: las entradas llevan etiquetas de metadatos que pueden ser flotantes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KadPublishKeywordReq {
-    /// 128-bit MD4 hash of the keyword.
+    /// Hash MD4 de 128 bits de la palabra clave.
     pub keyword_hash: KadIdBytes,
-    /// File entries published for this keyword.
+    /// Entradas de archivos publicadas para esta palabra clave.
     pub entries: Vec<KadKeywordEntryWire>,
 }
 
-/// Kad2 Firewall UDP test packet (0x62).
-/// Sent by a Kad contact in response to a TCP `OP_FWCHECKUDPREQ`, to probe
-/// whether the requester's Kad UDP port is reachable (eMule
+/// Paquete de prueba de cortafuegos UDP de Kad2 (0x62).
+/// Lo envía un contacto Kad en respuesta a un `OP_FWCHECKUDPREQ` por TCP, para sondear
+/// si el puerto UDP de Kad del solicitante es alcanzable (eMule
 /// `Process_KADEMLIA2_FIREWALLUDP` / `ProcessFirewallCheckUDPRequest`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KadFirewallUdp {
-    /// Error/already-known flag (0 = clean result, non-zero = remote reported
-    /// de que el resultado puede estar sesgado y la prueba debe descartarse).
+    /// Indicador de error o resultado ya conocido (0 = resultado limpio, distinto de cero = el remoto
+    /// informó de que el resultado puede estar sesgado y la prueba debe descartarse).
     pub error_code: u8,
     /// Puerto UDP sondeado (puerto Kad interno o externo del solicitante).
     pub udp_port: u16,
 }
 
-/// Kad2 Publish Keyword Response (0x4B, unified publish response).
+/// Respuesta Kad2 Publish Keyword (0x4B, respuesta de publicación unificada).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KadPublishKeywordRes {
-    /// 128-bit MD4 hash of the keyword.
+    /// Hash MD4 de 128 bits de la palabra clave.
     pub keyword_hash: KadIdBytes,
-    /// Status code (0 = success).
+    /// Código de estado (0 = éxito).
     pub status: u8,
 }
 
-/// Kad buddy search request (0x51) — a firewalled client asks us to act as
-/// its buddy (`Process_KADEMLIA_FINDBUDDY_REQ`).
+/// Petición de búsqueda de buddy de Kad (0x51): un cliente tras cortafuegos nos pide actuar
+/// como su buddy (`Process_KADEMLIA_FINDBUDDY_REQ`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KadFindBuddyReq {
     /// ID de amigo bajo el cual el solicitante desea registrarse (su destino de contacto).
     pub buddy_id: KadIdBytes,
-    /// Requester's Kad client ID.
+    /// ID de cliente Kad del solicitante.
     pub user_id: KadIdBytes,
     /// Puerto TCP de escucha del solicitante (de donde procederá el enlace de amigo).
     pub tcp_port: u16,
 }
 
-/// Kad buddy search response (0x5A) — acceptance of a buddy request.
+/// Respuesta de búsqueda de buddy de Kad (0x5A): aceptación de una petición de buddy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KadFindBuddyRes {
-    /// Echoed buddy ID.
+    /// ID de buddy devuelto tal cual.
     pub buddy_id: KadIdBytes,
-    /// Responder's Kad client ID.
+    /// ID de cliente Kad del respondedor.
     pub client_id: KadIdBytes,
-    /// Responder's TCP listening port (buddy connects there).
+    /// Puerto TCP de escucha del respondedor (el buddy conecta allí).
     pub tcp_port: u16,
-    /// Connection option flags (post-0.49a senders; 0 when absent).
+    /// Indicadores de opciones de conexión (emisores posteriores a 0.49a; 0 si faltan).
     pub connect_options: u8,
 }
 
@@ -446,8 +446,8 @@ pub const MAX_NOTE_SEARCH_RESULTS: usize = 150;
 /// `KADEMLIA2_SEARCH_RES` (0x3B) y `KADEMLIA2_PUBLISH_NOTES_REQ` (0x45).
 #[derive(Debug, Clone, PartialEq)]
 pub struct KadNoteWire {
-    /// Publisher's Kad ID (`m_uSourceID`) — the "answer hash" in search
-    /// results, the `source` field in publish requests.
+    /// ID de Kad del publicador (`m_uSourceID`): el «hash de respuesta» en los resultados
+    /// de búsqueda y el campo `source` en las peticiones de publicación.
     pub source_id: KadIdBytes,
     /// Etiquetas tipadas (filename, filesize, description, rating, …).
     pub tags: Vec<Ed2kTag>,
@@ -542,7 +542,7 @@ pub struct KadPublishNotesReq {
     pub source_id: KadIdBytes,
     /// Etiquetas de notas (tipadas).
     pub tags: Vec<Ed2kTag>,
-    /// Unrecognized tags preserved raw.
+    /// Etiquetas no reconocidas conservadas en bruto.
     pub unknown_tags: Vec<RawTag>,
 }
 

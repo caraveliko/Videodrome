@@ -6,29 +6,52 @@
 //! con soporte multi-audio, limitación de calidad y aceleración por hardware o software.
 //! No empaqueta códecs propietarios; delega íntegramente en el binario del sistema si existe.
 
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, UNIX_EPOCH};
 
 use axum::{
     body::Body,
     http::{header, StatusCode},
     response::{IntoResponse, Response},
 };
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStdout, Command};
-use tokio::sync::OnceCell;
+use tokio::sync::{mpsc, OnceCell};
 
 use super::ffmpeg_locator::resolve_media_binary;
 
 /// Caché en memoria de los aceleradores hardware detectados por `ffmpeg -hwaccels`.
 static HW_ACCELS_CACHE: OnceCell<Vec<String>> = OnceCell::const_new();
 
-/// Tamaño de bloque leído desde la salida estándar de `ffmpeg` (64 KiB).
-const FFMPEG_STREAM_CHUNK_BYTES: usize = 64 * 1024;
+/// Conjunto de aceleradores hardware que han fallado al abrir el codificador en esta sesión,
+/// para evitar penalizaciones repetidas en cada salto temporal (*seek*).
+static FAILED_HW_ACCELS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+/// Entrada cacheada de inspección `ffprobe` validada por tamaño y fecha de modificación.
+#[derive(Clone)]
+struct CachedProbeEntry {
+    size_bytes: u64,
+    modified_ms: u128,
+    summary: MediaProbeSummary,
+}
+
+/// Caché en memoria de resultados de `ffprobe` para evitar relanzarlo en cada petición `Range`.
+static PROBE_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedProbeEntry>>> = OnceLock::new();
+
+/// Número máximo de entradas conservadas en la caché de `ffprobe`.
+const MAX_PROBE_CACHE_ENTRIES: usize = 128;
+
+/// Tamaño de bloque leído desde la salida estándar de `ffmpeg` (256 KiB).
+const FFMPEG_STREAM_CHUNK_BYTES: usize = 256 * 1024;
+
+/// Número máximo de bloques pre-cargados en memoria entre `ffmpeg` y la respuesta HTTP (32 × 256 KiB = 8 MiB).
+const FFMPEG_READAHEAD_CHUNKS: usize = 32;
 
 /// Tiempo máximo permitido para que `ffprobe` inspeccione un archivo local (ms).
 const FFPROBE_TIMEOUT_MS: u64 = 4_000;
@@ -40,10 +63,22 @@ const FFMPEG_HWACCEL_TIMEOUT_MS: u64 = 2_000;
 const TRANSCODE_AUDIO_BITRATE: &str = "192k";
 
 /// Factor de calidad constante (CRF) para transcodificación H.264 rápida por software.
-const TRANSCODE_VIDEO_CRF: &str = "23";
+const TRANSCODE_VIDEO_CRF: &str = "26";
 
-/// Número máximo de hilos de CPU en codificación por software para contener el consumo.
-const SOFTWARE_TRANSCODE_THREADS: &str = "2";
+/// Número de hilos de CPU en codificación por software (`0` = automático, usa todos los núcleos).
+const SOFTWARE_TRANSCODE_THREADS: &str = "0";
+
+/// Preset de `libx264` priorizando fluidez sostenida en tiempo real (> 1.4× en ARM Cortex-A76).
+const SOFTWARE_TRANSCODE_PRESET: &str = "ultrafast";
+
+/// Intervalo máximo entre fotogramas clave (*GOP*) para emitir fragmentos MP4 cada ~2 s.
+const SOFTWARE_TRANSCODE_GOP_FRAMES: &str = "48";
+
+/// Tamaño máximo de sonda de `ffmpeg` antes de emitir el primer fotograma.
+const FFMPEG_PROBESIZE: &str = "1M";
+
+/// Duración máxima de análisis de contenedor en microsegundos (2 s).
+const FFMPEG_ANALYZEDURATION: &str = "2M";
 
 /// Tiempo máximo de espera para recibir el primer bloque de vídeo desde `ffmpeg` (ms).
 const FFMPEG_FIRST_CHUNK_TIMEOUT_MS: u64 = 12_000;
@@ -137,6 +172,8 @@ pub struct TranscodeOptions {
     pub audio_track_index: Option<usize>,
     pub accel_mode: String,
     pub max_quality: String,
+    /// Permite copiar la pista HEVC/H.265 sin recodificar si el navegador la soporta.
+    pub allow_hevc_copy: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,9 +267,65 @@ pub async fn detect_hw_accels() -> Vec<String> {
         .clone()
 }
 
+/// Obtiene la clave `(tamaño, mtime_ms)` de un archivo local para validar la caché de `ffprobe`.
+async fn file_cache_fingerprint(path: &Path) -> Option<(u64, u128)> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    Some((meta.len(), modified_ms))
+}
+
 /// Inspecciona el contenedor, códecs y pistas de audio del vídeo mediante `ffprobe`
-/// (o mediante extensión si `ffprobe` no está instalado).
+/// (con caché en memoria validada por tamaño y fecha de modificación).
 pub async fn probe_media_file(path: &Path) -> MediaProbeSummary {
+    let fingerprint = file_cache_fingerprint(path).await;
+    if let Some((size_bytes, modified_ms)) = fingerprint {
+        let cache = PROBE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some(entry) = guard.get(path) {
+                if entry.size_bytes == size_bytes && entry.modified_ms == modified_ms {
+                    return entry.summary.clone();
+                }
+            }
+        }
+    }
+
+    let summary = probe_media_file_uncached(path).await;
+
+    // Guardar en caché únicamente cuando `ffprobe` devolvió información útil de duración o códec.
+    if let Some((size_bytes, modified_ms)) = fingerprint {
+        let has_metadata = summary.duration_seconds.is_some()
+            || summary.video_codec.is_some()
+            || !summary.audio_tracks.is_empty();
+        if has_metadata {
+            let cache = PROBE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+            if let Ok(mut guard) = cache.lock() {
+                if guard.len() >= MAX_PROBE_CACHE_ENTRIES && !guard.contains_key(path) {
+                    if let Some(oldest_key) = guard.keys().next().cloned() {
+                        guard.remove(&oldest_key);
+                    }
+                }
+                guard.insert(
+                    path.to_path_buf(),
+                    CachedProbeEntry {
+                        size_bytes,
+                        modified_ms,
+                        summary: summary.clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    summary
+}
+
+/// Ejecuta `ffprobe` sin consultar la caché en memoria.
+async fn probe_media_file_uncached(path: &Path) -> MediaProbeSummary {
     let ffmpeg_available = is_ffmpeg_available().await;
     let ext_native = is_container_browser_friendly(path);
 
@@ -552,6 +645,22 @@ fn is_audio_codec_browser_friendly(codec: &str) -> bool {
     matches!(codec, "aac" | "mp3" | "opus" | "vorbis" | "flac")
 }
 
+/// Selecciona el modo de aceleración efectivo a partir del ajuste solicitado y los
+/// aceleradores hardware detectados por `ffmpeg -hwaccels`.
+pub fn select_effective_accel_mode(requested: &str, available_hw: &[String]) -> String {
+    let norm = requested.trim().to_ascii_lowercase();
+    if matches!(norm.as_str(), "" | "auto") {
+        for preferred in ["vaapi", "nvenc", "qsv", "v4l2m2m"] {
+            if available_hw.iter().any(|hw| hw == preferred) {
+                return preferred.to_string();
+            }
+        }
+        "software".to_string()
+    } else {
+        norm
+    }
+}
+
 /// Comprueba que el formato de píxel sea de 8 bits compatible con decodificadores web estándar.
 fn is_pixel_format_browser_friendly(pix_fmt: &str) -> bool {
     let lower = pix_fmt.to_ascii_lowercase();
@@ -569,6 +678,10 @@ pub fn build_ffmpeg_args(
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
         "error".to_string(),
+        "-probesize".to_string(),
+        FFMPEG_PROBESIZE.to_string(),
+        "-analyzeduration".to_string(),
+        FFMPEG_ANALYZEDURATION.to_string(),
     ];
 
     let has_start = opts.start_seconds.is_some_and(|s| s.is_finite() && s > 0.0);
@@ -584,13 +697,18 @@ pub fn build_ffmpeg_args(
         .as_deref()
         .map(is_pixel_format_browser_friendly)
         .unwrap_or(true);
-    let can_copy_video = !quality_capped
-        && pix_fmt_ok
-        && probe
-            .video_codec
-            .as_deref()
-            .map(|c| matches!(c, "h264" | "avc1"))
-            .unwrap_or(false);
+    let is_h264 = probe
+        .video_codec
+        .as_deref()
+        .map(|c| matches!(c, "h264" | "avc1"))
+        .unwrap_or(false);
+    let is_hevc = probe
+        .video_codec
+        .as_deref()
+        .map(|c| matches!(c, "hevc" | "h265" | "hev1" | "hvc1"))
+        .unwrap_or(false);
+    let copy_hevc = !quality_capped && opts.allow_hevc_copy && is_hevc;
+    let can_copy_video = (!quality_capped && pix_fmt_ok && is_h264) || copy_hevc;
 
     if !can_copy_video && accel == "vaapi" {
         args.extend([
@@ -599,12 +717,15 @@ pub fn build_ffmpeg_args(
         ]);
     }
 
+    // Regenerar marcas de tiempo faltantes en MKV con B-frames antes de remuxar o transcodificar.
+    args.extend(["-fflags".to_string(), "+genpts".to_string()]);
+
     args.push("-i".to_string());
     args.push(path.to_string_lossy().into_owned());
 
-    // Solo usar `-avoid_negative_ts make_zero` en remux sin recodificación; al transcodificar vídeo
-    // con `-ss`, evitaría el recorte exacto hasta `start_seconds` y desfasaría los subtítulos.
-    if has_start && can_copy_video {
+    // Al copiar vídeo (remux), normalizar siempre las marcas de tiempo a 0 para evitar
+    // que el navegador se bloquee en `00:00` con desfases entre vídeo y audio.
+    if can_copy_video {
         args.extend(["-avoid_negative_ts".to_string(), "make_zero".to_string()]);
     }
 
@@ -621,6 +742,10 @@ pub fn build_ffmpeg_args(
 
     if can_copy_video {
         args.extend(["-c:v".to_string(), "copy".to_string()]);
+        // Chrome, Edge y Safari exigen etiqueta `hvc1` para reproducir HEVC en contenedor MP4.
+        if copy_hevc {
+            args.extend(["-tag:v".to_string(), "hvc1".to_string()]);
+        }
     } else {
         let scale_height = match opts.max_quality.as_str() {
             "1080p" => Some(1080),
@@ -678,11 +803,17 @@ pub fn build_ffmpeg_args(
                     "-c:v".to_string(),
                     "libx264".to_string(),
                     "-preset".to_string(),
-                    "veryfast".to_string(),
+                    SOFTWARE_TRANSCODE_PRESET.to_string(),
                     "-tune".to_string(),
-                    "zerolatency".to_string(),
+                    "fastdecode".to_string(),
                     "-crf".to_string(),
                     TRANSCODE_VIDEO_CRF.to_string(),
+                    "-g".to_string(),
+                    SOFTWARE_TRANSCODE_GOP_FRAMES.to_string(),
+                    "-keyint_min".to_string(),
+                    SOFTWARE_TRANSCODE_GOP_FRAMES.to_string(),
+                    "-sc_threshold".to_string(),
+                    "0".to_string(),
                     "-threads".to_string(),
                     SOFTWARE_TRANSCODE_THREADS.to_string(),
                     "-pix_fmt".to_string(),
@@ -720,24 +851,52 @@ pub fn build_ffmpeg_args(
         "-f".to_string(),
         "mp4".to_string(),
         "-movflags".to_string(),
-        "frag_keyframe+empty_moov+default_base_moof".to_string(),
+        "frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets".to_string(),
         "pipe:1".to_string(),
     ]);
 
     args
 }
 
-/// Guarda de proceso hijo que garantiza la terminación inmediata de `ffmpeg`
-/// en cuanto se abandona el flujo HTTP (cierre del reproductor o salto temporal).
-struct FfmpegProcessStream {
-    child: Child,
-    stdout: ChildStdout,
-    buf: Vec<u8>,
+/// Guarda de proceso hijo y tarea de lectura anticipada (*read-ahead*).
+/// Al abandonar la respuesta HTTP (cierre del reproductor o salto temporal)
+/// aborta la tarea lectora y `kill_on_drop(true)` termina `ffmpeg` automáticamente.
+struct FfmpegReadaheadStream {
+    rx: mpsc::Receiver<Result<Bytes, std::io::Error>>,
+    reader_abort: tokio::task::AbortHandle,
 }
 
-impl Drop for FfmpegProcessStream {
+impl Drop for FfmpegReadaheadStream {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
+        self.reader_abort.abort();
+    }
+}
+
+/// Lanza una tarea en segundo plano que lee la salida de `ffmpeg` hacia un canal acotado
+/// de lectura anticipada para amortiguar ráfagas del navegador y picos de CPU.
+fn spawn_readahead_reader(mut stdout: ChildStdout, mut child: Child) -> FfmpegReadaheadStream {
+    let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(FFMPEG_READAHEAD_CHUNKS);
+    let handle = tokio::spawn(async move {
+        loop {
+            let mut buf = BytesMut::with_capacity(FFMPEG_STREAM_CHUNK_BYTES);
+            match stdout.read_buf(&mut buf).await {
+                Ok(0) => break,
+                Ok(_) => {
+                    if tx.send(Ok(buf.freeze())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e)).await;
+                    break;
+                }
+            }
+        }
+        let _ = child.start_kill();
+    });
+    FfmpegReadaheadStream {
+        rx,
+        reader_abort: handle.abort_handle(),
     }
 }
 
@@ -747,7 +906,7 @@ async fn spawn_ffmpeg_and_read_first_chunk(
     path: &Path,
     probe: &MediaProbeSummary,
     opts: &TranscodeOptions,
-) -> Result<(FfmpegProcessStream, Bytes), String> {
+) -> Result<(FfmpegReadaheadStream, Bytes), String> {
     let args = build_ffmpeg_args(path, probe, opts);
     let mut cmd = Command::new(ffmpeg_bin);
     cmd.kill_on_drop(true);
@@ -766,10 +925,10 @@ async fn spawn_ffmpeg_and_read_first_chunk(
     };
     let stderr_opt = child.stderr.take();
 
-    let mut buf = vec![0u8; FFMPEG_STREAM_CHUNK_BYTES];
+    let mut first_buf = BytesMut::with_capacity(FFMPEG_STREAM_CHUNK_BYTES);
     let first_read = tokio::time::timeout(
         Duration::from_millis(FFMPEG_FIRST_CHUNK_TIMEOUT_MS),
-        stdout.read(&mut buf),
+        stdout.read_buf(&mut first_buf),
     )
     .await;
 
@@ -786,8 +945,8 @@ async fn spawn_ffmpeg_and_read_first_chunk(
                     }
                 });
             }
-            let first_chunk = Bytes::copy_from_slice(&buf[..n]);
-            let state = FfmpegProcessStream { child, stdout, buf };
+            let first_chunk = first_buf.freeze();
+            let state = spawn_readahead_reader(stdout, child);
             Ok((state, first_chunk))
         }
         other => {
@@ -818,8 +977,28 @@ async fn spawn_ffmpeg_and_read_first_chunk(
     }
 }
 
-/// Inicia un proceso `ffmpeg` bajo demanda para remuxar o transcodificar al vuelo a MP4 fragmentado,
-/// con respaldo automático de aceleración hardware a software si la primera falla.
+/// Resuelve el acelerador hardware efectivo descartando los que ya fallaron en esta sesión.
+pub async fn resolve_effective_accel_mode(requested: &str) -> String {
+    let hw_accels = detect_hw_accels().await;
+    let failed_snapshot: HashSet<String> = FAILED_HW_ACCELS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let usable_hw: Vec<String> = hw_accels
+        .into_iter()
+        .filter(|hw| !failed_snapshot.contains(hw))
+        .collect();
+    let requested_accel = requested.trim().to_ascii_lowercase();
+    if failed_snapshot.contains(&requested_accel) {
+        "software".to_string()
+    } else {
+        select_effective_accel_mode(requested, &usable_hw)
+    }
+}
+
+/// Inicia un proceso `ffmpeg` bajo demanda para remuxar o transcodificar al vuelo a MP4 fragmentado
+/// con búfer de lectura anticipada en memoria y respaldo automático de hardware a software.
 pub async fn stream_with_ffmpeg(
     path: &Path,
     probe: &MediaProbeSummary,
@@ -833,24 +1012,34 @@ pub async fn stream_with_ffmpeg(
             .into_response();
     };
 
-    let attempt = spawn_ffmpeg_and_read_first_chunk(&ffmpeg_bin, path, probe, opts).await;
+    let mut effective_opts = opts.clone();
+    effective_opts.accel_mode = resolve_effective_accel_mode(&opts.accel_mode).await;
+
+    let attempt =
+        spawn_ffmpeg_and_read_first_chunk(&ffmpeg_bin, path, probe, &effective_opts).await;
     let (state, first_chunk) = match attempt {
         Ok(ok) => ok,
         Err(hw_err) => {
-            let accel_lower = opts.accel_mode.trim().to_ascii_lowercase();
-            let can_fallback_sw = !matches!(accel_lower.as_str(), "" | "auto" | "software");
+            let can_fallback_sw = effective_opts.accel_mode != "software";
             if !can_fallback_sw {
                 tracing::warn!(path = %path.display(), error = %hw_err, "Error al iniciar flujo con ffmpeg");
                 return (StatusCode::BAD_GATEWAY, hw_err).into_response();
             }
 
+            if let Ok(mut guard) = FAILED_HW_ACCELS
+                .get_or_init(|| Mutex::new(HashSet::new()))
+                .lock()
+            {
+                guard.insert(effective_opts.accel_mode.clone());
+            }
+
             tracing::warn!(
                 path = %path.display(),
-                accel = %opts.accel_mode,
+                accel = %effective_opts.accel_mode,
                 error = %hw_err,
-                "Fallo en transcodificación hardware; reintentando por software"
+                "Fallo en transcodificación hardware; desactivándolo para la sesión y reintentando por software"
             );
-            let mut sw_opts = opts.clone();
+            let mut sw_opts = effective_opts.clone();
             sw_opts.accel_mode = "software".to_string();
             match spawn_ffmpeg_and_read_first_chunk(&ffmpeg_bin, path, probe, &sw_opts).await {
                 Ok(ok) => ok,
@@ -867,13 +1056,10 @@ pub async fn stream_with_ffmpeg(
         if let Some(chunk) = pending_first {
             return Some((Ok::<Bytes, std::io::Error>(chunk), Some((st, None))));
         }
-        match st.stdout.read(&mut st.buf).await {
-            Ok(0) => None,
-            Ok(n) => {
-                let chunk = Bytes::copy_from_slice(&st.buf[..n]);
-                Some((Ok::<Bytes, std::io::Error>(chunk), Some((st, None))))
-            }
-            Err(e) => Some((Err(e), None)),
+        match st.rx.recv().await {
+            Some(Ok(chunk)) => Some((Ok::<Bytes, std::io::Error>(chunk), Some((st, None)))),
+            Some(Err(e)) => Some((Err(e), None)),
+            None => None,
         }
     });
 
@@ -889,13 +1075,27 @@ pub async fn stream_with_ffmpeg(
     }
 }
 
+/// Caché en memoria de subtítulos embebidos ya extraídos como WebVTT.
+type SubtitleCacheMap = HashMap<(PathBuf, usize), (u64, u128, String)>;
+static SUBTITLE_VTT_CACHE: OnceLock<Mutex<SubtitleCacheMap>> = OnceLock::new();
+
+/// Número máximo de pistas de subtítulos embebidos conservadas en caché.
+const MAX_SUBTITLE_CACHE_ENTRIES: usize = 64;
+
+/// Resultado de intentar extraer una pista de subtítulos embebida con `ffmpeg`.
+enum SubtitleExtractOutcome {
+    Data(Vec<u8>),
+    Failed,
+    TimedOut,
+}
+
 /// Extrae una pista de subtítulos embebida del contenedor con `ffmpeg` en el formato indicado.
 async fn run_ffmpeg_subtitle_extract(
     ffmpeg_bin: &Path,
     path: &Path,
     sub_index: usize,
     format: &str,
-) -> Option<Vec<u8>> {
+) -> SubtitleExtractOutcome {
     let fut = Command::new(ffmpeg_bin)
         .args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(path)
@@ -904,40 +1104,90 @@ async fn run_ffmpeg_subtitle_extract(
         .stderr(Stdio::null())
         .output();
 
-    let output = tokio::time::timeout(
+    let output = match tokio::time::timeout(
         Duration::from_millis(FFMPEG_SUBTITLE_EXTRACT_TIMEOUT_MS),
         fut,
     )
     .await
-    .ok()?
-    .ok()?;
+    {
+        Ok(Ok(out)) => out,
+        Ok(Err(_)) => return SubtitleExtractOutcome::Failed,
+        Err(_) => return SubtitleExtractOutcome::TimedOut,
+    };
     if !output.status.success() || output.stdout.len() > MAX_EXTRACTED_SUBTITLE_BYTES {
-        return None;
+        return SubtitleExtractOutcome::Failed;
     }
-    Some(output.stdout)
+    SubtitleExtractOutcome::Data(output.stdout)
 }
 
-/// Extrae una pista de subtítulos embebida del contenedor y la convierte al formato WebVTT.
+/// Extrae una pista de subtítulos embebida del contenedor y la convierte al formato WebVTT
+/// (con caché en memoria por archivo y pista para evitar releer el `.mkv` completo).
 pub async fn extract_embedded_subtitle_as_vtt(path: &Path, sub_index: usize) -> Option<String> {
-    let ffmpeg_bin = resolve_media_binary("ffmpeg").await?;
-
-    // Extraer primero como ASS para filtrar avisos ocultos de fansubs (\fscx0, \clip(0,0,0,0)) y dibujos vectoriales.
-    if let Some(ass_bytes) = run_ffmpeg_subtitle_extract(&ffmpeg_bin, path, sub_index, "ass").await
-    {
-        let vtt = super::subtitles::ass_to_webvtt(&ass_bytes);
-        if vtt.trim() != "WEBVTT" {
-            return Some(vtt);
+    let fingerprint = file_cache_fingerprint(path).await;
+    if let Some((size_bytes, modified_ms)) = fingerprint {
+        let cache = SUBTITLE_VTT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some((cached_size, cached_mtime, cached_vtt)) =
+                guard.get(&(path.to_path_buf(), sub_index))
+            {
+                if *cached_size == size_bytes && *cached_mtime == modified_ms {
+                    return Some(cached_vtt.clone());
+                }
+            }
         }
     }
 
-    // Respaldo directo en WebVTT si la pista no fuera convertible a ASS (p. ej. ciertos códecs de texto).
-    let vtt_bytes = run_ffmpeg_subtitle_extract(&ffmpeg_bin, path, sub_index, "webvtt").await?;
-    let text = String::from_utf8_lossy(&vtt_bytes).into_owned();
-    if text.trim().is_empty() {
-        None
-    } else if text.trim_start().starts_with("WEBVTT") {
-        Some(text)
-    } else {
-        Some(format!("WEBVTT\n\n{text}"))
+    let ffmpeg_bin = resolve_media_binary("ffmpeg").await?;
+
+    // Extraer primero como ASS para filtrar avisos ocultos de fansubs (\fscx0, \clip(0,0,0,0)) y dibujos vectoriales.
+    let result_vtt = match run_ffmpeg_subtitle_extract(&ffmpeg_bin, path, sub_index, "ass").await {
+        SubtitleExtractOutcome::Data(ass_bytes) => {
+            let vtt = super::subtitles::ass_to_webvtt(&ass_bytes);
+            if vtt.trim() != "WEBVTT" {
+                Some(vtt)
+            } else {
+                None
+            }
+        }
+        // No duplicar la espera de 15 s si el primer intento ya agotó el tiempo máximo.
+        SubtitleExtractOutcome::TimedOut => None,
+        SubtitleExtractOutcome::Failed => None,
+    };
+
+    let final_vtt = match result_vtt {
+        Some(vtt) => Some(vtt),
+        None => {
+            // Respaldo directo en WebVTT solo si no se agotó el tiempo en el primer intento.
+            match run_ffmpeg_subtitle_extract(&ffmpeg_bin, path, sub_index, "webvtt").await {
+                SubtitleExtractOutcome::Data(vtt_bytes) => {
+                    let text = String::from_utf8_lossy(&vtt_bytes).into_owned();
+                    if text.trim().is_empty() {
+                        None
+                    } else if text.trim_start().starts_with("WEBVTT") {
+                        Some(text)
+                    } else {
+                        Some(format!("WEBVTT\n\n{text}"))
+                    }
+                }
+                SubtitleExtractOutcome::Failed | SubtitleExtractOutcome::TimedOut => None,
+            }
+        }
+    };
+
+    if let (Some(vtt), Some((size_bytes, modified_ms))) = (&final_vtt, fingerprint) {
+        let cache = SUBTITLE_VTT_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= MAX_SUBTITLE_CACHE_ENTRIES {
+                if let Some(oldest_key) = guard.keys().next().cloned() {
+                    guard.remove(&oldest_key);
+                }
+            }
+            guard.insert(
+                (path.to_path_buf(), sub_index),
+                (size_bytes, modified_ms, vtt.clone()),
+            );
+        }
     }
+
+    final_vtt
 }

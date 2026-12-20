@@ -8,7 +8,8 @@ use super::range::{parse_byte_range, serve_video_with_range, ByteRange};
 use super::resolver::{validate_authorized_video_path_sync, ResolveMediaError};
 use super::subtitles::{ass_to_webvtt, discover_companion_subtitles_sync, srt_to_webvtt};
 use super::transcode::{
-    build_ffmpeg_args, AudioTrackInfo, ChapterInfo, MediaProbeSummary, TranscodeOptions,
+    build_ffmpeg_args, select_effective_accel_mode, AudioTrackInfo, ChapterInfo,
+    MediaProbeSummary, TranscodeOptions,
 };
 
 #[test]
@@ -129,13 +130,49 @@ async fn test_serve_video_with_range_partial_and_invalid() {
         "bytes 4-9/16"
     );
     assert_eq!(resp.headers().get(header::CONTENT_LENGTH).unwrap(), "6");
+    assert_eq!(
+        resp.headers().get(header::CACHE_CONTROL).unwrap(),
+        "private, max-age=3600"
+    );
+    let etag = resp.headers().get(header::ETAG).unwrap().clone();
     let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
     assert_eq!(&body[..], b"456789");
+
+    // `If-None-Match` coincidente sin `Range` debe devolver 304 Not Modified.
+    let mut inm_headers = HeaderMap::new();
+    inm_headers.insert(header::IF_NONE_MATCH, etag);
+    let not_mod = serve_video_with_range(&video, 16, &inm_headers).await;
+    assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
+
+    // `If-Range` no coincidente debe ignorar `Range` y devolver el archivo completo (200 OK).
+    let mut stale_ir_headers = HeaderMap::new();
+    stale_ir_headers.insert(header::RANGE, HeaderValue::from_static("bytes=4-9"));
+    stale_ir_headers.insert(header::IF_RANGE, HeaderValue::from_static("W/\"stale\""));
+    let full_resp = serve_video_with_range(&video, 16, &stale_ir_headers).await;
+    assert_eq!(full_resp.status(), StatusCode::OK);
+    assert_eq!(full_resp.headers().get(header::CONTENT_LENGTH).unwrap(), "16");
 
     let mut bad_headers = HeaderMap::new();
     bad_headers.insert(header::RANGE, HeaderValue::from_static("bytes=99-120"));
     let bad_resp = serve_video_with_range(&video, 16, &bad_headers).await;
     assert_eq!(bad_resp.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+}
+
+#[test]
+fn test_select_effective_accel_mode_auto_priority() {
+    assert_eq!(
+        select_effective_accel_mode("auto", &["qsv".to_string(), "vaapi".to_string()]),
+        "vaapi"
+    );
+    assert_eq!(
+        select_effective_accel_mode("auto", &["v4l2m2m".to_string()]),
+        "v4l2m2m"
+    );
+    assert_eq!(select_effective_accel_mode("auto", &[]), "software");
+    assert_eq!(
+        select_effective_accel_mode("nvenc", &["vaapi".to_string()]),
+        "nvenc"
+    );
 }
 
 #[test]
@@ -179,6 +216,7 @@ fn test_build_ffmpeg_args_hw_sw_and_multiaudio() {
             audio_track_index: Some(1),
             accel_mode: "vaapi".to_string(),
             max_quality: "720p".to_string(),
+            allow_hevc_copy: false,
         },
     );
     assert!(vaapi_args.contains(&"-vaapi_device".to_string()));
@@ -196,6 +234,7 @@ fn test_build_ffmpeg_args_hw_sw_and_multiaudio() {
             audio_track_index: Some(1),
             accel_mode: "software".to_string(),
             max_quality: "original".to_string(),
+            allow_hevc_copy: false,
         },
     );
     assert!(sw_args_aac_no_seek
@@ -210,12 +249,40 @@ fn test_build_ffmpeg_args_hw_sw_and_multiaudio() {
             audio_track_index: Some(0),
             accel_mode: "software".to_string(),
             max_quality: "original".to_string(),
+            allow_hevc_copy: false,
         },
     );
+    assert!(sw_args.windows(2).any(|w| w == ["-probesize", "1M"]));
+    assert!(sw_args.windows(2).any(|w| w == ["-analyzeduration", "2M"]));
     assert!(sw_args.contains(&"libx264".to_string()));
-    assert!(sw_args.contains(&"-threads".to_string()));
+    assert!(sw_args.windows(2).any(|w| w == ["-preset", "ultrafast"]));
+    assert!(sw_args.windows(2).any(|w| w == ["-tune", "fastdecode"]));
+    assert!(sw_args.windows(2).any(|w| w == ["-g", "48"]));
+    assert!(sw_args.windows(2).any(|w| w == ["-threads", "0"]));
     assert!(sw_args.contains(&"aac".to_string()));
     assert!(!sw_args.contains(&"-avoid_negative_ts".to_string()));
+
+    let hevc_copy_args = build_ffmpeg_args(
+        std::path::Path::new("/tmp/movie.mkv"),
+        &probe,
+        &TranscodeOptions {
+            start_seconds: Some(12.0),
+            audio_track_index: Some(0),
+            accel_mode: "software".to_string(),
+            max_quality: "original".to_string(),
+            allow_hevc_copy: true,
+        },
+    );
+    assert!(hevc_copy_args.windows(2).any(|w| w == ["-c:v", "copy"]));
+    assert!(hevc_copy_args.windows(2).any(|w| w == ["-tag:v", "hvc1"]));
+    assert!(hevc_copy_args.windows(2).any(|w| w == ["-fflags", "+genpts"]));
+    assert!(hevc_copy_args
+        .windows(2)
+        .any(|w| w == ["-avoid_negative_ts", "make_zero"]));
+    assert!(hevc_copy_args
+        .iter()
+        .any(|a| a.contains("negative_cts_offsets")));
+    assert!(!hevc_copy_args.contains(&"libx264".to_string()));
 }
 
 #[test]
@@ -241,6 +308,7 @@ fn test_build_ffmpeg_args_10bit_h264_and_quality_cap() {
             audio_track_index: None,
             accel_mode: "software".to_string(),
             max_quality: "original".to_string(),
+            allow_hevc_copy: false,
         },
     );
     assert!(args_10bit.contains(&"libx264".to_string()));
@@ -258,6 +326,7 @@ fn test_build_ffmpeg_args_10bit_h264_and_quality_cap() {
             audio_track_index: None,
             accel_mode: "software".to_string(),
             max_quality: "720p".to_string(),
+            allow_hevc_copy: false,
         },
     );
     assert!(args_720p.contains(&"libx264".to_string()));

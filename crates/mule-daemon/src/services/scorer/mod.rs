@@ -85,6 +85,60 @@ fn is_trusted_spanish_source(lower_title: &str, indexer_name: &str) -> bool {
         || indexer_name.eq_ignore_ascii_case("pctfenix")
 }
 
+/// Detecta marcadores explícitos de cine mudo (`zxx`, `dts-zxx`, o `silent`/`muda`/`muto`/`muet`
+/// únicamente dentro de bloques de metadatos `(...)` o `[...]`) para no confundir títulos como
+/// «Silent Night» o «Silent Hill» con películas mudas.
+fn has_silent_metadata_marker(title: &str, lower: &str) -> bool {
+    if lower.contains("dts-zxx") {
+        return true;
+    }
+    let norm_full = normalize_accents_and_symbols(title);
+    if norm_full.split_whitespace().any(|w| w == "zxx") {
+        return true;
+    }
+
+    // Recorrer únicamente los grupos entre paréntesis o corchetes buscando etiquetas de silencio.
+    let mut in_paren = false;
+    let mut in_bracket = false;
+    let mut group = String::new();
+    for ch in title.chars() {
+        match ch {
+            '(' if !in_paren && !in_bracket => {
+                in_paren = true;
+                group.clear();
+            }
+            ')' if in_paren => {
+                in_paren = false;
+                if is_silent_tag_in_group(&group) {
+                    return true;
+                }
+                group.clear();
+            }
+            '[' if !in_bracket && !in_paren => {
+                in_bracket = true;
+                group.clear();
+            }
+            ']' if in_bracket => {
+                in_bracket = false;
+                if is_silent_tag_in_group(&group) {
+                    return true;
+                }
+                group.clear();
+            }
+            _ if in_paren || in_bracket => group.push(ch),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Comprueba si un bloque entre paréntesis o corchetes contiene una palabra clave de cine mudo.
+fn is_silent_tag_in_group(group: &str) -> bool {
+    let norm = normalize_accents_and_symbols(group);
+    norm.split_whitespace()
+        .any(|w| matches!(w, "silent" | "muda" | "muto" | "muet"))
+}
+
 pub fn evaluate_release(
     title: &str,
     protocol: &str,
@@ -176,11 +230,9 @@ pub fn evaluate_release(
             .filter_map(is_year_token)
             .any(|y| y < 1930)
     };
+    let has_silent_tag = has_silent_metadata_marker(title, &lower);
     let is_short_or_early_cinema = has_early_year
-        || lower.contains("silent")
-        || lower.contains("muda")
-        || lower.contains("muto")
-        || lower.contains("muet")
+        || has_silent_tag
         || lower.contains("cortometraje")
         || lower.contains("short film");
 
@@ -429,27 +481,19 @@ pub fn evaluate_release(
         || has_word("pol")
         || lower.contains("polish");
 
-    let has_silent = lower.contains("silent")
-        || lower.contains("muda")
-        || lower.contains("muto")
-        || lower.contains("muet")
-        || lower.contains("dts-zxx")
-        || lower.contains("zxx")
-        || has_early_year;
+    let has_silent = has_silent_tag || has_early_year;
 
     let language =
         if has_castellano_audio && (has_english || has_japanese || has_dual_tag || has_foreign) {
             "Dual".to_string()
         } else if has_castellano_audio {
             "Castellano".to_string()
-        } else if has_silent {
-            "VOSE".to_string() // Film muet sans dialogue vocal : accepté en VOSE
         } else if has_latino {
             "Latino".to_string()
         } else if has_foreign && !has_castellano_audio {
             "Foreign".to_string()
-        } else if has_subs {
-            "VOSE".to_string()
+        } else if has_subs || (has_silent && !has_english) {
+            "VOSE".to_string() // Subtítulos explícitos o película muda sin diálogo vocal
         } else if has_dual_tag && (has_trusted_spanish_group || !has_foreign) {
             "Dual".to_string()
         } else if has_trusted_spanish_group && !has_english {

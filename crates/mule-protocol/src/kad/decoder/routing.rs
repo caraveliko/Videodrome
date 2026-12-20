@@ -7,7 +7,7 @@ use crate::ed2k::{Ed2kErrorKind, Ed2kParseError};
 use crate::kad::types::*;
 use bytes::Buf;
 
-/// Decodes an `OP_KADEMLIA2_PING` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_PING`.
 pub fn decode_ping(
     protocol: u8,
     opcode: u8,
@@ -31,7 +31,7 @@ pub fn decode_ping(
     Ok(KadMessage::Ping(KadPing { kad_id, udp_port }))
 }
 
-/// Decodes an `OP_KADEMLIA2_PONG` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_PONG`.
 pub fn decode_pong(
     protocol: u8,
     opcode: u8,
@@ -53,10 +53,10 @@ pub fn decode_pong(
     Ok(KadMessage::Pong(KadPong { client_port }))
 }
 
-/// Shared hello body parser. eMule `SendMyDetails` layout:
-/// `[kadID 16][tcp_port u16][version u8][tag_count u8][tags]` where the
-/// advertised UDP port lives in `TAG_SOURCEUPORT` (0xFC) and firewall /
-/// ack-request bits in `TAG_KADMISCOPTIONS` (0xF2, Kad >= 8).
+/// Analizador compartido del cuerpo de hello. Diseño de eMule `SendMyDetails`:
+/// `[kadID 16][tcp_port u16][version u8][tag_count u8][tags]`, donde el
+/// puerto UDP anunciado vive en `TAG_SOURCEUPORT` (0xFC) y los bits de cortafuegos
+/// y de solicitud de acuse en `TAG_KADMISCOPTIONS` (0xF2, Kad >= 8).
 fn decode_hello_body(
     protocol: u8,
     opcode: u8,
@@ -111,7 +111,7 @@ fn decode_hello_body(
     Ok((kad_id, tcp_port, version, udp_port, misc_options))
 }
 
-/// Decodes an `OP_KADEMLIA2_HELLO_REQ` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_HELLO_REQ`.
 pub fn decode_hello_req(
     protocol: u8,
     opcode: u8,
@@ -128,7 +128,7 @@ pub fn decode_hello_req(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_HELLO_RES` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_HELLO_RES`.
 pub fn decode_hello_res(
     protocol: u8,
     opcode: u8,
@@ -145,7 +145,7 @@ pub fn decode_hello_res(
     }))
 }
 
-/// Decodes an `KADEMLIA2_HELLO_RES_ACK` (0x22) payload: `[kadID 16][tag_count u8][tags]`.
+/// Decodifica una carga útil `KADEMLIA2_HELLO_RES_ACK` (0x22): `[kadID 16][tag_count u8][tags]`.
 pub fn decode_hello_res_ack(
     protocol: u8,
     opcode: u8,
@@ -168,7 +168,7 @@ pub fn decode_hello_res_ack(
     Ok(KadMessage::HelloResAck(KadHelloResAck { kad_id }))
 }
 
-/// Decodes a `KADEMLIA_FIREWALLED_REQ` (0x50) payload: `[tcp_port u16]`.
+/// Decodifica una carga útil `KADEMLIA_FIREWALLED_REQ` (0x50): `[tcp_port u16]`.
 pub fn decode_firewalled_req(
     protocol: u8,
     opcode: u8,
@@ -191,7 +191,7 @@ pub fn decode_firewalled_req(
     }))
 }
 
-/// Decodes a `KADEMLIA_FIREWALLED2_REQ` (0x53) payload:
+/// Decodifica una carga útil `KADEMLIA_FIREWALLED2_REQ` (0x53):
 /// `[tcp_port u16][user_hash 16][connect_options u8]` — 19 bytes.
 pub fn decode_firewalled2_req(
     protocol: u8,
@@ -219,7 +219,7 @@ pub fn decode_firewalled2_req(
     }))
 }
 
-/// Decodes a `KADEMLIA_FIREWALLED_RES` (0x58) payload: `[ip u32]`.
+/// Decodifica una carga útil `KADEMLIA_FIREWALLED_RES` (0x58): `[ip u32]`.
 pub fn decode_firewalled_res(
     protocol: u8,
     opcode: u8,
@@ -242,7 +242,7 @@ pub fn decode_firewalled_res(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_BOOTSTRAP_REQ` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_BOOTSTRAP_REQ`.
 pub fn decode_bootstrap_req(
     protocol: u8,
     opcode: u8,
@@ -275,7 +275,7 @@ pub fn decode_bootstrap_req(
     }
 }
 
-/// Decodes an `OP_KADEMLIA2_BOOTSTRAP_RES` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_BOOTSTRAP_RES`.
 pub fn decode_bootstrap_res(
     protocol: u8,
     opcode: u8,
@@ -319,8 +319,8 @@ pub fn decode_bootstrap_res(
         payload.copy_to_slice(&mut c_id);
         let mut raw_ip = [0u8; 4];
         payload.copy_to_slice(&mut raw_ip);
-        // eMule writes contact IP via WriteUInt32(uIP) where uIP is in host byte order.
-        // On x86 wire, this writes bytes [d, c, b, a] for IPv4 a.b.c.d.
+        // eMule escribe la IP del contacto con WriteUInt32(uIP), donde uIP está en orden de bytes del host.
+        // En el cable x86 esto escribe los bytes [d, c, b, a] para la IPv4 a.b.c.d.
         let ip = [raw_ip[3], raw_ip[2], raw_ip[1], raw_ip[0]];
         let c_udp = payload.get_u16_le();
         let c_tcp = payload.get_u16_le();
@@ -342,7 +342,7 @@ pub fn decode_bootstrap_res(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_REQ` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_REQ`.
 pub fn decode_req(
     protocol: u8,
     opcode: u8,
@@ -372,8 +372,8 @@ pub fn decode_req(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_RES` payload (0x29, Find Node response).
-/// Official format: [target_id: 16] [count: u8] then count * 25-byte contact records:
+/// Decodifica una carga útil `OP_KADEMLIA2_RES` (0x29, respuesta Find Node).
+/// Formato oficial: [target_id: 16] [count: u8] y después `count` registros de contacto de 25 bytes:
 /// [kad_id: 16] [ip: 4] [udp_port: 2] [tcp_port: 2] [version: 1].
 pub fn decode_res(
     protocol: u8,
@@ -403,8 +403,8 @@ pub fn decode_res(
         payload.copy_to_slice(&mut c_id);
         let mut raw_ip = [0u8; 4];
         payload.copy_to_slice(&mut raw_ip);
-        // eMule writes contact IP via WriteUInt32(uIP) where uIP is in host byte order.
-        // On x86 wire, this writes bytes [d, c, b, a] for IPv4 a.b.c.d.
+        // eMule escribe la IP del contacto con WriteUInt32(uIP), donde uIP está en orden de bytes del host.
+        // En el cable x86 esto escribe los bytes [d, c, b, a] para la IPv4 a.b.c.d.
         let ip = [raw_ip[3], raw_ip[2], raw_ip[1], raw_ip[0]];
         let c_udp = payload.get_u16_le();
         let c_tcp = payload.get_u16_le();

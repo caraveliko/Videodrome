@@ -22,6 +22,9 @@ use mule_network_policy::NetworkPolicyManager;
 /// conexiones de pares cuentan en `maxconnections`.
 pub const MAX_INBOUND_PER_IP: usize = 5;
 
+/// Tamaño inicial del búfer de lectura para conexiones entrantes (8 KiB); crece bajo demanda hasta [`MAX_READ_BUFFER_SIZE`].
+pub const INITIAL_READ_BUFFER_SIZE: usize = 8 * 1024;
+
 /// Tamaño máximo de búfer para el entramado de conexiones entrantes (256 KiB) para evitar OOM.
 pub const MAX_READ_BUFFER_SIZE: usize = 256 * 1024;
 

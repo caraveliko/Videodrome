@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.7"
+version = "0.6.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
 authors = ["Laurent Geynet \"Loulach\" <Dev.iptvmediacenter@gmail.com>"]
@@ -75,6 +75,11 @@ ratatui = "0.30"
 crossterm = { version = "0.29", features = ["event-stream"] }
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# Utilidades de servidor y dependencias de sistema compartidas entre crates.
+tower = "0.5"
+fs4 = "1.1"
+windows = "0.58"
+tikv-jemallocator = "0.7"
 
 [profile.release]
 opt-level = 3

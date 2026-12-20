@@ -3,6 +3,35 @@
 
 use super::*;
 
+/// Puntuación mínima en Castellano/Dual para detener las consultas de película tras la fase rápida.
+const STRONG_MOVIE_HIT_SCORE: i32 = 80;
+/// Máximo de consultas primarias ejecutadas en la fase 1 de una película.
+const MAX_MOVIE_PRIMARY_QUERIES: usize = 3;
+/// Máximo de consultas de respaldo ejecutadas en la fase 2 si la fase 1 no obtuvo un candidato fuerte.
+const MAX_MOVIE_FALLBACK_QUERIES: usize = 5;
+
+/// Normaliza una consulta de búsqueda colapsando espacios y signos de puntuación
+/// para evitar enviar variantes duplicadas como `"Dune: Parte tres"` y `"Dune  Parte tres"`.
+fn normalize_movie_query_key(q: &str) -> String {
+    q.replace([':', '-', '\''], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Inserta una consulta en `dst` solo si su clave normalizada no existe ni en `seen`.
+fn push_unique_movie_query(dst: &mut Vec<String>, seen: &mut HashSet<String>, raw: String) {
+    let trimmed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.is_empty() {
+        return;
+    }
+    let key = normalize_movie_query_key(&trimmed);
+    if !key.is_empty() && seen.insert(key) {
+        dst.push(trimmed);
+    }
+}
+
 impl AutoGrabber {
     /// Ejecuta la búsqueda, el filtrado, el diagnóstico y la descarga automática para una película dada.
     pub(super) async fn process_movie_item(
@@ -11,6 +40,7 @@ impl AutoGrabber {
         item: &MediaItem,
         ag_state: &mut AutoGrabberState,
         force: bool,
+        include_upgrades: bool,
     ) -> Option<Value> {
         let now = now_ms();
         let mut effective_item = item.clone();
@@ -163,7 +193,7 @@ impl AutoGrabber {
                 .unwrap_or_else(|| "1080p".to_string());
             (upg, res)
         };
-        let upgrade_ctx = if upgrade_enabled || force {
+        let upgrade_ctx = if include_upgrades && (upgrade_enabled || force) {
             Self::check_movie_upgrade_eligibility(item, ag_state, now, force).await
         } else {
             None
@@ -183,32 +213,36 @@ impl AutoGrabber {
             }
         }
 
-        let mut queries = Vec::new();
-        let clean_title = item.title.replace([':', '-', '\''], " ");
+        let mut seen_query_keys: HashSet<String> = HashSet::new();
+        let mut primary_queries: Vec<String> = Vec::new();
+        let mut fallback_queries: Vec<String> = Vec::new();
+
+        // Fase 1 (primaria): título principal + año, título original + año y variantes en español + año.
+        // La deduplicación normalizada evita duplicados como "Dune: Parte tres 2026" y "Dune  Parte tres 2026".
         if let Some(year) = item.year {
-            queries.push(format!("{} {year}", item.title));
-            if clean_title != item.title {
-                queries.push(format!("{clean_title} {year}"));
+            push_unique_movie_query(
+                &mut primary_queries,
+                &mut seen_query_keys,
+                format!("{} {year}", item.title),
+            );
+            if let Some(ref orig) = item.original_title {
+                if !orig.is_empty() && !orig.eq_ignore_ascii_case(&item.title) {
+                    push_unique_movie_query(
+                        &mut primary_queries,
+                        &mut seen_query_keys,
+                        format!("{orig} {year}"),
+                    );
+                }
             }
         } else {
-            queries.push(item.title.clone());
-            if clean_title != item.title {
-                queries.push(clean_title.clone());
-            }
-        }
-        if let Some(ref orig) = item.original_title {
-            if !orig.is_empty() && !orig.eq_ignore_ascii_case(&item.title) {
-                let clean_orig = orig.replace([':', '-', '\''], " ");
-                if let Some(year) = item.year {
-                    queries.push(format!("{orig} {year}"));
-                    if clean_orig != *orig {
-                        queries.push(format!("{clean_orig} {year}"));
-                    }
-                } else {
-                    queries.push(orig.clone());
-                    if clean_orig != *orig {
-                        queries.push(clean_orig);
-                    }
+            push_unique_movie_query(&mut primary_queries, &mut seen_query_keys, item.title.clone());
+            if let Some(ref orig) = item.original_title {
+                if !orig.is_empty() && !orig.eq_ignore_ascii_case(&item.title) {
+                    push_unique_movie_query(
+                        &mut primary_queries,
+                        &mut seen_query_keys,
+                        orig.clone(),
+                    );
                 }
             }
         }
@@ -216,75 +250,18 @@ impl AutoGrabber {
         let es_variants =
             spanish_title_search_variants(&item.title, item.original_title.as_deref());
         for es_t in &es_variants {
-            if let Some(year) = item.year {
-                queries.push(format!("{es_t} {year}"));
-            }
-            queries.push(es_t.clone());
-        }
-
-        // Títulos alternativos y traducciones oficiales proporcionados por el servicio de metadatos
-        let ext_details = super::load_extended_details_bounded(state, item).await;
-        for alt_title in &ext_details.alternative_titles {
-            let clean_alt = alt_title.replace([':', '-', '\''], " ");
-            if let Some(year) = item.year {
-                queries.push(format!("{alt_title} {year}"));
-                if clean_alt != *alt_title {
-                    queries.push(format!("{clean_alt} {year}"));
-                }
+            let target = if primary_queries.len() < MAX_MOVIE_PRIMARY_QUERIES {
+                &mut primary_queries
             } else {
-                queries.push(alt_title.clone());
-                if clean_alt != *alt_title {
-                    queries.push(clean_alt);
-                }
-            }
-        }
-
-        // Dividir por ':' (ej. "Ali G: Who Iz I?" -> "Ali G", "Who Iz I")
-        if item.title.contains(':') {
-            let parts: Vec<&str> = item.title.split(':').collect();
-            if parts.len() >= 2 {
-                let prefix = parts[0].trim();
-                let suffix = parts[1].trim();
-                if !prefix.is_empty() {
-                    if let Some(year) = item.year {
-                        queries.push(format!("{prefix} {year}"));
-                    }
-                    queries.push(prefix.to_string());
-                }
-                if !suffix.is_empty() {
-                    if let Some(year) = item.year {
-                        queries.push(format!("{suffix} {year}"));
-                    }
-                    queries.push(suffix.to_string());
-                }
-            }
-        }
-
-        // Variantes en español y números para secuelas (ej. "Part Two" -> "Parte Dos", "Parte 2", "2")
-        let title_lower = item.title.to_lowercase();
-        if title_lower.contains("part two") || title_lower.contains("part 2") {
-            let base = item.title.split(':').next().unwrap_or(&item.title).trim();
+                &mut fallback_queries
+            };
             if let Some(year) = item.year {
-                queries.push(format!("{base} Parte Dos {year}"));
-                queries.push(format!("{base} Parte 2 {year}"));
-                queries.push(format!("{base} 2 {year}"));
+                push_unique_movie_query(target, &mut seen_query_keys, format!("{es_t} {year}"));
             } else {
-                queries.push(format!("{base} Parte Dos"));
-                queries.push(format!("{base} Parte 2"));
-                queries.push(format!("{base} 2"));
-            }
-        } else if title_lower.contains("part three") || title_lower.contains("part 3") {
-            let base = item.title.split(':').next().unwrap_or(&item.title).trim();
-            if let Some(year) = item.year {
-                queries.push(format!("{base} Parte Tres {year}"));
-                queries.push(format!("{base} Parte 3 {year}"));
-                queries.push(format!("{base} 3 {year}"));
-            } else {
-                queries.push(format!("{base} Parte Tres"));
-                queries.push(format!("{base} Parte 3"));
-                queries.push(format!("{base} 3"));
+                push_unique_movie_query(target, &mut seen_query_keys, es_t.clone());
             }
         }
+        primary_queries.truncate(MAX_MOVIE_PRIMARY_QUERIES);
 
         let effective_profile = match max_res.as_str() {
             "2160p"
@@ -302,26 +279,183 @@ impl AutoGrabber {
             "searching",
             &item.title,
             &format!(
-                "Consultando eD2k, Kad, BT Público, DHT Local y Torznab ({} consultas)...",
-                queries.len()
+                "Fase rápida: consultando eD2k, Kad, BT y Torznab ({} consulta(s))...",
+                primary_queries.len()
             ),
             20,
-            Some(json!({ "queries": queries })),
+            Some(json!({ "queries": primary_queries, "phase": 1 })),
         );
 
-        let search_futs = queries
-            .iter()
-            .map(|q| aggregator.search_all(state, q, true, &effective_profile));
-        let query_batches = join_all(search_futs).await;
+        let primary_batches = join_all(
+            primary_queries
+                .iter()
+                .map(|q| aggregator.search_all(state, q, true, &effective_profile)),
+        )
+        .await;
 
         let mut all_releases = Vec::new();
         let mut seen_links = HashSet::new();
-        for rels in query_batches {
+        for rels in primary_batches {
             for r in rels {
                 if seen_links.insert(r.link.clone()) {
                     all_releases.push(r);
                 }
             }
+        }
+
+        // Salida temprana si la fase 1 ya obtuvo un candidato fuerte en Castellano o Dual
+        let has_strong_hit = all_releases.iter().any(|r| {
+            !r.is_rejected
+                && r.score >= STRONG_MOVIE_HIT_SCORE
+                && (r.language == "Castellano" || r.language == "Dual")
+                && !ag_state.is_release_blacklisted(&item.id, &r.hash, &r.title)
+                && matches_release_with_alts(
+                    &r.title,
+                    &item.title,
+                    item.original_title.as_deref(),
+                    &[],
+                    item.year,
+                    true,
+                    None,
+                )
+                && upgrade_ctx.as_ref().is_none_or(|(_, _, current_score)| {
+                    movie_upgrade_rejection_reason(r, &item.quality_profile, *current_score)
+                        .is_none()
+                })
+        });
+
+        let ext_details = super::load_extended_details_bounded(state, item).await;
+        if !has_strong_hit {
+            // Fase 2 (respaldo): títulos alternativos oficiales, subcadenas tras ':' y secuelas
+            for alt_title in &ext_details.alternative_titles {
+                if let Some(year) = item.year {
+                    push_unique_movie_query(
+                        &mut fallback_queries,
+                        &mut seen_query_keys,
+                        format!("{alt_title} {year}"),
+                    );
+                } else {
+                    push_unique_movie_query(
+                        &mut fallback_queries,
+                        &mut seen_query_keys,
+                        alt_title.clone(),
+                    );
+                }
+            }
+
+            if item.title.contains(':') {
+                let parts: Vec<&str> = item.title.split(':').collect();
+                if parts.len() >= 2 {
+                    let prefix = parts[0].trim();
+                    let suffix = parts[1].trim();
+                    if !prefix.is_empty() {
+                        if let Some(year) = item.year {
+                            push_unique_movie_query(
+                                &mut fallback_queries,
+                                &mut seen_query_keys,
+                                format!("{prefix} {year}"),
+                            );
+                        } else {
+                            push_unique_movie_query(
+                                &mut fallback_queries,
+                                &mut seen_query_keys,
+                                prefix.to_string(),
+                            );
+                        }
+                    }
+                    if !suffix.is_empty() {
+                        if let Some(year) = item.year {
+                            push_unique_movie_query(
+                                &mut fallback_queries,
+                                &mut seen_query_keys,
+                                format!("{suffix} {year}"),
+                            );
+                        }
+                    }
+                }
+            }
+
+            let title_lower = item.title.to_lowercase();
+            if title_lower.contains("part two") || title_lower.contains("part 2") {
+                let base = item.title.split(':').next().unwrap_or(&item.title).trim();
+                let suffix = item.year.map(|y| format!(" {y}")).unwrap_or_default();
+                push_unique_movie_query(
+                    &mut fallback_queries,
+                    &mut seen_query_keys,
+                    format!("{base} Parte Dos{suffix}"),
+                );
+                push_unique_movie_query(
+                    &mut fallback_queries,
+                    &mut seen_query_keys,
+                    format!("{base} Parte 2{suffix}"),
+                );
+                push_unique_movie_query(
+                    &mut fallback_queries,
+                    &mut seen_query_keys,
+                    format!("{base} 2{suffix}"),
+                );
+            } else if title_lower.contains("part three") || title_lower.contains("part 3") {
+                let base = item.title.split(':').next().unwrap_or(&item.title).trim();
+                let suffix = item.year.map(|y| format!(" {y}")).unwrap_or_default();
+                push_unique_movie_query(
+                    &mut fallback_queries,
+                    &mut seen_query_keys,
+                    format!("{base} Parte Tres{suffix}"),
+                );
+                push_unique_movie_query(
+                    &mut fallback_queries,
+                    &mut seen_query_keys,
+                    format!("{base} Parte 3{suffix}"),
+                );
+                push_unique_movie_query(
+                    &mut fallback_queries,
+                    &mut seen_query_keys,
+                    format!("{base} 3{suffix}"),
+                );
+            }
+
+            // Respaldo sin año solo si el año no aportó resultados suficientes
+            if item.year.is_some() {
+                push_unique_movie_query(
+                    &mut fallback_queries,
+                    &mut seen_query_keys,
+                    item.title.clone(),
+                );
+            }
+
+            fallback_queries.truncate(MAX_MOVIE_FALLBACK_QUERIES);
+            if !fallback_queries.is_empty() {
+                super::emit_autograb_progress(
+                    state,
+                    "searching",
+                    &item.title,
+                    &format!(
+                        "Ampliando búsqueda ({} consulta(s) de respaldo)...",
+                        fallback_queries.len()
+                    ),
+                    35,
+                    Some(json!({ "queries": fallback_queries, "phase": 2 })),
+                );
+                let fallback_batches = join_all(
+                    fallback_queries
+                        .iter()
+                        .map(|q| aggregator.search_all(state, q, true, &effective_profile)),
+                )
+                .await;
+                for rels in fallback_batches {
+                    for r in rels {
+                        if seen_links.insert(r.link.clone()) {
+                            all_releases.push(r);
+                        }
+                    }
+                }
+            }
+        } else {
+            tracing::info!(
+                "[AUTO_GRAB] Salida temprana en fase 1 para '{}' tras encontrar candidato fuerte (>= {} pts)",
+                item.title,
+                STRONG_MOVIE_HIT_SCORE
+            );
         }
 
         let total_candidates = all_releases.len();

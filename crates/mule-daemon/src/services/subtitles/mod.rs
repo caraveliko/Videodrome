@@ -127,6 +127,8 @@ pub fn compute_opensubtitles_hash(path: &Path) -> std::io::Result<(String, u64)>
         hash = hash.wrapping_add(u64::from_le_bytes(w));
     }
 
+    mule_core::storage::advise_dontneed_all(&file);
+
     Ok((format!("{hash:016x}"), file_size))
 }
 

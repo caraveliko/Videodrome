@@ -6,18 +6,39 @@
 
 use std::io::SeekFrom;
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
 use axum::{
     body::Body,
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use futures_util::stream;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-/// Tamaño de bloque de lectura secuencial al emitir vídeo por HTTP (64 KiB).
-const STREAM_CHUNK_SIZE_BYTES: usize = 64 * 1024;
+/// Tamaño de bloque de lectura secuencial al emitir vídeo por HTTP (512 KiB).
+const STREAM_CHUNK_SIZE_BYTES: usize = 512 * 1024;
+
+/// Directiva de caché privada para archivos de vídeo completados (1 hora).
+const STREAM_CACHE_CONTROL: &str = "private, max-age=3600";
+
+/// Construye un `ETag` débil estable a partir del tamaño y la fecha de modificación del archivo.
+fn build_file_etag(size_bytes: u64, modified_ms: u128) -> String {
+    format!("W/\"{size_bytes:x}-{modified_ms:x}\"")
+}
+
+/// Comprueba si una cabecera `If-None-Match` coincide con el `ETag` actual.
+fn if_none_match_matches(header_val: &str, etag: &str) -> bool {
+    let target = header_val.trim();
+    if target == "*" {
+        return true;
+    }
+    target.split(',').any(|token| {
+        let cand = token.trim();
+        cand == etag || cand.strip_prefix("W/") == etag.strip_prefix("W/")
+    })
+}
 
 /// Representa un rango de bytes inclusivo `[start, end]` validado sobre un archivo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,12 +121,57 @@ pub fn video_mime_for_path(path: &Path) -> &'static str {
     }
 }
 
-/// Sirve el archivo de vídeo en `path` respetando la cabecera `Range` si está presente.
+/// Sirve el archivo de vídeo en `path` respetando las cabeceras HTTP `Range`, `If-Range`
+/// e `If-None-Match` con caché privada para evitar relecturas innecesarias del navegador.
 pub async fn serve_video_with_range(path: &Path, size_bytes: u64, headers: &HeaderMap) -> Response {
     let mime = video_mime_for_path(path);
-    let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let mut file = match tokio::fs::File::open(path).await {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "Error abriendo archivo de vídeo");
+            return StatusCode::NOT_FOUND.into_response();
+        }
+    };
 
-    let (status, range) = match range_hdr {
+    let modified_ms = file
+        .metadata()
+        .await
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let etag = build_file_etag(size_bytes, modified_ms);
+
+    let range_hdr = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let if_none_match = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok());
+    let if_range = headers.get(header::IF_RANGE).and_then(|v| v.to_str().ok());
+
+    if range_hdr.is_none() {
+        if let Some(inm) = if_none_match {
+            if if_none_match_matches(inm, &etag) {
+                return (
+                    StatusCode::NOT_MODIFIED,
+                    [
+                        (header::ETAG, etag),
+                        (header::CACHE_CONTROL, STREAM_CACHE_CONTROL.to_string()),
+                    ],
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    // Según RFC 9110, si `If-Range` no coincide con el `ETag`, se sirve el recurso completo (200).
+    let effective_range_hdr = match (range_hdr, if_range) {
+        (Some(_), Some(ir)) if !if_none_match_matches(ir, &etag) => None,
+        (Some(r), _) => Some(r),
+        (None, _) => None,
+    };
+
+    let (status, range) = match effective_range_hdr {
         Some(raw) => match parse_byte_range(raw, size_bytes) {
             Some(r) => (StatusCode::PARTIAL_CONTENT, r),
             None => {
@@ -124,6 +190,8 @@ pub async fn serve_video_with_range(path: &Path, size_bytes: u64, headers: &Head
                         (header::CONTENT_TYPE, mime.to_string()),
                         (header::ACCEPT_RANGES, "bytes".to_string()),
                         (header::CONTENT_LENGTH, "0".to_string()),
+                        (header::ETAG, etag),
+                        (header::CACHE_CONTROL, STREAM_CACHE_CONTROL.to_string()),
                     ],
                     Body::empty(),
                 )
@@ -139,14 +207,6 @@ pub async fn serve_video_with_range(path: &Path, size_bytes: u64, headers: &Head
         }
     };
 
-    let mut file = match tokio::fs::File::open(path).await {
-        Ok(f) => f,
-        Err(e) => {
-            tracing::warn!(path = %path.display(), error = %e, "Error abriendo archivo de vídeo");
-            return StatusCode::NOT_FOUND.into_response();
-        }
-    };
-
     if range.start > 0 {
         if let Err(e) = file.seek(SeekFrom::Start(range.start)).await {
             tracing::warn!(path = %path.display(), error = %e, "Error posicionando lectura de vídeo");
@@ -155,34 +215,29 @@ pub async fn serve_video_with_range(path: &Path, size_bytes: u64, headers: &Head
     }
 
     let content_len = range.len();
-    let buf = vec![0u8; STREAM_CHUNK_SIZE_BYTES];
-    let body_stream = stream::unfold(
-        (file, content_len, buf),
-        |(mut file, remaining, mut buf)| async move {
-            if remaining == 0 {
-                return None;
-            }
-            let to_read = (remaining as usize).min(buf.len());
-            match file.read(&mut buf[..to_read]).await {
-                Ok(0) => None,
-                Ok(n) => {
-                    let chunk = Bytes::copy_from_slice(&buf[..n]);
-                    Some((
-                        Ok::<Bytes, std::io::Error>(chunk),
-                        (file, remaining.saturating_sub(n as u64), buf),
-                    ))
-                }
-                Err(e) => Some((Err(e), (file, 0, buf))),
-            }
-        },
-    );
+    let body_stream = stream::unfold((file, content_len), |(mut file, remaining)| async move {
+        if remaining == 0 {
+            return None;
+        }
+        let to_read = (remaining as usize).min(STREAM_CHUNK_SIZE_BYTES);
+        let mut buf = BytesMut::with_capacity(to_read);
+        match file.read_buf(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => Some((
+                Ok::<Bytes, std::io::Error>(buf.freeze()),
+                (file, remaining.saturating_sub(n as u64)),
+            )),
+            Err(e) => Some((Err(e), (file, 0))),
+        }
+    });
 
     let mut builder = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, content_len.to_string())
-        .header(header::CACHE_CONTROL, "no-store");
+        .header(header::ETAG, etag)
+        .header(header::CACHE_CONTROL, STREAM_CACHE_CONTROL);
 
     if status == StatusCode::PARTIAL_CONTENT {
         builder = builder.header(

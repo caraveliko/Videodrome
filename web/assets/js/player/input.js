@@ -183,6 +183,9 @@
       case 'set-sub-bg':
         e.setSubtitleBg(val);
         break;
+      case 'set-sub-pos':
+        e.setSubtitlePos(val);
+        break;
       case 'seek-chapter':
         e.seekToSeconds(Number(val) || 0);
         s.setState({ activeMenu: null });
@@ -383,14 +386,30 @@
       e.savePlaybackProgress(true);
       e.startAutoNextCountdown();
     });
-    video.addEventListener('waiting', () => s.setState({ playState: 'buffering' }));
-    video.addEventListener('canplay', () => {
+    let lastObservedTime = -1;
+    const clearBufferingIfAdvancing = () => {
       if (s.state.playState === 'loading' || s.state.playState === 'buffering') {
         s.setState({ playState: video.paused ? 'paused' : 'playing' });
       }
+    };
+    video.addEventListener('waiting', () => {
+      if (video.readyState < 3) {
+        s.setState({ playState: 'buffering' });
+      }
     });
-    video.addEventListener('playing', () => s.setState({ playState: 'playing', lastError: null }));
+    video.addEventListener('canplay', clearBufferingIfAdvancing);
+    video.addEventListener('canplaythrough', clearBufferingIfAdvancing);
+    video.addEventListener('playing', () => {
+      lastObservedTime = video.currentTime;
+      s.setState({ playState: 'playing', lastError: null, hasRetriedNetworkError: false });
+    });
     video.addEventListener('timeupdate', () => {
+      if (!video.paused && video.currentTime > lastObservedTime + 0.05) {
+        lastObservedTime = video.currentTime;
+        if (s.state.playState === 'loading' || s.state.playState === 'buffering') {
+          s.setState({ playState: 'playing' });
+        }
+      }
       if (!s.state.isDraggingProgress) u.updateProgressUi();
     });
 
@@ -399,6 +418,18 @@
       if (!s.state.isTranscoding && !s.state.hasTriedTranscodeFallback && s.state.info?.ffmpegAvailable) {
         s.setState({ hasTriedTranscodeFallback: true });
         e.loadVideoStream({ transcode: true, startSeconds: s.state.resumePendingSeconds || 0 });
+        return;
+      }
+      // Reintento automático único ante micro-cortes de red (MediaError.MEDIA_ERR_NETWORK = 2).
+      if (video.error?.code === 2 && !s.state.hasRetriedNetworkError) {
+        const resumeAt = e.getCurrentPlaybackTime();
+        s.setState({ hasRetriedNetworkError: true, playState: 'buffering' });
+        u.showOsd('Reconectando flujo…');
+        setTimeout(() => {
+          if (s.state.isOpen) {
+            e.loadVideoStream({ transcode: s.state.isTranscoding, startSeconds: resumeAt });
+          }
+        }, 600);
         return;
       }
       s.setState({

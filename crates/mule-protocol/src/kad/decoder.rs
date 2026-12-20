@@ -23,12 +23,12 @@ pub use search::{
     decode_search_notes_res, decode_search_res, decode_search_source_req,
 };
 
-/// Bounded decoder for Kad UDP wire datagrams.
+/// Decodificador acotado para datagramas de cable UDP de Kad.
 pub struct KadDecoder;
 
 impl KadDecoder {
-    /// Decodes a raw UDP packet into a KadMessage.
-    /// Invariant: raw_packet must not exceed MAX_KAD_UDP_PACKET_SIZE.
+    /// Decodifica un paquete UDP en bruto en un `KadMessage`.
+    /// Invariante: `raw` no debe superar `MAX_KAD_UDP_PACKET_SIZE`.
     pub fn decode(raw: &[u8]) -> Result<KadMessage, Ed2kParseError> {
         if raw.len() > MAX_KAD_UDP_PACKET_SIZE {
             return Err(Ed2kParseError::new(
@@ -77,8 +77,8 @@ impl KadDecoder {
                     || raw_payload[1] == 0x01
                     || raw_payload[1] == 0x5E))
         {
-            // eMule ClientUDPSocket: inflate bounded at 250000, drop the
-            // datagram on failure. The zlib-magic sniffing keeps decoding
+            // eMule ClientUDPSocket: inflado acotado a 250000; el datagrama se descarta
+            // si falla. La detección de la magia zlib mantiene la decodificación de
             // clientes permisivos que comprimen sin el byte de protocolo 0xE5.
             match crate::ed2k::packed::unpack_payload(
                 raw_payload,
@@ -95,7 +95,7 @@ impl KadDecoder {
                         0,
                         "KadUdpPacket::payload",
                         Ed2kErrorKind::MalformedField {
-                            message: "uncompressible or oversized packed Kad datagram".into(),
+                            message: "datagrama Kad empaquetado no descomprimible o sobredimensionado".into(),
                         },
                     ));
                 }
@@ -110,7 +110,7 @@ impl KadDecoder {
             KADEMLIA2_PONG => decode_pong(protocol, opcode, payload),
             KADEMLIA2_HELLO_REQ | KADEMLIA_HELLO_REQ => decode_hello_req(protocol, opcode, payload),
             KADEMLIA2_HELLO_RES | KADEMLIA_HELLO_RES => decode_hello_res(protocol, opcode, payload),
-            // 0x22 = HELLO_RES_ACK (Kad >= 8 contact verification reply)
+            // 0x22 = HELLO_RES_ACK (respuesta de verificación de contacto en Kad >= 8)
             KADEMLIA2_HELLO_RES_ACK => decode_hello_res_ack(protocol, opcode, payload),
             // 0x50 = FIREWALLED_REQ: [tcp_port u16]
             KADEMLIA_FIREWALLED_REQ => decode_firewalled_req(protocol, opcode, payload),
@@ -118,8 +118,8 @@ impl KadDecoder {
             KADEMLIA_FIREWALLED2_REQ => decode_firewalled2_req(protocol, opcode, payload),
             // 0x58 = FIREWALLED_RES: [ip u32]
             KADEMLIA_FIREWALLED_RES => decode_firewalled_res(protocol, opcode, payload),
-            // 0x59 = FIREWALLED_ACK_RES: empty payload (deprecated since Kad 7,
-            // replaced by TCP OP_KAD_FWTCPCHECK_ACK)
+            // 0x59 = FIREWALLED_ACK_RES: carga útil vacía (obsoleto desde Kad 7,
+            // sustituido por el OP_KAD_FWTCPCHECK_ACK por TCP)
             KADEMLIA_FIREWALLED_ACK_RES => {
                 if !payload.is_empty() {
                     return Err(Ed2kParseError::new(
@@ -141,25 +141,25 @@ impl KadDecoder {
             KADEMLIA2_BOOTSTRAP_RES => decode_bootstrap_res(protocol, opcode, payload),
             KADEMLIA2_REQ => decode_req(protocol, opcode, payload),
             KADEMLIA2_RES => decode_res(protocol, opcode, payload),
-            // 0x33 = SEARCH_KEY_REQ = SEARCH_KEYWORD_REQ (aliased)
+            // 0x33 = SEARCH_KEY_REQ = SEARCH_KEYWORD_REQ (alias)
             KADEMLIA2_SEARCH_KEY_REQ => decode_search_keyword_req(protocol, opcode, payload),
             // 0x34 = SEARCH_SOURCE_REQ
             KADEMLIA2_SEARCH_SOURCE_REQ => decode_search_source_req(protocol, opcode, payload),
             // 0x35 = SEARCH_NOTES_REQ (Kad2)
             KADEMLIA2_SEARCH_NOTES_REQ => decode_search_notes_req(protocol, opcode, payload),
-            // 0x3A = SEARCH_NOTES_RES (legacy Kad1 form)
+            // 0x3A = SEARCH_NOTES_RES (forma heredada de Kad1)
             KADEMLIA_SEARCH_NOTES_RES => decode_search_notes_res(protocol, opcode, payload),
-            // 0x3B = SEARCH_RES (unified for keyword, source, and notes search)
+            // 0x3B = SEARCH_RES (unificado para búsquedas de palabra clave, fuente y notas)
             KADEMLIA2_SEARCH_RES => decode_search_res(protocol, opcode, payload),
-            // 0x43 = PUBLISH_KEY_REQ = PUBLISH_KEYWORD_REQ (aliased)
+            // 0x43 = PUBLISH_KEY_REQ = PUBLISH_KEYWORD_REQ (alias)
             KADEMLIA2_PUBLISH_KEY_REQ => decode_publish_keyword_req(protocol, opcode, payload),
             // 0x44 = PUBLISH_SOURCE_REQ
             KADEMLIA2_PUBLISH_SOURCE_REQ => decode_publish_source_req(protocol, opcode, payload),
             // 0x45 = PUBLISH_NOTES_REQ
             KADEMLIA2_PUBLISH_NOTES_REQ => decode_publish_notes_req(protocol, opcode, payload),
-            // 0x4B = PUBLISH_RES (unified for keyword, source, and notes publish)
+            // 0x4B = PUBLISH_RES (unificado para publicación de palabra clave, fuente y notas)
             KADEMLIA2_PUBLISH_RES => decode_publish_source_res(protocol, opcode, payload),
-            // 0x2C = legacy search keyword response (internal tests)
+            // 0x2C = respuesta heredada de búsqueda por palabra clave (pruebas internas)
             KADEMLIA2_SEARCH_KEYWORD_RES_LEGACY => {
                 decode_search_keyword_res_legacy(protocol, opcode, payload)
             }
@@ -261,7 +261,7 @@ impl KadDecoder {
                 1,
                 "KadUdpPacket::opcode",
                 Ed2kErrorKind::MalformedField {
-                    message: format!("unknown kad opcode 0x{opcode:02X}"),
+                    message: format!("opcode Kad desconocido 0x{opcode:02X}"),
                 },
             )),
         }

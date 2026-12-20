@@ -15,6 +15,9 @@ pub const MAX_PEERS_PER_DOWNLOAD: usize = 400;
 /// Máximo de conexiones activas de pares en todo el daemon.
 pub const MAX_GLOBAL_PEERS: usize = 500;
 
+/// Capacidad inicial del búfer de lectura por par (8 KiB); crece bajo demanda hasta [`MAX_PEER_READ_BUFFER_SIZE`].
+pub const INITIAL_PEER_READ_BUFFER_SIZE: usize = 8 * 1024;
+
 /// Capacidad máxima del búfer de lectura para datos entrantes del par (256 KiB) para evitar OOM.
 pub const MAX_PEER_READ_BUFFER_SIZE: usize = 256 * 1024;
 

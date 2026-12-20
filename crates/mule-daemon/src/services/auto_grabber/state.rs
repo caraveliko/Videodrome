@@ -71,30 +71,26 @@ impl AutoGrabberState {
         if hash.is_empty() {
             return false;
         }
-        let h_lower = hash.to_lowercase();
         self.blacklisted_hashes
             .get(target_id)
-            .map(|list| list.iter().any(|e| e.hash.eq_ignore_ascii_case(&h_lower)))
+            .map(|list| list.iter().any(|e| e.hash.eq_ignore_ascii_case(hash)))
             .unwrap_or(false)
     }
 
     /// Comprueba si una release está en lista negra por hash o por título normalizado equivalente.
     pub fn is_release_blacklisted(&self, target_id: &str, hash: &str, title: &str) -> bool {
-        if self.is_hash_blacklisted(target_id, hash) {
+        let Some(list) = self.blacklisted_hashes.get(target_id) else {
+            return false;
+        };
+        if !hash.is_empty() && list.iter().any(|e| e.hash.eq_ignore_ascii_case(hash)) {
             return true;
         }
         let title_key = Self::normalized_title_key(title);
         if title_key.is_empty() {
             return false;
         }
-        self.blacklisted_hashes
-            .get(target_id)
-            .map(|list| {
-                list.iter().any(|e| {
-                    !e.title.is_empty() && Self::normalized_title_key(&e.title) == title_key
-                })
-            })
-            .unwrap_or(false)
+        list.iter()
+            .any(|e| !e.title.is_empty() && Self::normalized_title_key(&e.title) == title_key)
     }
 
     pub fn blacklist_hash(
@@ -164,9 +160,172 @@ impl AutoGrabberState {
                 Self::is_permanent_blacklist_reason(&entry.reason)
                     || now.saturating_sub(entry.timestamp_ms) < ttl_ms
             });
-            pruned += before.saturating_sub(entries.len());
+            let removed = before.saturating_sub(entries.len());
+            if removed > 0 && !entries.is_empty() {
+                entries.shrink_to_fit();
+            }
+            pruned += removed;
             !entries.is_empty()
         });
+        if pruned > 0 {
+            self.blacklisted_hashes.shrink_to_fit();
+        }
         pruned
+    }
+
+    /// Purga las entradas huérfanas de `diagnostics` y `blacklisted_hashes` cuyos `id`
+    /// ya no existan en `media_library` ni en `media_episodes`, evitando que
+    /// el estado crezca indefinidamente en SQLite.
+    pub fn prune_orphans(&mut self, valid_ids: &std::collections::HashSet<String>) -> usize {
+        let diag_before = self.diagnostics.len();
+        self.diagnostics.retain(|id, _| valid_ids.contains(id));
+        let diag_removed = diag_before.saturating_sub(self.diagnostics.len());
+        if diag_removed > 0 {
+            self.diagnostics.shrink_to_fit();
+        }
+        let bl_before = self.blacklisted_hashes.len();
+        self.blacklisted_hashes
+            .retain(|id, _| valid_ids.contains(id));
+        let bl_removed = bl_before.saturating_sub(self.blacklisted_hashes.len());
+        if bl_removed > 0 {
+            self.blacklisted_hashes.shrink_to_fit();
+        }
+        diag_removed + bl_removed
+    }
+
+    /// Reconstruye `AutoGrabberState` desde las filas relacionales SQLite.
+    pub fn from_sqlite_rows(
+        diag_rows: Vec<mule_core::persistence::sqlite::autograb::AutoGrabDiagnosticRow>,
+        bl_rows: Vec<mule_core::persistence::sqlite::autograb::AutoGrabBlacklistRow>,
+        grab_rows: Vec<mule_core::persistence::sqlite::autograb::AutoGrabActiveGrabRow>,
+    ) -> Self {
+        let mut diagnostics = HashMap::with_capacity(diag_rows.len());
+        for row in diag_rows {
+            let top_rejection_reasons: Vec<String> =
+                serde_json::from_str(&row.top_rejection_reasons_json).unwrap_or_default();
+            diagnostics.insert(
+                row.target_id,
+                GrabDiagnostic {
+                    last_search_ms: row.last_search_ms,
+                    consecutive_empty_searches: row.consecutive_empty_searches,
+                    next_eligible_search_ms: row.next_eligible_search_ms,
+                    total_candidates: row.total_candidates,
+                    valid_candidates: row.valid_candidates,
+                    last_status: row.last_status,
+                    summary_message: row.summary_message,
+                    top_rejection_reasons,
+                    grabbed_title: row.grabbed_title,
+                    grabbed_quality: row.grabbed_quality,
+                    grabbed_language: row.grabbed_language,
+                    grabbed_score: row.grabbed_score,
+                },
+            );
+        }
+
+        let mut blacklisted_hashes: HashMap<String, Vec<BlacklistedEntry>> = HashMap::new();
+        for row in bl_rows {
+            blacklisted_hashes
+                .entry(row.target_id)
+                .or_default()
+                .push(BlacklistedEntry {
+                    hash: row.hash,
+                    title: row.title,
+                    reason: row.reason,
+                    timestamp_ms: row.timestamp_ms,
+                });
+        }
+
+        let mut active_grabs = HashMap::with_capacity(grab_rows.len());
+        for row in grab_rows {
+            active_grabs.insert(
+                row.download_id.clone(),
+                ActiveGrabTracker {
+                    download_id: row.download_id,
+                    target_id: row.target_id,
+                    media_id: row.media_id,
+                    is_episode: row.is_episode,
+                    hash: row.hash,
+                    release_title: row.release_title,
+                    protocol: row.protocol,
+                    quality: row.quality,
+                    language: row.language,
+                    score: row.score,
+                    started_at_ms: row.started_at_ms,
+                    last_progress_bytes: row.last_progress_bytes,
+                    last_progress_at_ms: row.last_progress_at_ms,
+                    is_upgrade: row.is_upgrade,
+                },
+            );
+        }
+
+        Self {
+            blacklisted_hashes,
+            active_grabs,
+            diagnostics,
+        }
+    }
+
+    /// Serializa `AutoGrabberState` a filas relacionales SQLite.
+    pub fn to_sqlite_rows(&self) -> mule_core::persistence::sqlite::autograb::AutoGrabTablesData {
+        use mule_core::persistence::sqlite::autograb::{
+            AutoGrabActiveGrabRow, AutoGrabBlacklistRow, AutoGrabDiagnosticRow,
+        };
+
+        let diagnostics = self
+            .diagnostics
+            .iter()
+            .map(|(target_id, d)| AutoGrabDiagnosticRow {
+                target_id: target_id.clone(),
+                last_search_ms: d.last_search_ms,
+                consecutive_empty_searches: d.consecutive_empty_searches,
+                next_eligible_search_ms: d.next_eligible_search_ms,
+                total_candidates: d.total_candidates,
+                valid_candidates: d.valid_candidates,
+                last_status: d.last_status.clone(),
+                summary_message: d.summary_message.clone(),
+                top_rejection_reasons_json: serde_json::to_string(&d.top_rejection_reasons)
+                    .unwrap_or_else(|_| "[]".to_string()),
+                grabbed_title: d.grabbed_title.clone(),
+                grabbed_quality: d.grabbed_quality.clone(),
+                grabbed_language: d.grabbed_language.clone(),
+                grabbed_score: d.grabbed_score,
+            })
+            .collect();
+
+        let mut blacklists = Vec::new();
+        for (target_id, entries) in &self.blacklisted_hashes {
+            for e in entries {
+                blacklists.push(AutoGrabBlacklistRow {
+                    target_id: target_id.clone(),
+                    hash: e.hash.clone(),
+                    title: e.title.clone(),
+                    reason: e.reason.clone(),
+                    timestamp_ms: e.timestamp_ms,
+                });
+            }
+        }
+
+        let active_grabs = self
+            .active_grabs
+            .values()
+            .map(|g| AutoGrabActiveGrabRow {
+                download_id: g.download_id.clone(),
+                target_id: g.target_id.clone(),
+                media_id: g.media_id.clone(),
+                is_episode: g.is_episode,
+                hash: g.hash.clone(),
+                release_title: g.release_title.clone(),
+                protocol: g.protocol.clone(),
+                quality: g.quality.clone(),
+                language: g.language.clone(),
+                score: g.score,
+                started_at_ms: g.started_at_ms,
+                last_progress_bytes: g.last_progress_bytes,
+                last_progress_at_ms: g.last_progress_at_ms,
+                is_upgrade: g.is_upgrade,
+            })
+            .collect();
+
+        (diagnostics, blacklists, active_grabs)
     }
 }

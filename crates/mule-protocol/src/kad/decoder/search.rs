@@ -12,22 +12,22 @@ use crate::kad::opcodes::*;
 use crate::kad::types::*;
 use bytes::Buf;
 
-/// Node-computed tags extracted from a keyword entry tag list — never
-/// part of the stored publisher tag list (`CEntry::m_listTag`).
+/// Etiquetas calculadas por el nodo extraídas de la lista de etiquetas de una entrada de
+/// palabra clave; nunca forman parte de la lista de etiquetas almacenada del publicador (`CEntry::m_listTag`).
 #[derive(Default)]
 struct KwExtractedTags {
-    /// `TAG_KADAICHHASHPUB` (0x36) — publisher's AICH root (publish only).
+    /// `TAG_KADAICHHASHPUB` (0x36): hash raíz AICH del publicador (solo en publicación).
     aich_pub: Option<[u8; AICH_ROOT_HASH_SIZE]>,
-    /// `TAG_KADAICHHASHRESULT` (0x37) — AICH popularity histogram.
+    /// `TAG_KADAICHHASHRESULT` (0x37): histograma de popularidad AICH.
     aich_votes: Vec<AichHashVote>,
-    /// `TAG_PUBLISHINFO` (0x33) — `<names u8><publishers u8><trust u16>`.
+    /// `TAG_PUBLISHINFO` (0x33): `<names u8><publishers u8><trust u16>`.
     publish_info: Option<u32>,
 }
 
-/// Parses a `TAG_KADAICHHASHRESULT` BSOB payload —
-/// `<u8 count>{<u8 popularity><20B root>}` — with strict length validation
-/// (eMule drops the whole vote array on malformed payloads,
-/// `ProcessResultKeyword`). Zero-popularity entries are skipped.
+/// Analiza una carga útil BSOB `TAG_KADAICHHASHRESULT` —
+/// `<u8 count>{<u8 popularity><20B root>}` — con validación estricta de longitud
+/// (eMule descarta todo el vector de votos ante cargas útiles malformadas,
+/// `ProcessResultKeyword`). Las entradas con popularidad cero se omiten.
 fn parse_aich_result_bsob(data: &[u8]) -> Vec<AichHashVote> {
     let Some(&count) = data.first() else {
         return Vec::new();
@@ -97,8 +97,8 @@ fn route_kw_wire_tag(tag: Ed2kTag, kept: &mut Vec<Ed2kTag>, ext: &mut KwExtracte
     }
 }
 
-/// Decodes an `OP_KADEMLIA2_SEARCH_SOURCE_REQ` payload.
-/// Official eMule format: [target_hash 16] [start_pos u16] [file_size u64] (26 bytes).
+/// Decodifica una carga útil `OP_KADEMLIA2_SEARCH_SOURCE_REQ`.
+/// Formato oficial de eMule: [target_hash 16] [start_pos u16] [file_size u64] (26 bytes).
 pub fn decode_search_source_req(
     protocol: u8,
     opcode: u8,
@@ -136,7 +136,7 @@ pub fn decode_search_source_req(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_SEARCH_RES` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_SEARCH_RES`.
 pub fn decode_search_res(
     protocol: u8,
     opcode: u8,
@@ -439,8 +439,8 @@ pub fn decode_search_res(
         return Ok(msg);
     }
 
-    // For Kad2 packets or packets with 34+ byte headers, never fall back to Kad1 decoding
-    // as bytes 16..18 contain arbitrary target hash bytes, not a count.
+    // Para paquetes Kad2 o paquetes con cabecera de 34 bytes o más, nunca se recurre a la
+    // decodificación Kad1: los bytes 16..18 contienen bytes arbitrarios del hash de destino, no un recuento.
     if (raw_bytes.len() >= 34 || protocol == PR_KADEMLIA || protocol == PR_KADEMLIA_PACKED)
         && raw_bytes.len() >= 32
     {
@@ -521,7 +521,7 @@ pub fn decode_search_res(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_PUBLISH_SOURCE_REQ` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_PUBLISH_SOURCE_REQ`.
 pub fn decode_publish_source_req(
     protocol: u8,
     opcode: u8,
@@ -540,7 +540,7 @@ pub fn decode_publish_source_req(
         ));
     }
 
-    // Try official eMule format: [target_hash 16] [kad_id 16] [tag_count 1] [tags...]
+    // Se prueba primero el formato oficial de eMule: [target_hash 16] [kad_id 16] [tag_count 1] [tags...]
     if payload.len() >= 33 && payload[32] <= 30 {
         let mut target_file_hash = [0u8; 16];
         target_file_hash.copy_from_slice(&payload[..16]);
@@ -648,7 +648,7 @@ pub fn decode_publish_source_req(
         }
     }
 
-    // Fallback: flat binary format [target_hash 16] [kad_id 16] [ip 4] [udp_port 2] [tcp_port 2] [version 1] [file_size 8]
+    // Reserva: formato binario plano [target_hash 16] [kad_id 16] [ip 4] [udp_port 2] [tcp_port 2] [version 1] [file_size 8]
     if payload.len() < 49 {
         return Err(Ed2kParseError::new(
             protocol,
@@ -686,12 +686,12 @@ pub fn decode_publish_source_req(
         target_file_hash,
         contact,
         file_size,
-        // Le format plat historique ne porte pas le byte d'options.
+        // El formato plano histórico no lleva el byte de opciones.
         encryption: 0,
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_PUBLISH_SOURCE_RES` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_PUBLISH_SOURCE_RES`.
 pub fn decode_publish_source_res(
     protocol: u8,
     opcode: u8,
@@ -712,9 +712,9 @@ pub fn decode_publish_source_res(
     let mut target_file_hash = [0u8; 16];
     payload.copy_to_slice(&mut target_file_hash);
     let status = payload.get_u8();
-    // eMule `Process_KADEMLIA2_PUBLISH_RES`: an optional trailing options
-    // byte may follow the 17-byte body; bit 0 requests a
-    // `KADEMLIA2_PUBLISH_RES_ACK` datagram back ("for future use").
+    // eMule `Process_KADEMLIA2_PUBLISH_RES`: tras el cuerpo de 17 bytes puede seguir un
+    // byte de opciones final opcional; el bit 0 solicita de vuelta un
+    // datagrama `KADEMLIA2_PUBLISH_RES_ACK` («para uso futuro»).
     let request_ack = payload.first().is_some_and(|options| options & 0x01 != 0);
     Ok(KadMessage::PublishSourceRes(KadPublishSourceRes {
         target_file_hash,
@@ -723,7 +723,7 @@ pub fn decode_publish_source_res(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_SEARCH_KEYWORD_REQ` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_SEARCH_KEYWORD_REQ`.
 pub fn decode_search_keyword_req(
     protocol: u8,
     opcode: u8,
@@ -744,9 +744,9 @@ pub fn decode_search_keyword_req(
     let mut keyword_hash = [0u8; 16];
     payload.copy_to_slice(&mut keyword_hash);
     // eMule `Process_KADEMLIA2_SEARCH_KEY_REQ` (`KademliaUDPListener.cpp:1057`):
-    // bit 15 of start_pos flags a restrictive search-expression tree; the
-    // remaining bits are the pagination offset. Any trailing bytes are the
-    // expresión `SSearchTerm` serializada (mantenida en bruto para el llamador).
+    // el bit 15 de start_pos marca un árbol de expresión de búsqueda restrictiva; los
+    // bits restantes son el desplazamiento de paginación. Los bytes finales son la
+    // expresión `SSearchTerm` serializada (se conserva en bruto para el llamador).
     let raw_start = payload.get_u16_le();
     let restrictive = (raw_start & 0x8000) != 0;
     let start_pos = raw_start & 0x7FFF;
@@ -763,7 +763,7 @@ pub fn decode_search_keyword_req(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_SEARCH_KEYWORD_RES_LEGACY` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_SEARCH_KEYWORD_RES_LEGACY`.
 pub fn decode_search_keyword_res_legacy(
     protocol: u8,
     opcode: u8,
@@ -822,7 +822,7 @@ pub fn decode_search_keyword_res_legacy(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_PUBLISH_KEYWORD_REQ` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_PUBLISH_KEYWORD_REQ`.
 pub fn decode_publish_keyword_req(
     protocol: u8,
     opcode: u8,
@@ -861,7 +861,7 @@ pub fn decode_publish_keyword_req(
             break;
         }
 
-        // Check if next byte is tag_count (eMule tag list format)
+        // Comprueba si el siguiente byte es tag_count (formato de lista de etiquetas de eMule)
         let tag_count = payload[cursor];
         if tag_count <= 30 && cursor + 1 + (tag_count as usize) <= payload.len() {
             cursor += 1;
@@ -948,7 +948,7 @@ pub fn decode_publish_keyword_req(
             }
         }
 
-        // Fallback: flat binary format [name_len u16] [name_bytes] [file_size u64] [source_count u32]
+        // Reserva: formato binario plano [name_len u16] [name_bytes] [file_size u64] [source_count u32]
         if cursor + 2 > payload.len() {
             break;
         }
@@ -991,7 +991,7 @@ pub fn decode_publish_keyword_req(
     }))
 }
 
-/// Decodes an `OP_KADEMLIA2_PUBLISH_KEYWORD_RES` payload.
+/// Decodifica una carga útil `OP_KADEMLIA2_PUBLISH_KEYWORD_RES`.
 pub fn decode_publish_keyword_res(
     protocol: u8,
     opcode: u8,
@@ -1019,12 +1019,12 @@ pub fn decode_publish_keyword_res(
 }
 
 // ---------------------------------------------------------------------------
-// Kad notes (file comments / ratings)
+// Notas Kad (comentarios / valoraciones de archivos)
 // ---------------------------------------------------------------------------
 
-/// Reads a bounded notes tag list (`tag_count:u8` then tags), preserving both
-/// typed tags and unknown raw tags — note data is untrusted, display-only
-/// (eMule `CDataIO::ReadTagList` with `bOptACP` semantics).
+/// Lee una lista acotada de etiquetas de notas (`tag_count:u8` y después las etiquetas),
+/// conservando tanto las etiquetas tipadas como las etiquetas sin procesar desconocidas: los datos
+/// de notas no son confiables y son solo para visualización (eMule `CDataIO::ReadTagList` con semántica `bOptACP`).
 fn read_note_taglist(
     raw: &[u8],
     mut cursor: usize,
@@ -1059,7 +1059,7 @@ fn read_note_taglist(
             cursor - 1,
             "note_tag_count",
             Ed2kErrorKind::MalformedField {
-                message: format!("note tag count {tag_count} exceeds {MAX_NOTE_TAG_COUNT}"),
+                message: format!("el recuento de etiquetas de nota {tag_count} excede {MAX_NOTE_TAG_COUNT}"),
             },
         ));
     }
@@ -1078,9 +1078,9 @@ fn read_note_taglist(
     Ok((tags, unknown_tags, reader.pos()))
 }
 
-/// Decodes a persisted note tag-list blob (`[tag_count:u8][tags]`), the exact
-/// fragment `read_note_taglist` consumes. Returns `None` on malformed data —
-/// usado para rehidratar el índice de notas desde el almacenamiento.
+/// Decodifica un bloque persistido de lista de etiquetas de notas (`[tag_count:u8][tags]`), el
+/// fragmento exacto que consume `read_note_taglist`. Devuelve `None` ante datos malformados;
+/// se usa para rehidratar el índice de notas desde el almacenamiento.
 pub fn decode_note_tags_blob(
     blob: &[u8],
 ) -> Option<(
@@ -1095,7 +1095,7 @@ pub fn decode_note_tags_blob(
         .map(|(tags, unknown, _)| (tags, unknown))
 }
 
-/// Decodes a `KADEMLIA2_SEARCH_NOTES_REQ` (0x35) payload:
+/// Decodifica una carga útil `KADEMLIA2_SEARCH_NOTES_REQ` (0x35):
 /// `[target_file_hash:16][file_size:u64]`
 /// (eMule `Process_KADEMLIA2_SEARCH_NOTES_REQ`).
 pub fn decode_search_notes_req(
@@ -1124,7 +1124,7 @@ pub fn decode_search_notes_req(
     }))
 }
 
-/// Decodes a `KADEMLIA2_PUBLISH_NOTES_REQ` (0x45) payload:
+/// Decodifica una carga útil `KADEMLIA2_PUBLISH_NOTES_REQ` (0x45):
 /// `[target_file_hash:16][source_id:16][tag_count:u8][tags]`
 /// (eMule `Process_KADEMLIA2_PUBLISH_NOTES_REQ`).
 pub fn decode_publish_notes_req(
@@ -1159,19 +1159,19 @@ pub fn decode_publish_notes_req(
     }))
 }
 
-/// Decodes a notes search response payload. Two wire forms exist:
+/// Decodifica una carga útil de respuesta de búsqueda de notas. Existen dos formas en el cable:
 ///
 /// - `KADEMLIA2_SEARCH_RES` (0x3B): `[sender_id:16][target:16][count:u16]`
-///   then `count` × `[source_id:16][tag_count:u8][tags]` — sent by eMule
-///   `CIndexed::SendValidNoteResult` even for Kad2 note searches.
-/// - `KADEMLIA_SEARCH_NOTES_RES` (0x3A, legacy Kad1): `[target:16][count:u16]`
-///   then the same entry list (no sender id).
+///   y después `count` × `[source_id:16][tag_count:u8][tags]` — la envía eMule
+///   `CIndexed::SendValidNoteResult` incluso para búsquedas de notas Kad2.
+/// - `KADEMLIA_SEARCH_NOTES_RES` (0x3A, Kad1 heredado): `[target:16][count:u16]`
+///   y después la misma lista de entradas (sin id de emisor).
 pub fn decode_search_notes_res(
     protocol: u8,
     opcode: u8,
     payload: &[u8],
 ) -> Result<KadMessage, Ed2kParseError> {
-    // Header size: 0x3B carries sender_id (34 bytes), 0x3A doesn't (18 bytes).
+    // Tamaño de cabecera: 0x3B lleva sender_id (34 bytes); 0x3A no (18 bytes).
     let (sender_id, hdr) = if opcode == KADEMLIA2_SEARCH_RES {
         if payload.len() < 34 {
             return Err(Ed2kParseError::new(
@@ -1214,7 +1214,7 @@ pub fn decode_search_notes_res(
             hdr,
             "KadSearchNotesRes::count",
             Ed2kErrorKind::MalformedField {
-                message: format!("notes result count {count} exceeds {MAX_NOTE_SEARCH_RESULTS}"),
+                message: format!("el recuento de resultados de notas {count} excede {MAX_NOTE_SEARCH_RESULTS}"),
             },
         ));
     }

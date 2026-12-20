@@ -15,10 +15,6 @@ pub(super) const SERIES_QUEUE_LOW_WATERMARK: usize = 3;
 const EPISODE_SEARCH_CONCURRENCY: usize = 4;
 /// Umbral mínimo de candidatos en el pool base de la serie antes de lanzar una segunda pasada de búsqueda.
 const MIN_BASE_SERIES_POOL_SIZE: usize = 80;
-/// Número máximo de packs de temporada candidatos intentados antes de pasar a episodios individuales.
-const MAX_SEASON_PACK_ATTEMPTS: usize = 3;
-/// Número mínimo de episodios HD distintos en el pool para preferirlos frente a un pack de temporada SD en perfiles HD.
-const MIN_HD_EPISODES_TO_PREFER_OVER_SD_PACK: usize = 2;
 /// Umbral mínimo de resultados en el pool base tras las consultas principales antes de probar alias secundarios.
 const MIN_SECONDARY_ALT_POOL_SIZE: usize = 150;
 /// Número de títulos alternativos principales consultados siempre en las búsquedas base de serie.
@@ -28,9 +24,27 @@ const SECONDARY_ALT_TITLES_COUNT: usize = 2;
 /// Puntuación mínima en Castellano/Dual para detener las búsquedas por episodio tras la ronda rápida.
 const STRONG_EPISODE_HIT_SCORE: i32 = 80;
 
-fn is_hd_quality_tag(quality: &str) -> bool {
-    let q = quality.trim().to_ascii_lowercase();
-    q.contains("2160") || q.contains("4k") || q.contains("1080") || q.contains("720")
+/// Mínimo de episodios pendientes para precargar el pool base a nivel de serie; con 1-2 episodios
+/// es mucho más rápido consultar directamente `Título SxxExx` / `NxNN`.
+const MIN_EPS_FOR_BASE_SERIES_POOL: usize = 3;
+
+/// Descarta alias de serie compuestos únicamente por palabras vacías o de baja especificidad
+/// (p. ej. `"South America"` para `"South Park"`), evitando búsquedas ruidosas en eD2K y Kad.
+fn is_useful_series_alias(alias: &str) -> bool {
+    let cleaned = strip_trailing_year_suffix(alias);
+    let tokens: Vec<String> = cleaned
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| !w.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return false;
+    }
+    tokens.iter().any(|w| {
+        !crate::services::kad::search_keywords::STOP_WORDS.contains(&w.as_str())
+            && !crate::services::kad::search_keywords::LOW_SPECIFICITY_WORDS.contains(&w.as_str())
+            && !w.chars().all(|c| c.is_ascii_digit())
+    })
 }
 
 /// Determina si un episodio sin `air_date` corresponde probablemente a una emisión futura o pendiente.
@@ -140,57 +154,6 @@ pub(super) fn summarize_series_queue_need(
         }
     }
     (active_downloading, has_eligible_wanted)
-}
-
-/// Comprueba si conviene omitir un pack de temporada SD en un perfil HD porque el pool ya contiene
-/// suficientes episodios individuales en calidad HD con puntuación superior.
-pub(super) fn should_skip_sd_pack_for_hd_pool(
-    quality_profile: &str,
-    pack: &ScoredRelease,
-    pool: &[ScoredRelease],
-    item: &MediaItem,
-    alt_refs: &[&str],
-    season_num: u32,
-) -> usize {
-    if !is_hd_quality_tag(quality_profile) || is_hd_quality_tag(&pack.quality) {
-        return 0;
-    }
-    let mut hd_episodes: HashSet<u32> = HashSet::new();
-    for r in pool {
-        if r.is_rejected || r.score <= pack.score || !is_hd_quality_tag(&r.quality) {
-            continue;
-        }
-        if !matches_release_with_options(
-            &r.title,
-            &item.title,
-            item.original_title.as_deref(),
-            alt_refs,
-            item.year,
-            false,
-            None,
-            None,
-        ) {
-            continue;
-        }
-        let nums = extract_tv_episode_numbers(&r.title, season_num);
-        if nums.len() == 1 || (1..=3).contains(&nums.len()) {
-            for ep_num in nums {
-                if matches_release_with_options(
-                    &r.title,
-                    &item.title,
-                    item.original_title.as_deref(),
-                    alt_refs,
-                    item.year,
-                    false,
-                    Some((season_num, ep_num)),
-                    None,
-                ) {
-                    hd_episodes.insert(ep_num);
-                }
-            }
-        }
-    }
-    hd_episodes.len()
 }
 
 /// Divide las consultas de un episodio en dos rondas: una rápida (`primary_queries`) con los formatos
@@ -611,291 +574,13 @@ impl AutoGrabber {
         let mut handled_ep_ids: HashSet<String> = HashSet::new();
         let search_title = strip_trailing_year_suffix(&item.title);
         let ext_details = super::load_extended_details_bounded(state, item).await;
-        let alt_refs: Vec<&str> = ext_details
+        let filtered_alt_titles: Vec<String> = ext_details
             .alternative_titles
             .iter()
-            .map(|s| s.as_str())
+            .filter(|s| is_useful_series_alias(s))
+            .cloned()
             .collect();
-
-        // 0. Búsqueda inteligente de paquetes de temporada completa si se buscan >= 3 episodios de una misma temporada
-        let mut season_pack_pool: Vec<ScoredRelease> = Vec::new();
-        if only_episode_id.is_none() {
-            let mut eps_by_season: HashMap<u32, Vec<EpisodeItem>> = HashMap::new();
-            for ep in &wanted_eps {
-                eps_by_season
-                    .entry(ep.season_number)
-                    .or_default()
-                    .push(ep.clone());
-            }
-
-            let mut candidate_seasons: Vec<u32> = eps_by_season
-                .iter()
-                .filter(|(_, eps)| eps.len() >= MIN_WANTED_EPS_FOR_SEASON_PACK)
-                .map(|(&s, _)| s)
-                .collect();
-            candidate_seasons.sort_by_key(|&s| (!season_in_progress.contains(&s), s));
-
-            for season_num in candidate_seasons {
-                let season_eps = match eps_by_season.get(&season_num) {
-                    Some(v) => v,
-                    None => continue,
-                };
-                let es_variants =
-                    spanish_title_search_variants(search_title, item.original_title.as_deref());
-                let mut pack_queries = vec![
-                    format!("{search_title} Temporada {season_num}"),
-                    format!("{search_title} S{season_num:02}"),
-                    format!("{search_title} T{season_num}"),
-                    format!("{search_title} castellano"),
-                ];
-                if let Some(ref orig) = item.original_title {
-                    if !orig.is_empty() && !orig.eq_ignore_ascii_case(&item.title) {
-                        let q = format!("{orig} S{season_num:02}");
-                        if !pack_queries.iter().any(|p| p.eq_ignore_ascii_case(&q)) {
-                            pack_queries.push(q);
-                        }
-                    }
-                }
-                for es_t in &es_variants {
-                    for q in [
-                        format!("{es_t} Temporada {season_num}"),
-                        format!("{es_t} S{season_num:02}"),
-                        format!("{es_t} T{season_num}"),
-                    ] {
-                        if !pack_queries.iter().any(|p| p.eq_ignore_ascii_case(&q)) {
-                            pack_queries.push(q);
-                        }
-                    }
-                }
-
-                super::emit_autograb_progress(
-                    state,
-                    "searching",
-                    &item.title,
-                    &format!(
-                        "Buscando packs de Temporada {season_num:02} en eD2k, Kad y BitTorrent..."
-                    ),
-                    10,
-                    Some(json!({ "season": season_num, "queries": pack_queries })),
-                );
-
-                let pack_futs = pack_queries.iter().map(|q| {
-                    aggregator.search_external_only(state, q, false, &item.quality_profile)
-                });
-                let pack_batches = join_all(pack_futs).await;
-
-                let mut valid_packs = Vec::new();
-                let mut seen_pack_links = HashSet::new();
-                for rels in pack_batches {
-                    for r in rels {
-                        if !seen_pack_links.insert(r.link.clone()) {
-                            continue;
-                        }
-                        season_pack_pool.push(r.clone());
-                        if r.is_rejected || r.score < MIN_SEASON_PACK_SCORE {
-                            continue;
-                        }
-                        if is_single_video_file_ed2k(&r.title, &r.protocol) {
-                            continue;
-                        }
-                        if ag_state.is_release_blacklisted(&item.id, &r.hash, &r.title)
-                            || season_eps.iter().any(|ep| {
-                                ag_state.is_release_blacklisted(&ep.id, &r.hash, &r.title)
-                            })
-                        {
-                            continue;
-                        }
-                        if matches_season_pack_release(
-                            &r.title,
-                            &item.title,
-                            item.original_title.as_deref(),
-                            item.year,
-                            season_num,
-                        ) {
-                            valid_packs.push(r);
-                        }
-                    }
-                }
-
-                info!(
-                    "[AUTO_GRAB] '{}' T{:02}: {} candidatos de pack analizados ({} válidos)",
-                    item.title,
-                    season_num,
-                    seen_pack_links.len(),
-                    valid_packs.len()
-                );
-
-                valid_packs.sort_by(|a, b| {
-                    b.score
-                        .cmp(&a.score)
-                        .then_with(|| b.sources.cmp(&a.sources))
-                });
-
-                for best_pack in valid_packs.into_iter().take(MAX_SEASON_PACK_ATTEMPTS) {
-                    let hd_ep_count = should_skip_sd_pack_for_hd_pool(
-                        &item.quality_profile,
-                        &best_pack,
-                        &season_pack_pool,
-                        item,
-                        &alt_refs,
-                        season_num,
-                    );
-                    if hd_ep_count >= MIN_HD_EPISODES_TO_PREFER_OVER_SD_PACK {
-                        info!(
-                            "[AUTO_GRAB] '{}' T{:02}: omitiendo pack SD '{}' ({} pts) porque hay {} episodios HD en el pool",
-                            item.title, season_num, best_pack.title, best_pack.score, hd_ep_count
-                        );
-                        continue;
-                    }
-                    let target_dest = {
-                        let dl_svc = state.downloads.lock().await;
-                        dl_svc
-                            .get_setting("default_download_directory")
-                            .ok()
-                            .flatten()
-                            .map(PathBuf::from)
-                            .unwrap_or_else(|| state.config.default_download_dir.clone())
-                    };
-
-                    let pack_dl_id = if best_pack.protocol == "ed2k" {
-                        let mut dl_svc = state.downloads.lock().await;
-                        match dl_svc.add_ed2k_link(
-                            &best_pack.link,
-                            &target_dest,
-                            AllocationPolicy::SparseIfSupported,
-                            Some("tv".to_string()),
-                        ) {
-                            Ok(snap) => Some(snap.id.to_string()),
-                            Err(e) => {
-                                warn!(
-                                    "[AUTO_GRAB] Fallo al añadir pack '{}' T{:02} (ed2k): {e}",
-                                    best_pack.title, season_num
-                                );
-                                None
-                            }
-                        }
-                    } else if let Ok(torrent_engine) = state.torrent_engine().await {
-                        match torrent_engine
-                            .add_url(&best_pack.link, Some(target_dest), Some("tv".to_string()))
-                            .await
-                        {
-                            Ok(snap) => Some(snap.info_hash),
-                            Err(e) => {
-                                warn!(
-                                    "[AUTO_GRAB] Fallo al añadir pack '{}' T{:02} ({}): {e}",
-                                    best_pack.title, season_num, best_pack.protocol
-                                );
-                                None
-                            }
-                        }
-                    } else {
-                        None
-                    };
-
-                    if let Some(dl_id_str) = pack_dl_id {
-                        let covered_nums = extract_tv_episode_numbers(&best_pack.title, season_num);
-                        let mut season_linked_count = 0usize;
-                        {
-                            let dl_svc = state.downloads.lock().await;
-                            for sep in season_eps {
-                                if covered_nums.is_empty()
-                                    || covered_nums.contains(&sep.episode_number)
-                                {
-                                    let _ = dl_svc.db().update_episode_status(
-                                        &sep.id,
-                                        "downloading",
-                                        None,
-                                        Some(&dl_id_str),
-                                        now,
-                                    );
-                                    if handled_ep_ids.insert(sep.id.clone()) {
-                                        season_linked_count += 1;
-                                    }
-                                }
-                            }
-                            let _ = dl_svc.db().update_media_status(
-                                &item.id,
-                                "downloading",
-                                Some(&dl_id_str),
-                                now,
-                            );
-                        }
-
-                        info!(
-                            "[AUTO_GRAB] Grabbed Season Pack '{}' S{:02} ({} episodes linked) via {} (score: {})",
-                            item.title,
-                            season_num,
-                            season_linked_count,
-                            best_pack.protocol,
-                            best_pack.score
-                        );
-
-                        let first_ep_id = season_eps
-                            .first()
-                            .map(|e| e.id.clone())
-                            .unwrap_or_else(|| item.id.clone());
-                        ag_state.active_grabs.insert(
-                            dl_id_str.clone(),
-                            ActiveGrabTracker {
-                                download_id: dl_id_str.clone(),
-                                target_id: first_ep_id,
-                                media_id: item.id.clone(),
-                                is_episode: true,
-                                hash: best_pack.hash.clone(),
-                                release_title: best_pack.title.clone(),
-                                protocol: best_pack.protocol.clone(),
-                                quality: best_pack.quality.clone(),
-                                language: best_pack.language.clone(),
-                                score: best_pack.score,
-                                started_at_ms: now,
-                                last_progress_bytes: 0,
-                                last_progress_at_ms: now,
-                                is_upgrade: false,
-                            },
-                        );
-
-                        let pack_msg = format!(
-                            "Pack Temporada {season_num:02}: '{}' [{} · {} · {} pts]",
-                            best_pack.title, best_pack.quality, best_pack.language, best_pack.score
-                        );
-                        let show_diag = ag_state.diagnostics.entry(item.id.clone()).or_default();
-                        show_diag.last_search_ms = now;
-                        show_diag.last_status = "grabbed".to_string();
-                        show_diag.summary_message = pack_msg.clone();
-
-                        for sep in season_eps {
-                            if handled_ep_ids.contains(&sep.id) {
-                                let ep_diag =
-                                    ag_state.diagnostics.entry(sep.id.clone()).or_default();
-                                ep_diag.last_search_ms = now;
-                                ep_diag.consecutive_empty_searches = 0;
-                                ep_diag.next_eligible_search_ms = 0;
-                                ep_diag.last_status = "grabbed".to_string();
-                                ep_diag.summary_message = pack_msg.clone();
-                                ep_diag.grabbed_title = Some(best_pack.title.clone());
-                                ep_diag.grabbed_quality = Some(best_pack.quality.clone());
-                                ep_diag.grabbed_language = Some(best_pack.language.clone());
-                                ep_diag.grabbed_score = Some(best_pack.score);
-                            }
-                        }
-
-                        grabbed_episodes.push(json!({
-                            "series": item.title,
-                            "season": season_num,
-                            "episode": 0,
-                            "isSeasonPack": true,
-                            "release": best_pack.title,
-                            "quality": best_pack.quality,
-                            "language": best_pack.language,
-                            "score": best_pack.score,
-                            "protocol": best_pack.protocol,
-                            "downloadId": dl_id_str
-                        }));
-                        break;
-                    }
-                }
-            }
-        }
+        let alt_refs: Vec<&str> = filtered_alt_titles.iter().map(|s| s.as_str()).collect();
 
         let batch_limit = if only_episode_id.is_some() || force {
             MAX_FORCED_EPISODES_PER_PASS
@@ -910,16 +595,10 @@ impl AutoGrabber {
             .take(batch_limit)
             .collect();
 
-        // Precargar los resultados de Kad/Torznab a nivel de serie (y sus variantes en español)
-        // junto con el pool obtenido en las búsquedas de paquetes de temporada.
+        // Precargar los resultados de Kad/Torznab a nivel de serie (y sus variantes en español).
         let mut base_series_releases = Vec::new();
         let mut seen_base_links = HashSet::new();
-        for r in season_pack_pool {
-            if seen_base_links.insert(r.link.clone()) {
-                base_series_releases.push(r);
-            }
-        }
-        if !remaining_eps.is_empty() {
+        if remaining_eps.len() >= MIN_EPS_FOR_BASE_SERIES_POOL {
             let mut base_queries = vec![
                 search_title.to_string(),
                 format!("{search_title} castellano"),
@@ -936,11 +615,7 @@ impl AutoGrabber {
                     base_queries.push(es_t.clone());
                 }
             }
-            for alt_title in ext_details
-                .alternative_titles
-                .iter()
-                .take(PRIMARY_ALT_TITLES_COUNT)
-            {
+            for alt_title in filtered_alt_titles.iter().take(PRIMARY_ALT_TITLES_COUNT) {
                 let clean_alt = strip_trailing_year_suffix(alt_title);
                 if !clean_alt.is_empty()
                     && !base_queries
@@ -976,8 +651,7 @@ impl AutoGrabber {
             // Si el pool sigue siendo escaso, consultar los alias secundarios (puestos 3.º y 4.º).
             if base_series_releases.len() < MIN_SECONDARY_ALT_POOL_SIZE {
                 let mut secondary_queries = Vec::new();
-                for alt_title in ext_details
-                    .alternative_titles
+                for alt_title in filtered_alt_titles
                     .iter()
                     .skip(PRIMARY_ALT_TITLES_COUNT)
                     .take(SECONDARY_ALT_TITLES_COUNT)
