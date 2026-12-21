@@ -1949,7 +1949,7 @@ checksum = "c71312255fdc5364bff7eec0adf68146bc4e72aba85075261af40d234c11be99"
 dependencies = [
  "attohttpc",
  "log",
- "rand 0.10.2",
+ "rand 0.10.5",
  "thiserror 2.0.20",
  "url",
  "xml-rs",
@@ -2311,7 +2311,7 @@ dependencies = [
  "mime_guess",
  "nix 0.30.1",
  "parking_lot",
- "rand 0.10.2",
+ "rand 0.10.5",
  "regex",
  "reqwest 0.13.5",
  "rlimit",
@@ -2393,7 +2393,7 @@ dependencies = [
  "librqbit-sha1-wrapper",
  "memchr",
  "parking_lot",
- "rand 0.10.2",
+ "rand 0.10.5",
  "serde",
  "serde_derive",
  "thiserror 2.0.20",
@@ -2423,7 +2423,7 @@ dependencies = [
  "librqbit-core",
  "librqbit-dualstack-sockets",
  "parking_lot",
- "rand 0.10.2",
+ "rand 0.10.5",
  "serde",
  "serde_derive",
  "serde_json",
@@ -2465,7 +2465,7 @@ dependencies = [
  "librqbit-core",
  "librqbit-dualstack-sockets",
  "parking_lot",
- "rand 0.10.2",
+ "rand 0.10.5",
  "tokio",
  "tokio-util",
  "tracing",
@@ -2519,7 +2519,7 @@ dependencies = [
  "librqbit-core",
  "librqbit-dualstack-sockets",
  "parking_lot",
- "rand 0.10.2",
+ "rand 0.10.5",
  "reqwest 0.13.5",
  "serde",
  "serde_derive",
@@ -2883,7 +2883,7 @@ dependencies = [
  "md4",
  "mule-format",
  "proptest",
- "rand 0.10.2",
+ "rand 0.10.5",
  "rusqlite",
  "serde",
  "tempfile",
@@ -2935,7 +2935,7 @@ dependencies = [
  "mule-torrent",
  "openssl",
  "quinn",
- "rand 0.10.2",
+ "rand 0.10.5",
  "rcgen",
  "reqwest 0.12.28",
  "ring",
@@ -3037,7 +3037,7 @@ dependencies = [
  "mule-format",
  "num-bigint 0.5.1",
  "proptest",
- "rand 0.10.2",
+ "rand 0.10.5",
  "serde",
  "serde_json",
  "tempfile",
@@ -3672,7 +3672,7 @@ dependencies = [
  "chacha20",
  "core_detect",
  "num-traits",
- "rand 0.10.2",
+ "rand 0.10.5",
  "rand_xorshift",
  "regex-syntax",
  "rusty-fork",
@@ -3723,7 +3723,7 @@ dependencies = [
  "num-traits",
  "ordered-float 5.5.1",
  "palette",
- "rand 0.10.2",
+ "rand 0.10.5",
  "rand_xoshiro",
  "ref-cast",
  "wide",
@@ -3781,7 +3781,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.3",
  "lru-slab",
- "rand 0.10.2",
+ "rand 0.10.5",
  "rand_pcg",
  "ring",
  "rustc-hash",
@@ -3858,9 +3858,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.2"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7f5fa3a058cd35567ef9bfa5e75732bee0f9e4c55fa90477bef2dfcdbc4be80"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.3",
@@ -5053,7 +5053,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.4",
  "windows-sys 0.61.2",
@@ -5583,7 +5583,7 @@ dependencies = [
  "http",
  "httparse",
  "log",
- "rand 0.10.2",
+ "rand 0.10.5",
  "sha1 0.11.0",
  "thiserror 2.0.20",
 ]
