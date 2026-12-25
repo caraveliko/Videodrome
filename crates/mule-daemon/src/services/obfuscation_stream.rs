@@ -16,6 +16,55 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
+/// Longitud de la cabecera inicial inspeccionada en fallos de ofuscación entrante
+/// (`first_byte` + `random_key_part` + `magic_bytes`).
+const INBOUND_MAGIC_PROBE_LEN: usize = 9;
+
+/// Prefijo del saludo en texto plano de BitTorrent (`\x13BitTorre`).
+const BITTORRENT_HANDSHAKE_PREFIX: &[u8] = b"\x13BitTorre";
+
+/// Prefijos HTTP habituales enviados por escáneres automáticos.
+const HTTP_PROBE_PREFIXES: &[&[u8]] = &[b"GET ", b"POST ", b"HEAD ", b"PUT ", b"HTTP/"];
+
+/// Tipo de registro TLS de saludo (`Handshake`) y versión mayor (`0x03`).
+const TLS_HANDSHAKE_RECORD_TYPE: u8 = 0x16;
+const TLS_RECORD_MAJOR_VERSION: u8 = 0x03;
+const TLS_RECORD_MAX_MINOR_VERSION: u8 = 0x04;
+
+/// Identifica protocolos ajenos a eD2K reconocibles en los primeros 9 bytes de una conexión entrante.
+fn detect_non_ed2k_protocol(raw_header: &[u8; INBOUND_MAGIC_PROBE_LEN]) -> Option<&'static str> {
+    if raw_header.starts_with(BITTORRENT_HANDSHAKE_PREFIX) {
+        return Some("BitTorrent");
+    }
+    if HTTP_PROBE_PREFIXES
+        .iter()
+        .any(|prefix| raw_header.starts_with(prefix))
+    {
+        return Some("HTTP");
+    }
+    if raw_header[0] == TLS_HANDSHAKE_RECORD_TYPE
+        && raw_header[1] == TLS_RECORD_MAJOR_VERSION
+        && raw_header[2] <= TLS_RECORD_MAX_MINOR_VERSION
+    {
+        return Some("TLS");
+    }
+    None
+}
+
+/// Convierte una cabecera en vista previa ASCII imprimible para los registros de depuración.
+fn ascii_header_preview(raw_header: &[u8; INBOUND_MAGIC_PROBE_LEN]) -> String {
+    raw_header
+        .iter()
+        .map(|&c| {
+            if c.is_ascii_graphic() || c == b' ' {
+                c as char
+            } else {
+                '.'
+            }
+        })
+        .collect()
+}
+
 /// Tamaño máximo del búfer acumulador de bytes cifrados `PC26` pendientes de completar registro (256 KiB).
 const MAX_PC26_CIPHER_BUF_BYTES: usize = 256 * 1024;
 /// Límite de fragmento cifrado por escritura en modo RC4 clásico.
@@ -397,7 +446,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ObfuscatedStream<S> {
     /// coincidió fortuitamente con el byte inicial de `PC26_OPPORTUNISTIC_MAGIC`.
     pub async fn accept_peer_incoming_with_prefetched_and_fallbacks(
         mut stream: S,
-        _first_byte: u8,
+        first_byte: u8,
         prefetched_key_prefix: Option<[u8; 3]>,
         local_user_hash: &[u8; 16],
         fallback_hashes: &[[u8; 16]],
@@ -440,6 +489,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ObfuscatedStream<S> {
         }
 
         let (mut send_cipher, mut recv_cipher) = matched.ok_or_else(|| {
+            let mut raw_header = [0u8; INBOUND_MAGIC_PROBE_LEN];
+            raw_header[0] = first_byte;
+            raw_header[1..5].copy_from_slice(&random_key_part_bytes);
+            raw_header[5..9].copy_from_slice(&magic_bytes);
+            let ascii_preview = ascii_header_preview(&raw_header);
+            if let Some(proto) = detect_non_ed2k_protocol(&raw_header) {
+                tracing::debug!(
+                    "Descartada conexión entrante no-eD2K ({proto}): bytes={} ascii='{}'",
+                    hex::encode(raw_header),
+                    ascii_preview
+                );
+                return io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    format!("Non-eD2K protocol ({proto}) on obfuscated listener"),
+                );
+            }
+            tracing::debug!(
+                "Fallo de sincronización de ofuscación entrante: bytes={} ascii='{}' candidatos={}",
+                hex::encode(raw_header),
+                ascii_preview,
+                1 + fallback_hashes.len()
+            );
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("Invalid obfuscation magic sync from incoming peer: 0x{first_magic:08X}"),
@@ -1100,5 +1171,20 @@ mod tests {
         let (c_res, s_res) = tokio::join!(client_task, server_task);
         c_res.unwrap();
         s_res.unwrap();
+    }
+
+    #[test]
+    fn test_detect_non_ed2k_protocol() {
+        assert_eq!(detect_non_ed2k_protocol(b"\x13BitTorre"), Some("BitTorrent"));
+        assert_eq!(detect_non_ed2k_protocol(b"GET / HTT"), Some("HTTP"));
+        assert_eq!(detect_non_ed2k_protocol(b"POST /api"), Some("HTTP"));
+        assert_eq!(
+            detect_non_ed2k_protocol(&[0x16, 0x03, 0x01, 0x00, 0x7b, 0x01, 0x00, 0x00, 0x77]),
+            Some("TLS")
+        );
+        assert_eq!(
+            detect_non_ed2k_protocol(&[0xb4, 0x6b, 0xf9, 0x23, 0xce, 0x81, 0xe4, 0x51, 0xd4]),
+            None
+        );
     }
 }

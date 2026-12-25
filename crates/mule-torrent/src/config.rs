@@ -10,6 +10,9 @@ use thiserror::Error;
 
 /// Límite predeterminado de pares simultáneos por descarga torrent.
 pub const DEFAULT_TORRENT_PEER_LIMIT: usize = 32;
+/// Puerto TCP/UDP predeterminado para BitTorrent (`librqbit`), evitando puertos
+/// efímeros aleatorios que dejan mapeos UPnP obsoletos en el router tras cada reinicio.
+pub const DEFAULT_TORRENT_LISTEN_PORT: u16 = 51413;
 /// Cadena identificadora de cliente anunciada en cabeceras HTTP y extensiones BitTorrent.
 pub const DEFAULT_TORRENT_CLIENT_NAME: &str = "Videodrome/2026";
 
@@ -66,7 +69,7 @@ impl TorrentPolicyConfig {
             enable_utp: true,
             ipv6_dual_stack: true,
             enable_upnp: false,
-            listen_port: None,
+            listen_port: Some(DEFAULT_TORRENT_LISTEN_PORT),
             peer_limit: DEFAULT_TORRENT_PEER_LIMIT,
             client_name_and_version: Some(DEFAULT_TORRENT_CLIENT_NAME.to_string()),
         }

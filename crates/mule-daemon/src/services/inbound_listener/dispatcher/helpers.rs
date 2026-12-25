@@ -342,7 +342,7 @@ impl InboundListenerService {
         let use_v2 = (peer_sec_ident & 0x01) == 0 && (peer_sec_ident & 0x02) != 0;
         let (v2_kind, payload_res) = if use_v2 {
             let (ip_u32, kind_byte) = match peer_ip {
-                Some(std::net::IpAddr::V4(v4)) => (u32::from_be_bytes(v4.octets()), 10u8),
+                Some(ip @ std::net::IpAddr::V4(_)) => (sui_ipv4_to_u32(Some(ip)), 10u8),
                 _ => (0u32, 30u8),
             };
             (

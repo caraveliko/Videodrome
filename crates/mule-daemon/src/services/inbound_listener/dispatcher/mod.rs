@@ -12,7 +12,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tracing::warn;
 
 use mule_crypto::legacy_sui::{
-    build_sui_signing_payload, parse_peer_public_key, verify_sui_signature, SecureIdentVersion,
+    build_sui_signing_payload, parse_peer_public_key, sui_ipv4_to_u32, verify_sui_signature,
+    SecureIdentVersion,
 };
 
 use mule_protocol::ed2k::limits::Ed2kLimits;
@@ -436,17 +437,30 @@ impl InboundListenerService {
 
                                     let mut kind_invalid = false;
                                     let mut verified_ok = false;
+                                    let mut diag_version: Option<SecureIdentVersion> = None;
+                                    let mut diag_kind: Option<u8> = None;
+                                    let mut diag_sig_len: usize = 0;
+                                    let mut diag_key_len: usize = 0;
                                     let reject_reason: Option<&'static str> = if flooded {
                                         Some("signature flood (duplicate source IP)")
                                     } else {
                                         let local_pubkey =
                                             self.sui_pubkey_der.read().unwrap_or_else(|p| p.into_inner()).clone();
+                                        let effective_local_ip = self
+                                            .kad
+                                            .read()
+                                            .unwrap_or_else(|p| p.into_inner())
+                                            .as_ref()
+                                            .and_then(|k| k.public_ipv4().map(std::net::IpAddr::V4))
+                                            .unwrap_or(local_ip);
                                         match (challenge, local_pubkey, remote_pubkey_der.clone()) {
                                             (Some(ch), Some(my_pub), Some(peer_der)) => {
+                                                diag_key_len = peer_der.len();
                                                 match decoder.decode_signature(pkt.protocol, pkt.opcode, &pkt.payload, 0) {
                                                     Ok(sig) => {
                                                         // V2 wire: [u8 siglen][sig][u8 kind].
                                                         let sig_len = pkt.payload.first().copied().unwrap_or(0) as usize;
+                                                        diag_sig_len = sig.signature_bytes.len();
                                                         let (kind, valid_len) = if pkt.payload.len() == sig_len + 2 {
                                                             if (peer_sec_ident & 0x02) == 0 {
                                                                 (None, false)
@@ -458,9 +472,10 @@ impl InboundListenerService {
                                                         } else {
                                                             (None, false)
                                                         };
+                                                        diag_kind = kind;
                                                         let ip_u32 = match kind {
-                                                            Some(20) => ip_to_u32(peer_ip),  // LOCALCLIENT: signer's IP
-                                                            Some(10) => ip_to_u32(Some(local_ip)), // REMOTECLIENT: verifier's IP
+                                                            Some(20) => sui_ipv4_to_u32(peer_ip),  // LOCALCLIENT: signer's IP
+                                                            Some(10) => sui_ipv4_to_u32(Some(effective_local_ip)), // REMOTECLIENT: verifier's IP
                                                             Some(30) => 0,                   // NONECLIENT
                                                             Some(_) => { kind_invalid = true; 0 }
                                                             None => 0,                        // V1
@@ -480,6 +495,7 @@ impl InboundListenerService {
                                                             } else {
                                                                 SecureIdentVersion::V1
                                                             };
+                                                            diag_version = Some(version);
                                                             let payload = build_sui_signing_payload(
                                                                 version, &my_pub, ch, Some(ip_u32), kind,
                                                             );
@@ -571,7 +587,7 @@ impl InboundListenerService {
                                             self.sui_stats.malformed_packets.fetch_add(1, Relaxed);
                                         }
                                         tracing::warn!(
-                                            "[SUI] Inbound peer {} signature REJECTED: {}",
+                                            "[SUI] Inbound peer {} signature REJECTED ({diag_version:?}, kind={diag_kind:?}, sig_len={diag_sig_len}, key_len={diag_key_len}): {}",
                                             log_addr_str(&remote_str),
                                             reject_reason.unwrap_or("unknown")
                                         );
