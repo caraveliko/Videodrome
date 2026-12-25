@@ -28,6 +28,14 @@ pub static malloc_conf: Option<&'static std::ffi::c_char> = Some(unsafe {
     &*c"dirty_decay_ms:0,muzzy_decay_ms:0,background_thread:true".as_ptr()
 });
 
+/// Tiempo máximo de espera para las tareas de limpieza durante el apagado ordenado.
+const SHUTDOWN_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Tiempo máximo adicional para drenar conexiones HTTP/WebSocket activas tras la limpieza.
+/// Evita que pestañas abiertas de la WebUI o clientes MCP retengan `axum::serve` indefinidamente
+/// con el puerto de escucha ya cerrado.
+const HTTP_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Limpieza silenciosa de binarios temporales huérfanos (.update), conservando .old para rollback
@@ -547,43 +555,80 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
 
-    // 5. Ejecutar con apagado ordenado (graceful shutdown)
+    // 5. Ejecutar con apagado ordenado (graceful shutdown) acotado en tiempo
     let data_dir_cleanup = data_dir.clone();
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move {
-        tokio::select! {
-            _ = async {
-                if tokio::signal::ctrl_c().await.is_err() {
-                    std::future::pending::<()>().await;
+    let shutdown_started = std::sync::Arc::new(tokio::sync::Notify::new());
+    let shutdown_started_signal = shutdown_started.clone();
+    let cleanup_done = std::sync::Arc::new(tokio::sync::Notify::new());
+    let cleanup_done_signal = cleanup_done.clone();
+    let serve_future = std::future::IntoFuture::into_future(
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = async {
+                    if tokio::signal::ctrl_c().await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                } => {
+                    tracing::info!("==> Shutting down mule-daemon via Ctrl+C...");
                 }
-            } => {
-                tracing::info!("==> Shutting down mule-daemon via Ctrl+C...");
+                _ = wait_for_sigterm() => {
+                    tracing::info!("==> Apagando mule-daemon por señal SIGTERM...");
+                }
+                _ = shutdown_notify.notified() => {
+                    tracing::info!("==> Shutting down mule-daemon via shutdown signal/watchdog...");
+                }
             }
-            _ = wait_for_sigterm() => {
-                tracing::info!("==> Apagando mule-daemon por señal SIGTERM...");
+            shutdown_started_signal.notify_waiters();
+            DaemonSession::remove(&data_dir_cleanup);
+            listener_cleanup.stop().await;
+            // eMule guarda cada .part.met al salir para que el estado de reanudación
+            // nunca quede obsoleto (CPartFile::~CPartFile → SavePartFile).
+            {
+                let mut dl = downloads_cleanup.lock().await;
+                dl.save_active_part_mets();
             }
-            _ = shutdown_notify.notified() => {
-                tracing::info!("==> Shutting down mule-daemon via shutdown signal/watchdog...");
+            // Mejor esfuerzo acotado a 500 ms: las llamadas SOAP hacia la puerta de enlace
+            // se ejecutan en un hilo independiente — un router lento o ausente nunca
+            // debe retrasar la detención del proceso (Tokio esperaría a spawn_blocking
+            // al salir).
+            upnp_cleanup.unmap_ports_for_shutdown().await;
+            cleanup_done_signal.notify_waiters();
+        }),
+    );
+
+    tokio::pin!(serve_future);
+    let serve_result = tokio::select! {
+        res = &mut serve_future => Some(res),
+        _ = async {
+            shutdown_started.notified().await;
+            let finished = tokio::time::timeout(
+                SHUTDOWN_CLEANUP_TIMEOUT,
+                cleanup_done.notified(),
+            )
+            .await
+            .is_ok();
+            if !finished {
+                tracing::warn!(
+                    "==> La limpieza de apagado superó {} s; forzando salida del servidor HTTP/RPC.",
+                    SHUTDOWN_CLEANUP_TIMEOUT.as_secs()
+                );
+                return;
             }
-        }
-        DaemonSession::remove(&data_dir_cleanup);
-        listener_cleanup.stop().await;
-        // eMule guarda cada .part.met al salir para que el estado de reanudación
-        // nunca quede obsoleto (CPartFile::~CPartFile → SavePartFile).
-        {
-            let mut dl = downloads_cleanup.lock().await;
-            dl.save_active_part_mets();
-        }
-        // Mejor esfuerzo acotado a 500 ms: las llamadas SOAP hacia la puerta de enlace
-        // se ejecutan en un hilo independiente — un router lento o ausente nunca
-        // debe retrasar la detención del proceso (Tokio esperaría a spawn_blocking
-        // al salir).
-        upnp_cleanup.unmap_ports_for_shutdown().await;
-    })
-    .await?;
+            tokio::time::sleep(HTTP_DRAIN_TIMEOUT).await;
+            tracing::warn!(
+                "==> Quedan conexiones HTTP/WebSocket activas tras {} s de drenaje; forzando salida del servidor.",
+                HTTP_DRAIN_TIMEOUT.as_secs()
+            );
+        } => None,
+    };
+
+    if let Some(res) = serve_result {
+        res?;
+    }
 
     if let Some(handle) = tray_handle {
         handle.stop();

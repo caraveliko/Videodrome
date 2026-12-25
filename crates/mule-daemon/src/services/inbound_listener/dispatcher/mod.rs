@@ -1819,26 +1819,49 @@ impl InboundListenerService {
                                                  // leer), de lo contrario el par almacenaría
                                                  // bytes corruptos y fallaría el hash de su parte.
                                                  let mut payload = None;
-                                                 if !shared_file.file_path.is_empty() {
+                                                 let mut read_error: Option<String> = None;
+                                                 if shared_file.file_path.is_empty() {
+                                                     read_error = Some("ruta de archivo vacía".to_string());
+                                                 } else {
                                                      let p = std::path::Path::new(&shared_file.file_path);
-                                                     if p.is_file() {
-                                                         if let Ok(mut f) = tokio::fs::File::open(p).await {
-                                                             use tokio::io::AsyncSeekExt;
-                                                             if f.seek(std::io::SeekFrom::Start(start)).await.is_ok() {
-                                                                 let mut buf = vec![0u8; length as usize];
-                                                                 if let Ok(read_bytes) = f.read_exact(&mut buf).await {
-                                                                     if read_bytes == length as usize {
-                                                                         payload = Some(buf);
+                                                     if !p.is_file() {
+                                                         read_error = Some("no es un archivo accesible en disco".to_string());
+                                                     } else {
+                                                         match tokio::fs::File::open(p).await {
+                                                             Ok(mut f) => {
+                                                                 use tokio::io::AsyncSeekExt;
+                                                                 if let Err(e) = f.seek(std::io::SeekFrom::Start(start)).await {
+                                                                     read_error = Some(format!("error en seek: {e}"));
+                                                                 } else {
+                                                                     let mut buf = vec![0u8; length as usize];
+                                                                     match f.read_exact(&mut buf).await {
+                                                                         Ok(read_bytes) if read_bytes == length as usize => {
+                                                                             payload = Some(buf);
+                                                                         }
+                                                                         Ok(read_bytes) => {
+                                                                             read_error = Some(format!(
+                                                                                 "lectura incompleta ({read_bytes}/{length} bytes)"
+                                                                             ));
+                                                                         }
+                                                                         Err(e) => {
+                                                                             read_error = Some(format!("error en lectura: {e}"));
+                                                                         }
                                                                      }
                                                                  }
+                                                             }
+                                                             Err(e) => {
+                                                                 read_error = Some(format!("error al abrir archivo: {e}"));
                                                              }
                                                          }
                                                      }
                                                  }
                                                  let Some(payload) = payload else {
                                                      tracing::warn!(
-                                                         "[UPLOAD_REQUEST] Cannot read [{}..{}] from '{}' — request left unanswered",
-                                                         start, end, shared_file.file_path
+                                                         "[UPLOAD_REQUEST] Cannot read [{}..{}] from '{}' ({}) — request left unanswered",
+                                                         start,
+                                                         end,
+                                                         shared_file.file_path,
+                                                         read_error.as_deref().unwrap_or("error desconocido")
                                                      );
                                                      continue;
                                                  };
