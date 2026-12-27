@@ -395,8 +395,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let cancel_token_retry = cancel_token.clone();
         tokio::spawn(async move {
             let retry_delays = [
-                tokio::time::Duration::from_secs(30),
-                tokio::time::Duration::from_secs(120),
+                tokio::time::Duration::from_secs(60),
                 tokio::time::Duration::from_secs(300),
             ];
             let mut result = upnp_svc.map_ports(eff_ed2k_port, eff_kad_port).await;

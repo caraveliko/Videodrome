@@ -593,6 +593,16 @@ impl Database {
         shares::set_shared_file_enabled(&mut self.conn, file_hash, enabled)
     }
 
+    /// Actualiza la ruta (y opcionalmente el nombre) de un recurso compartido por su ruta anterior.
+    pub fn update_shared_file_path_by_old_path(
+        &mut self,
+        old_path: &str,
+        new_path: &str,
+        new_name: Option<&str>,
+    ) -> Result<usize, CoreError> {
+        shares::update_shared_file_path_by_old_path(&mut self.conn, old_path, new_path, new_name)
+    }
+
     /// Añade `delta` bytes al total subido persistido de un archivo compartido.
     pub fn add_share_uploaded_bytes(
         &mut self,

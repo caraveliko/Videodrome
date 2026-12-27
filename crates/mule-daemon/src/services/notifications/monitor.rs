@@ -291,10 +291,12 @@ async fn check_completed_torrents(
 
 async fn probe_available_space(path: PathBuf) -> Option<u64> {
     tokio::task::spawn_blocking(move || {
-        if !path.exists() {
+        let status = crate::services::nfs_mount::inspect_directory_status(&path, false);
+        let idle_autofs =
+            status.is_network_mount && status.fs_kind == "nfs" && status.nfs_version.is_none();
+        if status.unmounted_fstab_trap || idle_autofs || !path.exists() {
             return None;
         }
-        crate::services::nfs_mount::verify_destination_mount_ready(&path, false).ok()?;
         fs4::available_space(&path).ok()
     })
     .await

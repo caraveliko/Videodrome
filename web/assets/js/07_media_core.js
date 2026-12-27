@@ -717,7 +717,12 @@ async function loadCalendarView() {
     renderCalendarEvents(lastCalendarEvents, year, month);
   } catch (err) {
     if (emptyMsg) emptyMsg.style.display = 'none';
-    container.innerHTML = `<div style="text-align:center; padding: 40px; color: #f85149;">Error cargando calendario: ${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `
+      <div style="text-align:center; padding: 40px; color: #f85149;">
+        <div style="margin-bottom: 12px;">Error cargando calendario: ${escapeHtml(err.message || String(err))}</div>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="loadCalendarView()">Reintentar</button>
+      </div>
+    `;
   }
 }
 

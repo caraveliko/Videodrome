@@ -199,6 +199,28 @@ pub fn set_shared_file_category(
     Ok(rows > 0)
 }
 
+/// Actualiza la ruta (y opcionalmente el nombre visible) de un archivo compartido
+/// buscando por su ruta anterior (p. ej. tras moverlo desde `incoming` a la biblioteca).
+pub fn update_shared_file_path_by_old_path(
+    conn: &mut Connection,
+    old_path: &str,
+    new_path: &str,
+    new_name: Option<&str>,
+) -> Result<usize, CoreError> {
+    let rows = if let Some(name) = new_name {
+        conn.execute(
+            "UPDATE shared_files SET file_path = ?1, file_name = ?2 WHERE file_path = ?3",
+            params![new_path, name, old_path],
+        )?
+    } else {
+        conn.execute(
+            "UPDATE shared_files SET file_path = ?1 WHERE file_path = ?2",
+            params![new_path, old_path],
+        )?
+    };
+    Ok(rows)
+}
+
 /// Añade `delta` bytes al total subido persistido de un archivo compartido
 /// (`share_upload_stats` — tabla separada ya que los recursos compartidos parciales
 /// `CPartFile` no tienen fila en `shared_files`).

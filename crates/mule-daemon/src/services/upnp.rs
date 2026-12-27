@@ -115,7 +115,7 @@ impl UpnpService {
             snap.updated_at_unix_ms = current_unix_ms();
         }
 
-        const MAX_ATTEMPTS: u32 = 3;
+        const MAX_ATTEMPTS: u32 = 2;
         let mut last_err = String::new();
 
         for attempt in 0..MAX_ATTEMPTS {

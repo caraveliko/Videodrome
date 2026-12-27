@@ -1699,6 +1699,12 @@ pub fn update_target_path(
     }
     db.update_target_path(id, new_target_path)
         .map_err(db_err("updating target path"))?;
+    if hash_hex_opt.is_none() {
+        hash_hex_opt = mule_core::DownloadRepository::get_download(db, id)
+            .ok()
+            .flatten()
+            .map(|d| d.ed2k_hash.to_hex());
+    }
     if let Some(hash_hex) = hash_hex_opt {
         if let Ok(Some(mut shared)) = db.get_shared_file(&hash_hex) {
             if let Some(name) = new_target_path.file_name().and_then(|n| n.to_str()) {

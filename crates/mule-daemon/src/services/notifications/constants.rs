@@ -46,7 +46,7 @@ pub const MAX_DISK_LOW_THRESHOLD_GB: u64 = 1_000;
 pub const DISK_INITIAL_DELAY_SECS: u64 = 60;
 
 /// Intervalo entre comprobaciones periódicas de espacio libre en disco y NAS (segundos).
-pub const DISK_CHECK_INTERVAL_SECS: u64 = 15 * 60;
+pub const DISK_CHECK_INTERVAL_SECS: u64 = 30 * 60;
 
 /// Enfriamiento mínimo entre alertas repetidas de espacio bajo para un mismo volumen (segundos).
 pub const DISK_LOW_COOLDOWN_SECS: u64 = 6 * 3_600;
