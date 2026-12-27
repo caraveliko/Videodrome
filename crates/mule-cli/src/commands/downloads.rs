@@ -388,16 +388,15 @@ fn print_downloads_table(v: &Value) {
             .or_else(|| d.get("completedBytes"))
             .and_then(|x| x.as_u64())
             .unwrap_or(0);
+        let fallback_pct = if total > 0 {
+            (done as f64 / total as f64) * 100.0
+        } else {
+            0.0
+        };
         let pct = d
             .get("progressPercent")
             .and_then(|x| x.as_f64())
-            .unwrap_or_else(|| {
-                if total > 0 {
-                    (done as f64 / total as f64) * 100.0
-                } else {
-                    0.0
-                }
-            });
+            .unwrap_or(fallback_pct);
         let speed = d
             .get("downloadSpeedBytesPerSec")
             .or_else(|| d.get("speedBytesPerSec"))
