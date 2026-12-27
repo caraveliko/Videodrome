@@ -643,79 +643,6 @@ impl PeerCredit {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_credit_multiplier_canonical_vectors() {
-        // Vector 1: Recibido 0, Enviado 0 => 1.0
-        let mut credit = PeerCredit::new("hash1", "pub1");
-        credit.downloaded_bytes = 0;
-        credit.uploaded_bytes = 0;
-        assert_eq!(
-            credit.credit_multiplier(),
-            1.0,
-            "Expected floor 1.0 for 0/0"
-        );
-
-        // Vector 2 (fórmula eMule): Recibido 5 MiB, Enviado 0 →
-        // min(10.0, sqrt(5+2)≈2.65, linear≈2.14) = ~2.14 — el límite lineal
-        // domina por debajo de ~9.2 MiB. NO 10.0 como la proporción ingenua.
-        credit.downloaded_bytes = 5 * 1_048_576;
-        credit.uploaded_bytes = 0;
-        let m = credit.credit_multiplier();
-        assert!(
-            (m - 2.1415).abs() < 0.01,
-            "Expected ~2.14 for 5MiB/0, got {m}"
-        );
-
-        // Vector 3: Recibido < 1 MiB => suelo de 1.0 sin importar la proporción.
-        credit.downloaded_bytes = 1000;
-        credit.uploaded_bytes = 2000;
-        assert_eq!(credit.credit_multiplier(), 1.0);
-
-        // Vector 4: 100 MiB recibidos, 5 MiB enviados →
-        // proporción = 2*100/5 = 40 → limitado por sqrt(100+2)≈10.1 → min = 10.0
-        credit.downloaded_bytes = 100 * 1_048_576;
-        credit.uploaded_bytes = 5 * 1_048_576;
-        assert_eq!(credit.credit_multiplier(), 10.0);
-
-        // Vector 5: intercambio simétrico 10 MiB / 10 MiB →
-        // min(2.0, sqrt(12)≈3.46, 10.0) = 2.0
-        credit.downloaded_bytes = 10 * 1_048_576;
-        credit.uploaded_bytes = 10 * 1_048_576;
-        let m = credit.credit_multiplier();
-        assert!(
-            (m - 2.0).abs() < 0.01,
-            "Expected ~2.0 for 10MiB/10MiB, got {m}"
-        );
-    }
-
-    #[test]
-    fn peer_source_status_srclist_visibility_matches_emule() {
-        // Fuentes vivas (srclist eMule): en espera, cola /
-        // re-petición, conexión en curso, conectada.
-        for s in [
-            PeerSourceStatus::Candidate,
-            PeerSourceStatus::Allowed,
-            PeerSourceStatus::Tried,
-            PeerSourceStatus::Connected,
-        ] {
-            assert!(s.is_srclist_visible(), "{s:?} debe permanecer visible");
-        }
-        // Lista muerta (deadlist eMule): fallo de conexión, FNF, filtro IP — persistidas
-        // para el retardo pero ocultas de la lista.
-        for s in [
-            PeerSourceStatus::Failed,
-            PeerSourceStatus::Rejected,
-            PeerSourceStatus::Filtered,
-        ] {
-            assert!(!s.is_srclist_visible(), "{s:?} debe estar oculto");
-        }
-    }
-}
-
 /// Identidad persistida de amigo (`friends.met` de eMule): un hash de usuario al que se
 /// concede una ranura de subida dedicada independientemente de la presión de la cola.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -851,4 +778,77 @@ pub struct NotificationFilter {
     pub category: Option<String>,
     pub unread_only: bool,
     pub limit: Option<usize>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_credit_multiplier_canonical_vectors() {
+        // Vector 1: Recibido 0, Enviado 0 => 1.0
+        let mut credit = PeerCredit::new("hash1", "pub1");
+        credit.downloaded_bytes = 0;
+        credit.uploaded_bytes = 0;
+        assert_eq!(
+            credit.credit_multiplier(),
+            1.0,
+            "Expected floor 1.0 for 0/0"
+        );
+
+        // Vector 2 (fórmula eMule): Recibido 5 MiB, Enviado 0 →
+        // min(10.0, sqrt(5+2)≈2.65, linear≈2.14) = ~2.14 — el límite lineal
+        // domina por debajo de ~9.2 MiB. NO 10.0 como la proporción ingenua.
+        credit.downloaded_bytes = 5 * 1_048_576;
+        credit.uploaded_bytes = 0;
+        let m = credit.credit_multiplier();
+        assert!(
+            (m - 2.1415).abs() < 0.01,
+            "Expected ~2.14 for 5MiB/0, got {m}"
+        );
+
+        // Vector 3: Recibido < 1 MiB => suelo de 1.0 sin importar la proporción.
+        credit.downloaded_bytes = 1000;
+        credit.uploaded_bytes = 2000;
+        assert_eq!(credit.credit_multiplier(), 1.0);
+
+        // Vector 4: 100 MiB recibidos, 5 MiB enviados →
+        // proporción = 2*100/5 = 40 → limitado por sqrt(100+2)≈10.1 → min = 10.0
+        credit.downloaded_bytes = 100 * 1_048_576;
+        credit.uploaded_bytes = 5 * 1_048_576;
+        assert_eq!(credit.credit_multiplier(), 10.0);
+
+        // Vector 5: intercambio simétrico 10 MiB / 10 MiB →
+        // min(2.0, sqrt(12)≈3.46, 10.0) = 2.0
+        credit.downloaded_bytes = 10 * 1_048_576;
+        credit.uploaded_bytes = 10 * 1_048_576;
+        let m = credit.credit_multiplier();
+        assert!(
+            (m - 2.0).abs() < 0.01,
+            "Expected ~2.0 for 10MiB/10MiB, got {m}"
+        );
+    }
+
+    #[test]
+    fn peer_source_status_srclist_visibility_matches_emule() {
+        // Fuentes vivas (srclist eMule): en espera, cola /
+        // re-petición, conexión en curso, conectada.
+        for s in [
+            PeerSourceStatus::Candidate,
+            PeerSourceStatus::Allowed,
+            PeerSourceStatus::Tried,
+            PeerSourceStatus::Connected,
+        ] {
+            assert!(s.is_srclist_visible(), "{s:?} debe permanecer visible");
+        }
+        // Lista muerta (deadlist eMule): fallo de conexión, FNF, filtro IP — persistidas
+        // para el retardo pero ocultas de la lista.
+        for s in [
+            PeerSourceStatus::Failed,
+            PeerSourceStatus::Rejected,
+            PeerSourceStatus::Filtered,
+        ] {
+            assert!(!s.is_srclist_visible(), "{s:?} debe estar oculto");
+        }
+    }
 }
