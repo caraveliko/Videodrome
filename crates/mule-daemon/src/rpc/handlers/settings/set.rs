@@ -678,6 +678,7 @@ pub async fn handle_settings_set(
     }
 
     if media_roots_changed {
+        state.invalidate_nas_media_dir_cache().await;
         let new_movies_str = state
             .effective_movies_dir()
             .await

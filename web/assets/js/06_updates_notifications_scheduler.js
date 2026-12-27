@@ -1473,8 +1473,8 @@ client.on('connected', () => {
       }
     }
 
-    // 4. Cada 30 segundos: Almacenamiento (disco y NAS)
-    if (schedulerSeconds % 30 === 0) {
+    // 4. Cada 120 segundos: Almacenamiento (disco y NAS)
+    if (schedulerSeconds % 120 === 0) {
       refreshStorage().catch(e => console.error('Scheduler Storage error:', e));
     }
   }, 1000);

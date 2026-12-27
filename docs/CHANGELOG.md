@@ -3,6 +3,19 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/), y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.6.1] - 2026-12-27
+
+- **Descargas completadas siempre visibles hasta limpieza manual (`mule-daemon`)**:
+  - Eliminada la retirada automática de torrents completados en `MediaOrganizer::sweep_and_organize`; permanecen en la ventana **Descargas** hasta que el usuario los borre manualmente o pulse **Limpiar**, manteniendo únicamente la limpieza de residuos en `incoming` tras organizarse.
+- **Preservación, re-escaneo y desbloqueo de archivos compartidos (`mule-core`, `mule-daemon`, `web`)**:
+  - Actualización automática de `shared_files.file_path` al organizar archivos (`update_shared_file_path_by_old_path` y `sync_organized_download_paths`) y desde `operations::update_target_path` aunque la descarga no esté en memoria.
+  - Desacoplamiento de las comprobaciones de disco (`is_file()` / `exists()`) fuera de `state.downloads.lock().await` mediante `spawn_blocking` en `handle_shares_list` (`list_all_shared_files_raw`) y `prune_stale_incoming_shares`.
+  - Ampliación de `shares.rescan` (`scan_library_dir_shares`) para re-compartir vídeos organizados en `Movies/` y `Series/` sin re-hashear rutas ya registradas, e integración con **Actualizar compartidos** y **Sincronizar almacenamiento** en la WebUI.
+- **Resiliencia de RPC y Calendario de estrenos (`web`)**:
+  - Tiempo de espera por defecto (`15000 ms`) en `MuleClient.call` para evitar promesas colgadas indefinidamente y botón **Reintentar** en `loadCalendarView` ante errores o *timeouts*.
+- **Estabilidad del demonio, UPnP, NFS y notificaciones (`mule-daemon`, `web`)**:
+  - Mejoras en monitorización de notificaciones, métricas del sistema, comprobaciones de montaje NFS, mapeo UPnP y estado del demonio.
+
 ## [0.6.0] - 2026-12-20
 
 - **Fichas de películas resilientes con respaldo múltiple y retratos (`mule-daemon`, `web`)**:

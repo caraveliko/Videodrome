@@ -302,24 +302,28 @@ impl DownloadService {
     /// descargas activas (completadas → archivo completo, en curso → partes
     /// completadas únicamente), al igual que `CSharedFileList` de eMule incluyendo `CPartFile`s.
     pub fn list_all_shared_files(&self) -> Result<Vec<mule_core::model::SharedFile>, DaemonError> {
-        let mut list = self.list_shared_files()?;
-        // Los recursos compartidos persistidos cuyo archivo desapareció del disco ya
+        let mut list = self.list_all_shared_files_raw()?;
+        // Los recursos compartidos persistidos o completados cuyo archivo desapareció del disco ya
         // no son servibles — filtrados en la lectura para que ni la interfaz,
         // ni la oferta del servidor, ni la publicación Kad anuncien un
         // archivo muerto. Las entradas sin ruta (recurso compartido solo por hash)
-        // se conservan.
-        list.retain(|f| f.file_path.is_empty() || Path::new(&f.file_path).is_file());
+        // y las descargas parciales en curso se conservan.
+        list.retain(|f| {
+            f.is_partial || f.file_path.is_empty() || Path::new(&f.file_path).is_file()
+        });
+        Ok(list)
+    }
+
+    /// Versión sin E/S de disco de [`Self::list_all_shared_files`], pensada para
+    /// liberar el bloqueo de `DownloadService` antes de comprobar rutas en `spawn_blocking`.
+    pub fn list_all_shared_files_raw(
+        &self,
+    ) -> Result<Vec<mule_core::model::SharedFile>, DaemonError> {
+        let mut list = self.list_shared_files()?;
         let persisted: std::collections::HashSet<String> =
             list.iter().map(|f| f.file_hash.to_lowercase()).collect();
         for act in self.active.values() {
             if persisted.contains(&act.download.ed2k_hash.to_hex().to_lowercase()) {
-                continue;
-            }
-            // Misma salvaguarda que `shared_entry_for_completed_db`: destino
-            // eliminado físicamente → nada servible a sintetizar.
-            if act.download.status == DownloadStatus::Completed
-                && !act.download.target_path.is_file()
-            {
                 continue;
             }
             let mut sf = Self::shared_entry_for_active(act);
@@ -336,9 +340,15 @@ impl DownloadService {
             if persisted.contains(&d.ed2k_hash.to_hex().to_lowercase()) {
                 continue;
             }
-            if let Some(sf) = self.shared_entry_for_completed_db(&d.ed2k_hash.to_hex()) {
-                list.push(sf);
-            }
+            let mut sf = mule_core::model::SharedFile::new(
+                d.ed2k_hash.to_hex(),
+                &d.display_name,
+                d.total_size,
+                d.target_path.to_string_lossy().as_ref(),
+            );
+            sf.aich_root = d.aich_root.map(|a| a.0);
+            sf.category_id = d.category_id.clone();
+            list.push(sf);
         }
         Ok(list)
     }

@@ -25,6 +25,8 @@ const SHARED_HASH_REFRESH_TICKS: u64 = 15;
 /// Número de pulsos de `statsTick` (de 2 s cada uno) entre vuelcos agrupados a
 /// SQLite para acumulados históricos y estadísticas por archivo (10 s).
 const STATS_PERSIST_INTERVAL_TICKS: u64 = 5;
+/// Tiempo de vida en caché (segundos) para la resolución de subcarpetas de biblioteca en el NAS.
+const MEDIA_DIR_CACHE_TTL_SECS: u64 = 300;
 /// Clave de ajuste persistido para el hash de la contraseña opcional de la WebUI.
 pub const SETTING_WEBUI_PASSWORD_HASH: &str = "webui_password_hash";
 /// Prefijo de sal estático para derivar el hash robusto de la contraseña de la WebUI mediante SHA-256.
@@ -114,6 +116,9 @@ impl LogControl {
 /// Mapa compartido de subetapas de finalización post-descarga (`(etapa, progreso_copia)`).
 pub type CompletionStageMap =
     Arc<std::sync::Mutex<std::collections::HashMap<Uuid, (String, Option<f64>)>>>;
+/// Caché en memoria de rutas efectivas de biblioteca en el NAS `(ts, nas_root, movies_dir, series_dir)`.
+type NasMediaDirCache =
+    Arc<tokio::sync::RwLock<Option<(std::time::Instant, PathBuf, PathBuf, PathBuf)>>>;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -197,6 +202,8 @@ pub struct AppState {
     pub ws_client_count: Arc<std::sync::atomic::AtomicUsize>,
     /// Puente híbrido `Magnet → Kad/eD2K` (descubrimiento cruzado y *failover* automático).
     pub hybrid_bridge: crate::services::HybridBridgeService,
+    /// Caché en memoria de las subcarpetas efectivas de biblioteca en el NAS `(ts, nas_root, movies_dir, series_dir)`.
+    nas_media_dir_cache: NasMediaDirCache,
 }
 
 /// Capacidad del canal `broadcast` de eventos en tiempo real hacia clientes WS/RPC.
@@ -804,6 +811,7 @@ impl AppState {
             quic_transport: Arc::new(tokio::sync::RwLock::new(None)),
             ws_client_count,
             hybrid_bridge: crate::services::HybridBridgeService::new(),
+            nas_media_dir_cache: Arc::new(tokio::sync::RwLock::new(None)),
         }
     }
 
@@ -1022,19 +1030,42 @@ impl AppState {
         }
 
         if let Some(nas) = nas_root {
-            let nas_clone = nas.clone();
-            let resolved = tokio::task::spawn_blocking(move || {
-                let status = crate::services::nfs_mount::inspect_directory_status(&nas_clone, true);
-                if is_movies {
-                    status.resolved_movies_dir
-                } else {
-                    status.resolved_series_dir
+            {
+                let guard = self.nas_media_dir_cache.read().await;
+                if let Some((ts, cached_nas, cached_movies, cached_series)) = guard.as_ref() {
+                    if cached_nas == &nas
+                        && ts.elapsed() < std::time::Duration::from_secs(MEDIA_DIR_CACHE_TTL_SECS)
+                    {
+                        return if is_movies {
+                            cached_movies.clone()
+                        } else {
+                            cached_series.clone()
+                        };
+                    }
                 }
+            }
+
+            let nas_clone = nas.clone();
+            let resolved_pair = tokio::task::spawn_blocking(move || {
+                let status = crate::services::nfs_mount::inspect_directory_status(&nas_clone, true);
+                (
+                    PathBuf::from(status.resolved_movies_dir),
+                    PathBuf::from(status.resolved_series_dir),
+                )
             })
             .await
-            .ok()
-            .map(PathBuf::from);
-            return resolved.unwrap_or_else(|| nas.join(default_subdir));
+            .ok();
+
+            if let Some((movies_dir, series_dir)) = resolved_pair {
+                *self.nas_media_dir_cache.write().await = Some((
+                    std::time::Instant::now(),
+                    nas,
+                    movies_dir.clone(),
+                    series_dir.clone(),
+                ));
+                return if is_movies { movies_dir } else { series_dir };
+            }
+            return nas.join(default_subdir);
         }
 
         if !config_dir.as_os_str().is_empty()
@@ -1044,6 +1075,11 @@ impl AppState {
         }
 
         dl_dir.join("media").join(default_subdir)
+    }
+
+    /// Invalida la caché en memoria de rutas efectivas de biblioteca en el NAS.
+    pub async fn invalidate_nas_media_dir_cache(&self) {
+        *self.nas_media_dir_cache.write().await = None;
     }
 
     /// Directorio efectivo de películas (ajuste persistido `movies_dir`, autodetección bajo `nas_root_dir` o valor inicial).

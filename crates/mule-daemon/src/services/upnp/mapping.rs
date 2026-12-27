@@ -9,7 +9,7 @@ use tracing::{debug, info, warn};
 
 use super::types::{inspect_mapping_entry, MappingOwnership};
 
-const MAX_MAPPING_ENTRIES_TO_INSPECT: u32 = 100;
+const MAX_MAPPING_ENTRIES_TO_INSPECT: u32 = 40;
 
 /// Inspecciona la tabla genérica de mapeo de puertos de la puerta de enlace para evaluar la pertenencia de una regla existente.
 pub fn check_existing_mapping(

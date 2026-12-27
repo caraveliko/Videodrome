@@ -34,6 +34,17 @@ pub enum SecureIdentVersion {
     V2,
 }
 
+/// Codifica una dirección IPv4 en el entero `u32` en orden de red (`in_addr.s_addr`)
+/// que espera SUI V2 de eMule al serializar con `.to_le_bytes()` (`[a, b, c, d]`).
+/// Las direcciones IPv6 o ausentes se codifican como `0`.
+#[inline]
+pub fn sui_ipv4_to_u32(ip: Option<std::net::IpAddr>) -> u32 {
+    match ip {
+        Some(std::net::IpAddr::V4(v4)) => u32::from_le_bytes(v4.octets()),
+        _ => 0,
+    }
+}
+
 /// Construye la secuencia exacta de bytes que firma eMule:
 /// `challenger_pubkey || challenge_u32_le [|| ip_u32_le || kind_u8]`.
 pub fn build_sui_signing_payload(
@@ -156,6 +167,13 @@ mod tests {
         let key = PrivateKey::new_unchecked(&mut rng, EMULE_RSA_BITS)
             .expect("RSA-384 generation must be supported for legacy SUI");
         assert_eq!(key.n().bit_width() as usize, EMULE_RSA_BITS);
+    }
+
+    #[test]
+    fn sui_ipv4_to_u32_preserves_network_byte_order() {
+        let ip = std::net::IpAddr::V4(std::net::Ipv4Addr::new(87, 223, 237, 102));
+        assert_eq!(sui_ipv4_to_u32(Some(ip)).to_le_bytes(), [87, 223, 237, 102]);
+        assert_eq!(sui_ipv4_to_u32(None), 0);
     }
 
     /// Spike: ciclo completo de firma + verificación a 384 bits con el esquema de eMule.

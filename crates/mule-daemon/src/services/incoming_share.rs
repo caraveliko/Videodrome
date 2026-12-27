@@ -60,6 +60,23 @@ pub async fn scan_download_dir_shares(
         return ShareScanReport::default();
     }
 
+    scan_dir_for_shares(downloads, dir, true).await
+}
+
+/// Escanea una carpeta de biblioteca (`Movies` / `Series`) para registrar en `shared_files`
+/// los vídeos que aún no estén compartidos, sin podar entradas si la ruta no responde.
+pub async fn scan_library_dir_shares(
+    downloads: &Arc<Mutex<DownloadService>>,
+    dir: PathBuf,
+) -> ShareScanReport {
+    scan_dir_for_shares(downloads, dir, false).await
+}
+
+async fn scan_dir_for_shares(
+    downloads: &Arc<Mutex<DownloadService>>,
+    dir: PathBuf,
+    prune_stale: bool,
+) -> ShareScanReport {
     // eMule comparte subdirectorios recursivamente — recopilar todos los archivos
     // compartibles bajo `dir` en el grupo bloqueante (profundidad arbitraria, limitado por E/S).
     let walk_dir = dir.clone();
@@ -78,17 +95,32 @@ pub async fn scan_download_dir_shares(
     // `dir.is_dir()`: si la carpeta entera es inaccesible (unidad
     // desconectada) cada archivo parecerá faltante — no purgar nada.
     let mut removed = 0usize;
-    if dir.is_dir() {
-        removed = prune_stale_incoming_shares(downloads, &dir).await;
-    } else {
-        tracing::warn!(
-            "[INCOMING_SHARE] {} unreachable — stale-share prune skipped",
-            dir.display()
-        );
+    if prune_stale {
+        if dir.is_dir() {
+            removed = prune_stale_incoming_shares(downloads, &dir).await;
+        } else {
+            tracing::warn!(
+                "[INCOMING_SHARE] {} unreachable — stale-share prune skipped",
+                dir.display()
+            );
+        }
     }
+
+    let known_paths: std::collections::HashSet<String> = {
+        let dl = downloads.lock().await;
+        dl.list_shared_files()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|sf| !sf.file_path.is_empty())
+            .map(|sf| normalize_path_str(Path::new(&sf.file_path)))
+            .collect()
+    };
 
     let mut added = 0usize;
     for path in entries {
+        if known_paths.contains(&normalize_path_str(&path)) {
+            continue;
+        }
         let Some(file_name) = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -171,35 +203,55 @@ pub async fn scan_download_dir_shares(
 /// escaneada) inmuniza frente a subcarpetas ilegibles.
 async fn prune_stale_incoming_shares(downloads: &Arc<Mutex<DownloadService>>, dir: &Path) -> usize {
     let dir_norm = normalize_path_str(dir);
-    let mut dl = downloads.lock().await;
-    let shares = match dl.list_shared_files() {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::warn!("[INCOMING_SHARE] cannot list shares for prune: {e}");
-            return 0;
+    let shares = {
+        let dl = downloads.lock().await;
+        match dl.list_shared_files() {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("[INCOMING_SHARE] cannot list shares for prune: {e}");
+                return 0;
+            }
         }
     };
+    let candidates: Vec<(String, String, String)> = shares
+        .into_iter()
+        .filter(|sf| !sf.file_path.is_empty() && path_is_under_dir(&sf.file_path, &dir_norm))
+        .map(|sf| (sf.file_hash, sf.file_name, sf.file_path))
+        .collect();
+    if candidates.is_empty() {
+        return 0;
+    }
+
+    // Comprobar existencia en disco fuera del bloqueo de `downloads`.
+    let missing = tokio::task::spawn_blocking(move || {
+        candidates
+            .into_iter()
+            .filter(|(_, _, path)| !Path::new(path).exists())
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+
+    if missing.is_empty() {
+        return 0;
+    }
+
+    let mut dl = downloads.lock().await;
     let mut removed = 0usize;
-    for sf in shares {
-        if sf.file_path.is_empty() || !path_is_under_dir(&sf.file_path, &dir_norm) {
-            continue;
-        }
-        if Path::new(&sf.file_path).exists() {
-            continue;
-        }
-        match dl.remove_shared_file(&sf.file_hash, false) {
+    for (file_hash, file_name, _) in missing {
+        match dl.remove_shared_file(&file_hash, false) {
             Ok(true) => {
                 removed += 1;
                 tracing::info!(
                     "[INCOMING_SHARE] compartido {} retirado — archivo eliminado del disco",
-                    sf.file_name
+                    file_name
                 );
             }
             Ok(false) => {}
             Err(e) => {
                 tracing::warn!(
                     "[INCOMING_SHARE] failed to drop stale share {}: {e}",
-                    sf.file_name
+                    file_name
                 );
             }
         }
