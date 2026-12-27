@@ -18,8 +18,8 @@ use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 
 use mule_crypto::legacy_sui::{
-    build_sui_signing_payload, parse_peer_public_key, verify_sui_signature, SecureIdentVersion,
-    MAX_PUBKEY_WIRE,
+    build_sui_signing_payload, parse_peer_public_key, sui_ipv4_to_u32, verify_sui_signature,
+    SecureIdentVersion, MAX_PUBKEY_WIRE,
 };
 use mule_protocol::ed2k::{
     Ed2kDecoder, Ed2kEncoder, Ed2kPublicKey, Ed2kSecIdentState, Ed2kSignature, OP_PUBLICKEY,
@@ -230,7 +230,7 @@ impl OutboundSui {
         let use_v2 = (self.peer_sec_ident & 0x01) == 0 && (self.peer_sec_ident & 0x02) != 0;
         let (v2_kind, payload_res) = if use_v2 {
             let (ip_u32, kind_byte) = match target_addr.ip() {
-                std::net::IpAddr::V4(v4) => (u32::from_be_bytes(v4.octets()), 10u8),
+                ip @ std::net::IpAddr::V4(_) => (sui_ipv4_to_u32(Some(ip)), 10u8),
                 std::net::IpAddr::V6(_) => (0u32, 30u8),
             };
             (
@@ -453,14 +453,8 @@ impl OutboundSui {
                     );
                     return true;
                 };
-                let peer_ip_u32 = match target_addr.ip() {
-                    std::net::IpAddr::V4(v4) => u32::from_be_bytes(v4.octets()),
-                    _ => 0,
-                };
-                let local_ip_u32 = match stream.inner().local_addr().map(|a| a.ip()) {
-                    Ok(std::net::IpAddr::V4(v4)) => u32::from_be_bytes(v4.octets()),
-                    _ => 0,
-                };
+                let peer_ip_u32 = sui_ipv4_to_u32(Some(target_addr.ip()));
+                let local_ip_u32 = sui_ipv4_to_u32(stream.inner().local_addr().ok().map(|a| a.ip()));
                 let (ip_u32, version) = match kind {
                     Some(20) => (peer_ip_u32, SecureIdentVersion::V2), // LOCALCLIENT: signer's IP
                     Some(10) => (local_ip_u32, SecureIdentVersion::V2), // REMOTECLIENT: our IP

@@ -194,6 +194,11 @@ impl KadService {
         *self.public_ipv4.write().unwrap_or_else(|e| e.into_inner()) = ip;
     }
 
+    /// Devuelve la última IPv4 pública conocida (aprendida del HighID del servidor eD2K).
+    pub fn public_ipv4(&self) -> Option<Ipv4Addr> {
+        *self.public_ipv4.read().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn local_id(&self) -> KadId {
         *self.local_id.read().unwrap_or_else(|e| e.into_inner())
     }

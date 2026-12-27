@@ -560,11 +560,11 @@ pub fn inspect_directory_status_with_sources(
         None
     };
 
-    // En consultas pasivas (`check_tcp == false`), nunca despertar un automontaje `autofs`
-    // en reposo con `read_dir`, ya que podría bloquear la telemetría si el NAS no responde.
-    let safe_to_scan_subdirs = !unmounted_fstab_trap
-        && nfs_port_reachable != Some(false)
-        && !(active_is_autofs_automount && !check_tcp);
+    // En consultas pasivas (`check_tcp == false`), nunca escanear subcarpetas de montajes de red
+    // (`autofs` o NFS/CIFS ya montados) con `read_dir`, para evitar peticiones periódicas al NAS
+    // o despertar un automontaje en reposo desde la telemetría.
+    let safe_to_scan_subdirs =
+        !unmounted_fstab_trap && nfs_port_reachable != Some(false) && !(is_network_mount && !check_tcp);
     let (resolved_movies_dir, resolved_series_dir) = if safe_to_scan_subdirs {
         (
             resolve_media_subfolder(target_path, MOVIES_FOLDER_CANDIDATES, "Movies")

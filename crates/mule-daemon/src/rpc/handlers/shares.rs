@@ -99,10 +99,22 @@ fn emit_shares_changed(state: &AppState) {
 }
 
 pub async fn handle_shares_list(state: &AppState) -> Result<Value, JsonRpcError> {
-    let mut list = {
+    let raw_list = {
         let dl_svc = state.downloads.lock().await;
-        dl_svc.list_all_shared_files()?
+        dl_svc.list_all_shared_files_raw()?
     };
+    let mut list = tokio::task::spawn_blocking(move || {
+        raw_list
+            .into_iter()
+            .filter(|f| {
+                f.is_partial
+                    || f.file_path.is_empty()
+                    || std::path::Path::new(&f.file_path).is_file()
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| JsonRpcError::business(format!("Share list check failed: {e}")))?;
     // Estadísticas de subida por archivo (unión sobre el hash en
     // minúsculas): tasa medida instantánea agregada en las ranuras activas +
     // total acumulado persistido (columnas «Upload speed» /
@@ -235,9 +247,25 @@ pub async fn handle_shares_rescan(state: &AppState) -> Result<Value, JsonRpcErro
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| state.config.default_download_dir.clone())
     };
-    let report =
+    let mut report =
         crate::services::incoming_share::scan_download_dir_shares(&state.downloads, dir.clone())
             .await;
+
+    // Re-compartir también los vídeos organizados de la biblioteca (Movies y Series)
+    // que no estén aún registrados en `shared_files`.
+    let movies_dir = state.effective_movies_dir().await;
+    let series_dir = state.effective_series_dir().await;
+    for lib_dir in [movies_dir, series_dir] {
+        if lib_dir != dir && lib_dir.is_dir() {
+            let lib_report = crate::services::incoming_share::scan_library_dir_shares(
+                &state.downloads,
+                lib_dir,
+            )
+            .await;
+            report.added += lib_report.added;
+        }
+    }
+
     if report.added + report.removed > 0 {
         emit_shares_changed(state);
     }

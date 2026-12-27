@@ -30,6 +30,24 @@ const MAX_SAMPLE_VIDEO_BYTES: u64 = 85 * 1024 * 1024;
 /// Profundidad máxima de subdirectorios explorados dentro de un torrent completado.
 const MAX_TORRENT_SCAN_DEPTH: usize = 2;
 
+/// Actualiza la ruta en `downloads` (si procede) y en `shared_files` tras mover un archivo organizado.
+fn sync_organized_download_paths(
+    dl_svc: &mut crate::services::DownloadService,
+    download_id: &str,
+    old_path: &Path,
+    dest_file: &Path,
+) {
+    if let Ok(dl_uuid) = Uuid::parse_str(download_id) {
+        let _ = dl_svc.update_target_path(&dl_uuid, dest_file);
+    }
+    let old_str = old_path.to_string_lossy();
+    let new_str = dest_file.to_string_lossy();
+    let new_name = dest_file.file_name().and_then(|n| n.to_str());
+    let _ = dl_svc
+        .db_mut()
+        .update_shared_file_path_by_old_path(&old_str, &new_str, new_name);
+}
+
 pub struct MediaOrganizer;
 
 impl MediaOrganizer {
@@ -347,9 +365,12 @@ impl MediaOrganizer {
                 let dest_str = dest_file.to_string_lossy().to_string();
                 {
                     let mut dl_svc = state.downloads.lock().await;
-                    if let Ok(dl_uuid) = Uuid::parse_str(download_id) {
-                        let _ = dl_svc.update_target_path(&dl_uuid, &dest_file);
-                    }
+                    sync_organized_download_paths(
+                        &mut dl_svc,
+                        download_id,
+                        completed_file_path,
+                        &dest_file,
+                    );
                     let orig_release = completed_file_path
                         .file_name()
                         .and_then(|n| n.to_str())
@@ -470,9 +491,12 @@ impl MediaOrganizer {
             let dest_str = dest_file.to_string_lossy().to_string();
             {
                 let mut dl_svc = state.downloads.lock().await;
-                if let Ok(dl_uuid) = Uuid::parse_str(download_id) {
-                    let _ = dl_svc.update_target_path(&dl_uuid, &dest_file);
-                }
+                sync_organized_download_paths(
+                    &mut dl_svc,
+                    download_id,
+                    completed_file_path,
+                    &dest_file,
+                );
                 let _ = dl_svc.db().update_media_completed(&item.id, &dest_str, now);
                 if let Some(ref rel) = orig_release {
                     let _ = dl_svc
@@ -800,9 +824,12 @@ impl MediaOrganizer {
                 let dest_str = dest_file.to_string_lossy().to_string();
                 {
                     let mut dl_svc = state.downloads.lock().await;
-                    if let Ok(dl_uuid) = Uuid::parse_str(download_id) {
-                        let _ = dl_svc.update_target_path(&dl_uuid, &dest_file);
-                    }
+                    sync_organized_download_paths(
+                        &mut dl_svc,
+                        download_id,
+                        completed_file_path,
+                        &dest_file,
+                    );
                     let orig_release = completed_file_path
                         .file_name()
                         .and_then(|n| n.to_str())
@@ -1036,9 +1063,12 @@ impl MediaOrganizer {
             let dest_str = dest_file.to_string_lossy().to_string();
             {
                 let mut dl_svc = state.downloads.lock().await;
-                if let Ok(dl_uuid) = Uuid::parse_str(download_id) {
-                    let _ = dl_svc.update_target_path(&dl_uuid, &dest_file);
-                }
+                sync_organized_download_paths(
+                    &mut dl_svc,
+                    download_id,
+                    completed_file_path,
+                    &dest_file,
+                );
                 if was_new_movie {
                     let exclusions =
                         crate::services::media_exclusions::load_deleted_media_exclusions(&dl_svc);
@@ -1190,21 +1220,23 @@ impl MediaOrganizer {
                         }
                     }
 
-                    // Solo eliminar el torrent y sus residuos en incoming cuando todos sus vídeos se hayan organizado
-                    // (o si el candidato ya no existe en disco).
-                    if (torrent_organized_any && all_organized)
-                        || !tokio::fs::try_exists(&candidate).await.unwrap_or(false)
-                    {
-                        let _ = torrent_engine.delete(tor.id, true).await;
+                    // No eliminar automáticamente el torrent completado de la lista de descargas:
+                    // permanece visible hasta que el usuario lo borre manualmente.
+                    // Si todos sus vídeos se organizaron, limpiar únicamente los residuos en incoming.
+                    if torrent_organized_any && all_organized {
                         if candidate.is_dir() {
                             let _ = tokio::fs::remove_dir_all(&candidate).await;
+                            info!(
+                                "[ORGANIZER] Cleaned up incoming directory for organized torrent '{}'",
+                                tor.name
+                            );
                         } else if candidate.is_file() {
                             let _ = tokio::fs::remove_file(&candidate).await;
+                            info!(
+                                "[ORGANIZER] Cleaned up incoming file for organized torrent '{}'",
+                                tor.name
+                            );
                         }
-                        info!(
-                            "[ORGANIZER] Cleaned up completed torrent '{}' from incoming after organization",
-                            tor.name
-                        );
                     }
                 }
             }

@@ -129,13 +129,31 @@ class MuleClient {
     };
   }
 
-  call(method, params = {}) {
+  call(method, params = {}, timeoutMs = 15000) {
     return new Promise((resolve, reject) => {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
         return reject(new Error('WebSocket not connected'));
       }
       const id = this.msgId++;
-      this.pendingRequests.set(id, { resolve, reject });
+      let timer = null;
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          if (this.pendingRequests.has(id)) {
+            this.pendingRequests.delete(id);
+            reject(new Error(`Tiempo de espera agotado (${method})`));
+          }
+        }, timeoutMs);
+      }
+      this.pendingRequests.set(id, {
+        resolve: (val) => {
+          if (timer) clearTimeout(timer);
+          resolve(val);
+        },
+        reject: (err) => {
+          if (timer) clearTimeout(timer);
+          reject(err);
+        }
+      });
       this.ws.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     });
   }

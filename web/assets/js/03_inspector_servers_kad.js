@@ -1867,17 +1867,45 @@ async function refreshShares() {
   }
 }
 
+async function rescanShares() {
+  try {
+    const res = await client.call('shares.rescan', {}, 60000);
+    if ((res.added || 0) > 0 || (res.removed || 0) > 0) {
+      showToast(`Compartidos actualizados: +${res.added || 0} añadidos, -${res.removed || 0} retirados`, 'success', '✅');
+    }
+  } catch (e) {
+    showToast(`Error al reescanear compartidos: ${e.message || e}`, 'warning', '⚠️');
+  }
+  await refreshShares();
+}
+
 async function importNasShares() {
+  let imported = 0;
+  let enriched = 0;
+  let scannedFiles = 0;
   try {
     const res = await client.call('shares.importKnownMet', {
       metPath: '~/.aMule/known.met',
       directory: '~/media',
       verify: false
-    });
-    showToast(`Almacenamiento sincronizado: ${res.imported || 0} importados, ${res.enriched || 0} enriquecidos (${res.scanned_files || 0} archivos)`, 'success', '✅');
-    refreshShares();
+    }, 60000);
+    imported = res.imported || 0;
+    enriched = res.enriched || 0;
+    scannedFiles = res.scanned_files || 0;
   } catch (e) {
-    showToast(`Error al sincronizar con known.met: ${e.message || e}`, 'error', '❌');
+    console.warn('known.met import skipped/failed:', e);
+  }
+  try {
+    const scanRes = await client.call('shares.rescan', {}, 60000);
+    const added = scanRes.added || 0;
+    showToast(
+      `Almacenamiento sincronizado: ${imported} de known.met, ${added} nuevos desde biblioteca/descargas (${enriched} enriquecidos, ${scannedFiles} escaneados)`,
+      'success',
+      '✅'
+    );
+    await refreshShares();
+  } catch (e) {
+    showToast(`Error al sincronizar compartidos: ${e.message || e}`, 'error', '❌');
   }
 }
 

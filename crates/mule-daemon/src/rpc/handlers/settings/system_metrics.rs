@@ -9,6 +9,8 @@ use crate::state::AppState;
 
 /// Tiempo máximo de espera para inspeccionar el estado de montaje del NAS sin bloquear la telemetría.
 const NAS_INSPECT_TIMEOUT_MS: u64 = 2_000;
+/// Tiempo de vida en caché (segundos) para el espacio libre del NAS en telemetría.
+const NAS_DISK_CACHE_TTL_SECS: u64 = 300;
 
 fn query_disk_space(path: &std::path::Path) -> (Option<u64>, Option<u64>) {
     let check_path = if path.exists() {
@@ -38,35 +40,54 @@ pub(super) type NasDiskCacheEntry = (
 pub(super) static NAS_DISK_CACHE: std::sync::RwLock<Option<NasDiskCacheEntry>> =
     std::sync::RwLock::new(None);
 
+/// Evita lanzar múltiples tareas simultáneas de sondeo de espacio del NAS cuando la caché caduca.
+static NAS_DISK_REFRESH_IN_FLIGHT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub fn get_cached_nas_disk_space(nas_path: std::path::PathBuf) -> (Option<u64>, Option<u64>) {
     if let Ok(guard) = NAS_DISK_CACHE.read() {
         if let Some((ts, ref cached_path, free, total)) = *guard {
-            if cached_path == &nas_path && ts.elapsed() < std::time::Duration::from_secs(60) {
+            if cached_path == &nas_path
+                && ts.elapsed() < std::time::Duration::from_secs(NAS_DISK_CACHE_TTL_SECS)
+            {
                 return (free, total);
             }
         }
     }
 
-    let nas_for_task = nas_path.clone();
-    tokio::task::spawn(async move {
-        let res = tokio::task::spawn_blocking(move || {
-            let ready =
-                crate::services::nfs_mount::verify_destination_mount_ready(&nas_for_task, false)
-                    .is_ok();
-            if ready && nas_for_task.exists() {
-                (nas_for_task.clone(), query_disk_space(&nas_for_task))
-            } else {
-                (nas_for_task, (None, None))
-            }
-        })
-        .await;
+    if NAS_DISK_REFRESH_IN_FLIGHT
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_ok()
+    {
+        let nas_for_task = nas_path.clone();
+        tokio::task::spawn(async move {
+            let res = tokio::task::spawn_blocking(move || {
+                let status =
+                    crate::services::nfs_mount::inspect_directory_status(&nas_for_task, false);
+                let idle_autofs = status.is_network_mount
+                    && status.fs_kind == "nfs"
+                    && status.nfs_version.is_none();
+                if !status.unmounted_fstab_trap && !idle_autofs && nas_for_task.exists() {
+                    (nas_for_task.clone(), query_disk_space(&nas_for_task))
+                } else {
+                    (nas_for_task, (None, None))
+                }
+            })
+            .await;
 
-        if let Ok((checked_path, (free, total))) = res {
-            if let Ok(mut guard) = NAS_DISK_CACHE.write() {
-                *guard = Some((std::time::Instant::now(), checked_path, free, total));
+            if let Ok((checked_path, (free, total))) = res {
+                if let Ok(mut guard) = NAS_DISK_CACHE.write() {
+                    *guard = Some((std::time::Instant::now(), checked_path, free, total));
+                }
             }
-        }
-    });
+            NAS_DISK_REFRESH_IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
 
     if let Ok(guard) = NAS_DISK_CACHE.read() {
         if let Some((_, ref cached_path, free, total)) = *guard {

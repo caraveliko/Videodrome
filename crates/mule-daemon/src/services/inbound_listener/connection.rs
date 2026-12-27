@@ -213,6 +213,14 @@ impl InboundListenerService {
 
             match accept_res {
                 Ok(Ok(s)) => s,
+                Ok(Err(e)) if e.kind() == std::io::ErrorKind::Unsupported => {
+                    tracing::debug!(
+                        "Dropped non-eD2K inbound connection from {}: {}",
+                        log_addr_str(&remote_str),
+                        e
+                    );
+                    return;
+                }
                 Ok(Err(e)) => {
                     warn!(
                         "Inbound obfuscation handshake failed from {}: {}",
