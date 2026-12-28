@@ -172,6 +172,11 @@ impl PartFile {
         Ok(())
     }
 
+    /// Vuelca los segmentos pendientes al descriptor del sistema operativo sin ejecutar `fsync`.
+    pub fn flush_pending(&mut self) -> Result<(), CoreError> {
+        self.drain_pending_buffer()
+    }
+
     /// Vuelca los búferes no escritos al disco físico.
     pub fn flush(&mut self) -> Result<(), CoreError> {
         self.drain_pending_buffer()?;
