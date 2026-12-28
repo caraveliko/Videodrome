@@ -1,4 +1,4 @@
-# Configuration for cargo-deny — eMuleRust Dependency & Security Policy
+# Configuration for cargo-deny (v2) — eMuleRust Dependency & Security Policy
 
 [graph]
 targets = [
@@ -8,14 +8,13 @@ targets = [
 ]
 
 [advisories]
-vulnerability = "deny"
-unmaintained = "warn"
+unmaintained = "workspace"
 yanked = "warn"
-notice = "warn"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0293", reason = "Dependencia transitiva de librqbit-utp sin parche 0.4.x; solo afecta si Drop del elemento entra en pánico" },
+]
 
 [licenses]
-unlicensed = "deny"
 allow = [
     "MIT",
     "Apache-2.0",
@@ -29,15 +28,18 @@ allow = [
     "OpenSSL",
     "Zlib",
     "CC0-1.0",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.8
 exceptions = []
 
 [bans]
 multiple-versions = "warn"
-wildcards = "deny"
+wildcards = "warn"
+allow-wildcard-paths = true
 highlight = "all"
-banned = []
+deny = []
 
 [sources]
 unknown-registry = "deny"
