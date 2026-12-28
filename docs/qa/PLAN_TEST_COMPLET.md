@@ -1,4 +1,4 @@
-# Plan de Pruebas Completo — eMuleRust v0.2.0-RC2
+# Plan de Pruebas Completo — Videodrome (eMuleRust `v0.6.x` → `v0.6.5`)
 
 Plan de validación en 5 fases, desde el banco automatizado hasta la interconexión
 en red real. Cada fase es una **compuerta (gate)**: no se pasa a la siguiente
@@ -6,10 +6,10 @@ si la anterior no está en verde.
 
 | Fase | Alcance | Automatizable | Estado |
 | :--- | :--- | :--- | :--- |
-| **A — Compilación e integridad** | Compilación, lint, pruebas unitarias/de integración, empaquetado | 100 % | ⏳ en curso |
-| **B — Banco funcional** | Todas las funciones del daemon en loopback | ~90 % (RPC automatizables) | ⏳ |
+| **A — Compilación e integridad** | Compilación `--locked`, lint, pruebas unitarias/de integración, higiene JS/Rust, empaquetado | 100 % | ✅ Automatizado (`scripts/verify_production.py`) |
+| **B — Banco funcional y resistencia** | Funciones del daemon en loopback, `/readyz`, `/metrics` y *soak test* | ~95 % (RPC + `soak_test.py`) | ✅ Automatizado (`scripts/soak_test.py`) |
 | **C — Interoperabilidad binarios reales (Tier 3)** | eMule 0.50a, eMule 0.72a, aMule 3.1.0 en loopback cerrado | Arnés completo | ✅ **7/7 × 3 referencias** |
-| **D — Red real** | eD2K público + Kad | Manual supervisado | ⏳ autorizado (ADR 0004) |
+| **D — Red real y *fuzzing*** | eD2K público + Kad + objetivos `cargo-fuzz` en `fuzz/` | Parcial (`fuzz/` 100 %) | ⏳ En curso |
 | **E — Go/No-Go** | Lista de comprobación final antes de push/release | Checklist | ⏳ |
 
 ---
@@ -18,18 +18,15 @@ si la anterior no está en verde.
 
 | # | Prueba | Comando | Criterio de éxito |
 | :--- | :--- | :--- | :--- |
-| A.1 | Lint workspace | `cargo check --workspace --all-targets --all-features` | 0 errores |
-| A.2 | Clippy estricto | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | 0 warnings |
-| A.3 | Suite Rust completa | `cargo test --workspace --all-features` | 100 % superado, sin conexión |
-| A.4 | Flutter | `cd apps/desktop; flutter analyze; flutter test` | 0 incidencias, pruebas en verde |
+| A.1 | Lint workspace | `cargo check --locked --workspace --all-targets --all-features` | 0 errores |
+| A.2 | Clippy estricto | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings` | 0 warnings |
+| A.3 | Suite Rust completa | `cargo test --locked --workspace --all-features --lib --tests` | 100 % superado, sin conexión |
+| A.4 | Puerta de producción + Soak | `python3 scripts/verify_production.py --with-soak` | Código de salida 0, 0 `catch` vacíos, `/readyz` y `/metrics` OK |
 | A.5 | Antiduplicación + todo en uno | `scripts\verify_all.ps1` | Código de salida 0 |
-| A.6 | Build release | `scripts\build_windows_release.ps1` y luego flavor `qa-loopback` | `eMuleRust.exe` + ZIP + SHA256SUMS + SBOM generados |
+| A.6 | Build release | `scripts\build_windows_server.ps1` y luego flavor `qa-loopback` | Binarios + ZIP + SHA256SUMS + SBOM generados |
 | A.7 | Smoke test empaquetado | `scripts\test_packaged_bundle.ps1` (standard) y `-Flavor qa-loopback` | PASSED, daemon exit 0, `lab.*` ausente en standard |
 | A.8 | Pipeline E2E loopback | `scripts\test_qa_loopback_e2e.ps1` | PASSED |
 | A.9 | Matriz RC | `scripts\test_rc_matrix.ps1` | Todas las filas en verde |
-
-> ✅ Estado a 17/10: A.1–A.4, A.6–A.7 (standard) ya validados en el commit `7a8a3d7`.
-> Pendiente: A.5, A.6 (qa-loopback), A.7 (qa-loopback), A.8, A.9.
 
 ---
 

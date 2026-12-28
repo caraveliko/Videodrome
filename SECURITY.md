@@ -4,8 +4,8 @@
 
 | Versión | Soporte |
 | :--- | :--- |
-| `0.2.x` (último lanzamiento) | ✅ Correcciones de seguridad |
-| `< 0.2.0` / `-lab` / `-RC` | ❌ Sin soporte |
+| `1.x` / `0.6.x` (último lanzamiento) | ✅ Correcciones de seguridad |
+| `< 0.6.0` / `-lab` / `-RC` | ❌ Sin soporte |
 
 ## Superficie de seguridad
 

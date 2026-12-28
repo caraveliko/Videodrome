@@ -55,7 +55,7 @@ jobs:
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
           CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
           AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
-        run: cargo build --release --target ${{ matrix.target }} -p mule-daemon -p mule-cli
+        run: cargo build --locked --release --target ${{ matrix.target }} -p mule-daemon -p mule-cli
 
       - name: Preparar binarios para Docker
         run: |
@@ -121,3 +121,13 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Escanear imagen publicada con Trivy (CVEs corregibles)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ghcr.io/${{ github.repository_owner }}/videodrome:${{ github.ref_name }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+        if: startsWith(github.ref, 'refs/tags/v')

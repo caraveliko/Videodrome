@@ -65,8 +65,46 @@ impl std::fmt::Debug for Database {
 impl Database {
     /// Abre o crea una base de datos SQLite en modo WAL.
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self, CoreError> {
-        let conn = Connection::open(path)?;
+        let path_ref = path.as_ref();
+        let existed_non_empty = path_ref
+            .metadata()
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+
+        let conn = Connection::open(path_ref)?;
         conn.set_prepared_statement_cache_capacity(SQLITE_STMT_CACHE_CAPACITY);
+
+        // Comprobación rápida de integridad al abrir una base de datos existente.
+        if existed_non_empty {
+            let check: String =
+                conn.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+            if check != "ok" {
+                return Err(CoreError::Database(format!(
+                    "Fallo de integridad SQLite en {}: {check}",
+                    path_ref.display()
+                )));
+            }
+
+            // Respaldo automático antes de aplicar una nueva versión de esquema.
+            let current_version: i32 =
+                conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if current_version < schema::CURRENT_SCHEMA_VERSION {
+                let backup_name = format!(
+                    "{}.pre-v{}.bak",
+                    path_ref.display(),
+                    schema::CURRENT_SCHEMA_VERSION
+                );
+                let backup_path = Path::new(&backup_name);
+                if !backup_path.exists() {
+                    std::fs::copy(path_ref, backup_path).map_err(|err| {
+                        CoreError::Database(format!(
+                            "No se pudo crear respaldo previo a migración SQLite ({}): {err}",
+                            backup_path.display()
+                        ))
+                    })?;
+                }
+            }
+        }
 
         // Activa el modo WAL para alto rendimiento y durabilidad frente a caídas
         conn.pragma_update(None, "journal_mode", "WAL")?;

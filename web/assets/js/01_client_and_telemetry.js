@@ -9,8 +9,9 @@ class MuleClient {
     this.eventListeners = new Map();
     this.reconnectTimer = null;
     this.requiresPassword = Boolean(window.MULE_SESSION && window.MULE_SESSION.requiresPassword);
+    this.requiresToken = Boolean(window.MULE_SESSION && window.MULE_SESSION.requiresToken);
     this.awaitingPassword = false;
-    this.token = this.requiresPassword
+    this.token = (this.requiresPassword || this.requiresToken)
       ? (sessionStorage.getItem('mule_webui_token') || '')
       : (localStorage.getItem('mule_token') || '');
   }
@@ -26,6 +27,7 @@ class MuleClient {
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     let endpoint = `${protocol}//${location.host}/rpc`;
     this.requiresPassword = Boolean(window.MULE_SESSION && window.MULE_SESSION.requiresPassword);
+    this.requiresToken = Boolean(window.MULE_SESSION && window.MULE_SESSION.requiresToken);
     if (window.MULE_SESSION && window.MULE_SESSION.endpoint) {
       let ep = window.MULE_SESSION.endpoint;
       if (ep.startsWith('/')) {
@@ -35,15 +37,17 @@ class MuleClient {
       } else {
         endpoint = ep;
       }
-      if (!this.requiresPassword && window.MULE_SESSION.token) {
+      if (!this.requiresPassword && !this.requiresToken && window.MULE_SESSION.token) {
         this.token = window.MULE_SESSION.token;
       }
     }
 
-    if (this.requiresPassword && !this.token) {
+    if ((this.requiresPassword || this.requiresToken) && !this.token) {
       this.awaitingPassword = true;
       document.getElementById('ws-indicator').className = 'indicator';
-      document.getElementById('ws-label').textContent = '🔒 Requiere contraseña';
+      document.getElementById('ws-label').textContent = this.requiresToken
+        ? '🔒 Requiere token'
+        : '🔒 Requiere contraseña';
       if (typeof openWebuiLoginModal === 'function') {
         openWebuiLoginModal();
       }

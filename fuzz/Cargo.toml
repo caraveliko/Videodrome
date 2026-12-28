@@ -1,0 +1,42 @@
+[package]
+name = "videodrome-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+bytes = "1"
+libfuzzer-sys = "0.4"
+mule-format = { path = "../crates/mule-format" }
+mule-protocol = { path = "../crates/mule-protocol" }
+
+[[bin]]
+name = "fuzz_ed2k_frame"
+path = "fuzz_targets/fuzz_ed2k_frame.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_kad_packet"
+path = "fuzz_targets/fuzz_kad_packet.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_part_met"
+path = "fuzz_targets/fuzz_part_met.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_ed2k_link"
+path = "fuzz_targets/fuzz_ed2k_link.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_nodes_dat"
+path = "fuzz_targets/fuzz_nodes_dat.rs"
+doc = false

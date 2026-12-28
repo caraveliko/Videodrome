@@ -49,6 +49,8 @@ pub(crate) struct ClientIp(pub(crate) IpAddr);
 pub fn create_router(state: AppState) -> Router {
     let mut router = Router::new()
         .route("/health", get(health_check))
+        .route("/readyz", get(readyz_check))
+        .route("/metrics", get(prometheus_metrics))
         .route("/rpc", get(ws_handler))
         .route("/api/rpc", post(handle_http_rpc))
         .route("/api", post(handle_http_rpc))
@@ -119,7 +121,10 @@ pub fn create_router(state: AppState) -> Router {
     }
 
     router
-        .layer(middleware::from_fn(control_plane_security_guard))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            control_plane_security_guard,
+        ))
         .with_state(state)
 }
 
@@ -154,9 +159,10 @@ pub fn is_trusted_lan_or_loopback_ip(ip: IpAddr) -> bool {
     }
 }
 
-/// Comprueba que la cabecera `Host` corresponda a una dirección IP local/LAN o a un nombre de host local
+/// Comprueba que la cabecera `Host` corresponda a una dirección IP local/LAN, un nombre de host local
+/// o un dominio explícitamente autorizado en `MULE_ALLOWED_HOSTS`
 /// (protección contra ataques de reconexión DNS / DNS Rebinding desde un navegador).
-pub fn is_allowed_host_header(host_header: &str) -> bool {
+pub fn is_allowed_host_header(host_header: &str, allowed_hosts: &[String]) -> bool {
     let host = host_header.trim();
     if host.is_empty() {
         return true;
@@ -173,6 +179,7 @@ pub fn is_allowed_host_header(host_header: &str) -> bool {
         || lower.ends_with(".local")
         || lower.ends_with(".lan")
         || lower.ends_with(".home")
+        || allowed_hosts.iter().any(|h| h == &lower)
     {
         return true;
     }
@@ -187,8 +194,8 @@ pub fn is_allowed_host_header(host_header: &str) -> bool {
 }
 
 /// Comprueba que la cabecera `Origin` (enviada por los navegadores en peticiones POST / WebSocket)
-/// provenga de la interfaz local/LAN y no de un sitio web externo malicioso (CSRF / CSWSH).
-pub fn is_allowed_origin_header(origin_header: &str) -> bool {
+/// provenga de la interfaz local/LAN o de un dominio autorizado y no de un sitio web externo malicioso (CSRF / CSWSH).
+pub fn is_allowed_origin_header(origin_header: &str, allowed_hosts: &[String]) -> bool {
     let origin = origin_header.trim();
     if origin.is_empty() || origin.starts_with("file://") {
         return true;
@@ -203,10 +210,14 @@ pub fn is_allowed_origin_header(origin_header: &str) -> bool {
         .or_else(|| origin.strip_prefix("wss://"))
         .unwrap_or(origin);
     let host_part = without_scheme.split('/').next().unwrap_or("");
-    is_allowed_host_header(host_part)
+    is_allowed_host_header(host_part, allowed_hosts)
 }
 
-async fn control_plane_security_guard(mut req: Request, next: Next) -> impl IntoResponse {
+async fn control_plane_security_guard(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> impl IntoResponse {
     // 1. Aislamiento IP: rechazar cualquier conexión procedente de Internet fuera de LAN/Loopback
     let client_ip = req
         .extensions()
@@ -234,7 +245,7 @@ async fn control_plane_security_guard(mut req: Request, next: Next) -> impl Into
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
     {
-        if !is_allowed_host_header(host_val) {
+        if !is_allowed_host_header(host_val, &state.config.allowed_hosts) {
             tracing::warn!(
                 "[SECURITY] Blocked potential DNS Rebinding request with Host '{}' from {}",
                 host_val,
@@ -254,7 +265,7 @@ async fn control_plane_security_guard(mut req: Request, next: Next) -> impl Into
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
     {
-        if !is_allowed_origin_header(origin_val) {
+        if !is_allowed_origin_header(origin_val, &state.config.allowed_hosts) {
             tracing::warn!(
                 "[SECURITY] Blocked cross-origin request from Origin '{}' (client {})",
                 origin_val,
@@ -355,16 +366,88 @@ async fn health_check() -> impl IntoResponse {
     }))
 }
 
+async fn readyz_check(State(state): State<AppState>) -> impl IntoResponse {
+    Json(json!({
+        "status": "ready",
+        "daemonVersion": DAEMON_VERSION,
+        "instanceId": state.instance_id.to_string(),
+        "wsClients": state.ws_client_count.load(std::sync::atomic::Ordering::Relaxed)
+    }))
+}
+
+async fn prometheus_metrics(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ext_ip: Option<axum::Extension<ClientIp>>,
+) -> impl IntoResponse {
+    if !is_http_request_authorized(&state, &headers, ext_ip.as_ref(), None) {
+        return (StatusCode::UNAUTHORIZED, "401 Unauthorized").into_response();
+    }
+
+    let ws_clients = state
+        .ws_client_count
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let (download_rate_bps, active_downloads, total_downloads, session_downloaded_bytes) = {
+        let dl = state.downloads.lock().await;
+        let (rate, active) = dl.download_rates_and_active_count();
+        (rate, active, dl.downloads_count(), dl.session_downloaded_bytes())
+    };
+
+    let body = format!(
+        "# HELP videodrome_info Información de compilación del daemon Videodrome.\n\
+         # TYPE videodrome_info gauge\n\
+         videodrome_info{{version=\"{DAEMON_VERSION}\"}} 1\n\
+         # HELP videodrome_ws_clients Clientes WebSocket conectados actualmente.\n\
+         # TYPE videodrome_ws_clients gauge\n\
+         videodrome_ws_clients {ws_clients}\n\
+         # HELP videodrome_downloads_total Total de descargas registradas en el daemon.\n\
+         # TYPE videodrome_downloads_total gauge\n\
+         videodrome_downloads_total {total_downloads}\n\
+         # HELP videodrome_downloads_active Descargas activas actualmente.\n\
+         # TYPE videodrome_downloads_active gauge\n\
+         videodrome_downloads_active {active_downloads}\n\
+         # HELP videodrome_download_rate_bytes_per_second Tasa agregada de descarga en bytes/s.\n\
+         # TYPE videodrome_download_rate_bytes_per_second gauge\n\
+         videodrome_download_rate_bytes_per_second {download_rate_bps}\n\
+         # HELP videodrome_session_downloaded_bytes Total de bytes descargados en la sesión actual.\n\
+         # TYPE videodrome_session_downloaded_bytes counter\n\
+         videodrome_session_downloaded_bytes {session_downloaded_bytes}\n"
+    );
+
+    (
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        body,
+    )
+        .into_response()
+}
+
 async fn handle_webui_login(
     State(state): State<AppState>,
+    ext_ip: Option<axum::Extension<ClientIp>>,
     Json(payload): Json<serde_json::Value>,
 ) -> impl IntoResponse {
+    let client_ip = ext_ip
+        .map(|e| e.0 .0)
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+
     if !state.has_webui_password() {
+        if is_loopback_ip(client_ip) {
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "token": state.config.auth_token,
+                })),
+            );
+        }
         return (
-            StatusCode::OK,
+            StatusCode::FORBIDDEN,
             Json(json!({
-                "ok": true,
-                "token": state.config.auth_token,
+                "ok": false,
+                "error": "Acceso LAN sin contraseña deshabilitado; configure una contraseña WebUI o utilice Bearer token",
             })),
         );
     }
@@ -415,7 +498,8 @@ pub(crate) fn is_http_request_authorized(
     if let Some(q_token) = token_query.map(str::trim).filter(|t| !t.is_empty()) {
         return constant_time_eq(q_token, expected);
     }
-    !(state.has_webui_password() && !is_loopback_ip(client_ip))
+    // Fuera de loopback, nunca autorizar sin token explícito aunque no exista contraseña WebUI.
+    is_loopback_ip(client_ip) && !state.has_webui_password()
 }
 
 async fn handle_http_rpc(
@@ -443,11 +527,13 @@ async fn session_config_js(State(state): State<AppState>, req: Request) -> impl 
                 .map(|ci| ci.0.ip())
         })
         .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let requires_password = state.has_webui_password() && !is_loopback_ip(client_ip);
-    let token = if requires_password {
-        String::new()
-    } else {
+    let is_loopback = is_loopback_ip(client_ip);
+    let requires_password = state.has_webui_password() && !is_loopback;
+    let requires_token = !is_loopback && !state.has_webui_password();
+    let token = if is_loopback && !requires_password {
         state.config.auth_token.clone()
+    } else {
+        String::new()
     };
     let endpoint = if state.config.bind_addr.ip().is_unspecified() {
         "/rpc".to_string()
@@ -459,6 +545,7 @@ async fn session_config_js(State(state): State<AppState>, req: Request) -> impl 
         "token": token,
         "instanceId": state.instance_id.to_string(),
         "requiresPassword": requires_password,
+        "requiresToken": requires_token,
     });
     (
         [
@@ -677,23 +764,31 @@ mod tests {
 
     #[test]
     fn test_dns_rebinding_host_guard() {
-        assert!(is_allowed_host_header("localhost:4660"));
-        assert!(is_allowed_host_header("127.0.0.1:4660"));
-        assert!(is_allowed_host_header("192.168.1.50:4660"));
-        assert!(is_allowed_host_header("raspberry:4660"));
-        assert!(is_allowed_host_header("raspberry.local:4660"));
-        // Los dominios externos de DNS Rebinding deben ser bloqueados
-        assert!(!is_allowed_host_header("evil-rebind.attacker.com:4660"));
-        assert!(!is_allowed_host_header("example.org"));
+        let empty: Vec<String> = Vec::new();
+        assert!(is_allowed_host_header("localhost:4660", &empty));
+        assert!(is_allowed_host_header("127.0.0.1:4660", &empty));
+        assert!(is_allowed_host_header("192.168.1.50:4660", &empty));
+        assert!(is_allowed_host_header("raspberry:4660", &empty));
+        assert!(is_allowed_host_header("raspberry.local:4660", &empty));
+        // Los dominios externos de DNS Rebinding deben ser bloqueados por defecto
+        assert!(!is_allowed_host_header("evil-rebind.attacker.com:4660", &empty));
+        assert!(!is_allowed_host_header("example.org", &empty));
+        // Dominios autorizados explícitamente mediante MULE_ALLOWED_HOSTS
+        let custom = vec!["videodrome.mi-dominio.es".to_string()];
+        assert!(is_allowed_host_header("videodrome.mi-dominio.es:443", &custom));
+        assert!(!is_allowed_host_header("otro.mi-dominio.es", &custom));
     }
 
     #[test]
     fn test_csrf_origin_guard() {
-        assert!(is_allowed_origin_header("http://192.168.1.50:4660"));
-        assert!(is_allowed_origin_header("http://localhost:4660"));
-        assert!(!is_allowed_origin_header("null"));
-        assert!(!is_allowed_origin_header("https://malicious-site.com"));
-        assert!(!is_allowed_origin_header("http://8.8.8.8:4660"));
+        let empty: Vec<String> = Vec::new();
+        assert!(is_allowed_origin_header("http://192.168.1.50:4660", &empty));
+        assert!(is_allowed_origin_header("http://localhost:4660", &empty));
+        assert!(!is_allowed_origin_header("null", &empty));
+        assert!(!is_allowed_origin_header("https://malicious-site.com", &empty));
+        assert!(!is_allowed_origin_header("http://8.8.8.8:4660", &empty));
+        let custom = vec!["videodrome.mi-dominio.es".to_string()];
+        assert!(is_allowed_origin_header("https://videodrome.mi-dominio.es", &custom));
     }
 
     #[test]
