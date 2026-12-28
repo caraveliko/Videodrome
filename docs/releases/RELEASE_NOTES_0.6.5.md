@@ -3,8 +3,8 @@
 ## Novedades principales
 
 - **Endurecimiento de seguridad del plano de control y permisos (`mule-daemon`, `web`, `scripts`)**:
-  - Autenticación obligatoria (`Bearer` / `?token=` o contraseña WebUI) para cualquier cliente fuera de loopback: `/session-config.js` y `POST /api/auth/login` dejan de entregar `auth_token` en LAN cuando no hay contraseña configurada (`requiresToken: true`).
-  - Flujo completo de autenticación por token en la WebUI (`01_client_and_telemetry.js`, `09_spotlight_and_mcp.js`) y eliminación de bloques `catch` silenciosos en `03_inspector_servers_kad.js`.
+  - Autenticación estricta (`Bearer` / `?token=` o contraseña WebUI) fuera de loopback en cuanto se configura una contraseña WebUI, manteniendo el acceso directo en LAN por defecto cuando no existe contraseña.
+  - Eliminación de bloques `catch` silenciosos en `03_inspector_servers_kad.js`.
   - Soporte configurable de dominios tras proxy inverso mediante `MULE_ALLOWED_HOSTS` en `DaemonConfig` (`allowed_hosts`).
   - Creación atómica con permisos `0o600` en Unix para `session.json.tmp` y `auth.token.tmp`, y `UMask=0077` en `scripts/mule-daemon.service`.
 - **Observabilidad y resiliencia SQLite (`mule-core`, `mule-daemon`, `Dockerfile`)**:

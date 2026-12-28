@@ -114,13 +114,6 @@ def main() -> int:
                 "Soak test sin conexión (scripts/soak_test.py)",
                 [sys.executable, "scripts/soak_test.py", "--duration-secs", "15"],
             )
-            if (ROOT / "scripts" / "test_webui_auth.py").is_file() and (
-                Path.home() / ".local/share/mise/installs/npm-playwright"
-            ).is_dir():
-                run_step(
-                    "Prueba E2E WebUI requiresToken (scripts/test_webui_auth.py)",
-                    [sys.executable, "scripts/test_webui_auth.py"],
-                )
 
         print("\n✅ Puerta de producción superada.", flush=True)
         return 0
