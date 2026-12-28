@@ -426,28 +426,14 @@ async fn prometheus_metrics(
 
 async fn handle_webui_login(
     State(state): State<AppState>,
-    ext_ip: Option<axum::Extension<ClientIp>>,
     Json(payload): Json<serde_json::Value>,
 ) -> impl IntoResponse {
-    let client_ip = ext_ip
-        .map(|e| e.0 .0)
-        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-
     if !state.has_webui_password() {
-        if is_loopback_ip(client_ip) {
-            return (
-                StatusCode::OK,
-                Json(json!({
-                    "ok": true,
-                    "token": state.config.auth_token,
-                })),
-            );
-        }
         return (
-            StatusCode::FORBIDDEN,
+            StatusCode::OK,
             Json(json!({
-                "ok": false,
-                "error": "Acceso LAN sin contraseña deshabilitado; configure una contraseña WebUI o utilice Bearer token",
+                "ok": true,
+                "token": state.config.auth_token,
             })),
         );
     }
@@ -498,8 +484,7 @@ pub(crate) fn is_http_request_authorized(
     if let Some(q_token) = token_query.map(str::trim).filter(|t| !t.is_empty()) {
         return constant_time_eq(q_token, expected);
     }
-    // Fuera de loopback, nunca autorizar sin token explícito aunque no exista contraseña WebUI.
-    is_loopback_ip(client_ip) && !state.has_webui_password()
+    !(state.has_webui_password() && !is_loopback_ip(client_ip))
 }
 
 async fn handle_http_rpc(
@@ -529,11 +514,10 @@ async fn session_config_js(State(state): State<AppState>, req: Request) -> impl 
         .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
     let is_loopback = is_loopback_ip(client_ip);
     let requires_password = state.has_webui_password() && !is_loopback;
-    let requires_token = !is_loopback && !state.has_webui_password();
-    let token = if is_loopback && !requires_password {
-        state.config.auth_token.clone()
-    } else {
+    let token = if requires_password {
         String::new()
+    } else {
+        state.config.auth_token.clone()
     };
     let endpoint = if state.config.bind_addr.ip().is_unspecified() {
         "/rpc".to_string()
@@ -545,7 +529,6 @@ async fn session_config_js(State(state): State<AppState>, req: Request) -> impl 
         "token": token,
         "instanceId": state.instance_id.to_string(),
         "requiresPassword": requires_password,
-        "requiresToken": requires_token,
     });
     (
         [

@@ -6,10 +6,9 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 ## [0.6.5] - 2026-12-28
 
 - **Endurecimiento de seguridad del plano de control y permisos (`mule-daemon`, `web`, `scripts`)**:
-  - Exigida autenticación explícita (`Bearer` / `?token=` o contraseña WebUI) para clientes fuera de loopback; `/session-config.js` y `POST /api/auth/login` dejan de entregar `auth_token` en LAN cuando no hay contraseña configurada (`requiresToken: true`).
-  - Soporte configurable de dominios tras proxy inverso mediante `MULE_ALLOWED_HOSTS` en `DaemonConfig` (`allowed_hosts`).
+  - Soporte configurable de dominios tras proxy inverso mediante `MULE_ALLOWED_HOSTS` en `DaemonConfig` (`allowed_hosts`) y eliminación de bloques `catch` silenciosos en `03_inspector_servers_kad.js`.
   - Creación atómica con permisos `0o600` en Unix para `session.json.tmp` y `auth.token.tmp`, y `UMask=0077` en `scripts/mule-daemon.service`.
-  - Flujo completo de autenticación por token en la WebUI (`01_client_and_telemetry.js`, `09_spotlight_and_mcp.js`) y eliminación de bloque `catch` silencioso en `03_inspector_servers_kad.js`.
+  - Autenticación estricta (`Bearer` / `?token=` o contraseña WebUI) en cuanto el usuario configura una contraseña WebUI, manteniendo el acceso directo en LAN cuando no hay contraseña configurada.
 - **Observabilidad y resiliencia SQLite (`mule-core`, `mule-daemon`, `Dockerfile`)**:
   - Nuevos endpoints `/readyz` (usado en `HEALTHCHECK` de `Dockerfile`) y `/metrics` (formato Prometheus/OpenMetrics, protegido con `Bearer` fuera de loopback).
   - Comprobación `PRAGMA quick_check(1)`, versionado `PRAGMA user_version` (`CURRENT_SCHEMA_VERSION = 1`) y respaldo automático `.pre-v1.bak` antes de migrar `mule.db`.
