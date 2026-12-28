@@ -56,6 +56,8 @@ pub struct DaemonConfig {
     pub update_manifest_url: String,
     /// Canal de actualización seleccionado (`EMULERUST_UPDATE_CHANNEL`).
     pub update_channel: String,
+    /// Dominios adicionales permitidos en cabeceras Host/Origin tras proxy inverso (`MULE_ALLOWED_HOSTS`).
+    pub allowed_hosts: Vec<String>,
 }
 
 /// URL oficial predeterminada para el manifiesto de actualizaciones.
@@ -131,6 +133,15 @@ impl DaemonConfig {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_UPDATE_CHANNEL.to_string());
+        let allowed_hosts = std::env::var("MULE_ALLOWED_HOSTS")
+            .ok()
+            .map(|s| {
+                s.split(',')
+                    .map(|h| h.trim().to_ascii_lowercase())
+                    .filter(|h| !h.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
 
         Self {
             bind_addr: std::net::SocketAddr::from(([127, 0, 0, 1], 4660)),
@@ -165,6 +176,7 @@ impl DaemonConfig {
             update_check_enabled,
             update_manifest_url,
             update_channel,
+            allowed_hosts,
         }
     }
 

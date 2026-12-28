@@ -56,7 +56,22 @@ impl DaemonSession {
             .map_err(|e| DaemonError::Session(format!("Failed to serialize session: {e}")))?;
 
         // 1. Write completely to tmp file
-        let mut file = std::fs::File::create(&tmp_path)?;
+        let mut file = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&tmp_path)?
+            }
+            #[cfg(not(unix))]
+            {
+                std::fs::File::create(&tmp_path)?
+            }
+        };
         file.write_all(json.as_bytes())?;
         // 2. Ensure data is flushed and synced to disk
         file.sync_all()?;
@@ -113,7 +128,22 @@ impl DaemonSession {
             }
         }
 
-        let mut file = std::fs::File::create(&tmp_path)?;
+        let mut file = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&tmp_path)?
+            }
+            #[cfg(not(unix))]
+            {
+                std::fs::File::create(&tmp_path)?
+            }
+        };
         file.write_all(trimmed.as_bytes())?;
         file.sync_all()?;
         drop(file);

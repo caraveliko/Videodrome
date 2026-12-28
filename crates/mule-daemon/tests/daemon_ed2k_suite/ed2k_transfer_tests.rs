@@ -335,6 +335,8 @@ async fn test_ed2k_transfer_with_interruption_and_gap_only_resumption() {
                     assert_eq!(received, FIXTURE_FILE_SIZE);
                     assert_eq!(dl["progress"], 1.0);
                     break;
+                } else if status == "failed" {
+                    panic!("La transferencia eD2K falló inesperadamente al reanudar: {dl:?}");
                 }
             }
         }

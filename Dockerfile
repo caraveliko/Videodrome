@@ -19,14 +19,14 @@ FROM chef AS builder
 # Crear carpeta web mínima para que rust-embed valide la ruta durante cargo chef cook.
 RUN mkdir -p /app/web
 COPY --from=planner /app/recipe.json recipe.json
-RUN cargo chef cook --release --recipe-path recipe.json -p mule-daemon -p mule-cli
+RUN cargo chef cook --locked --release --recipe-path recipe.json -p mule-daemon -p mule-cli
 
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY web ./web
 
 # Compilación estándar de producción (prohibido habilitar lab-tools).
-RUN cargo build --release -p mule-daemon -p mule-cli
+RUN cargo build --locked --release -p mule-daemon -p mule-cli
 
 # ==============================================================================
 # Etapa 3: Imagen final mínima sobre Debian Bookworm Slim (glibc + jemalloc)
@@ -72,6 +72,6 @@ VOLUME ["/config", "/data"]
 STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:4660/health || exit 1
+    CMD curl -fsS http://127.0.0.1:4660/readyz || exit 1
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

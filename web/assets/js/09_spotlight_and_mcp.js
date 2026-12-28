@@ -719,12 +719,16 @@ function closeFolderBrowser() {
 function openWebuiLoginModal() {
   const errEl = document.getElementById('webui-login-error');
   const passEl = document.getElementById('webui-login-password');
+  const requiresToken = Boolean(window.MULE_SESSION && window.MULE_SESSION.requiresToken);
   if (errEl) {
     errEl.style.display = 'none';
     errEl.textContent = '';
   }
   if (passEl) {
     passEl.value = '';
+    passEl.placeholder = requiresToken
+      ? 'Token de sesión (auth.token / MULE_AUTH_TOKEN)'
+      : 'Contraseña';
   }
   openModal('webui-login-modal');
   setTimeout(() => {
@@ -745,6 +749,36 @@ async function submitWebuiLogin() {
   if (submitBtn) submitBtn.disabled = true;
 
   try {
+    if (window.MULE_SESSION && window.MULE_SESSION.requiresToken) {
+      const candidateToken = password.trim();
+      const res = await fetch('/api/rpc', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${candidateToken}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'system.status', params: {} }),
+      });
+      const rpcData = await res.json().catch(() => ({}));
+      if (!res.ok || rpcData.error) {
+        if (errEl) {
+          errEl.textContent = 'Token inválido. Revisa auth.token o MULE_AUTH_TOKEN.';
+          errEl.style.display = 'block';
+        }
+        if (passEl) {
+          passEl.select();
+          passEl.focus();
+        }
+        return;
+      }
+      sessionStorage.setItem('mule_webui_token', candidateToken);
+      client.token = candidateToken;
+      client.awaitingPassword = false;
+      closeModal('webui-login-modal');
+      client.connect();
+      return;
+    }
+
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

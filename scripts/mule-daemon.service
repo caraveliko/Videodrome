@@ -34,7 +34,7 @@ PrivateTmp=yes
 ProtectSystem=strict
 LockPersonality=yes
 RestrictSUIDSGID=yes
-UMask=0022
+UMask=0077
 InaccessiblePaths=-%h/.ssh -%h/.gnupg -%h/.bash_history
 ReadWritePaths=%h/.mule %h/Downloads %h/.local/bin
 

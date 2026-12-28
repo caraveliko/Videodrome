@@ -1810,7 +1810,9 @@ window.setSharesViewMode = function(mode) {
   sharesViewMode = (mode === 'folders' || mode === 'table' || mode === 'grid') ? mode : 'grid';
   try {
     localStorage.setItem('pulsecore_shares_view_mode', sharesViewMode);
-  } catch (_) {}
+  } catch (err) {
+    console.debug('localStorage no disponible para modo de vista:', err);
+  }
   renderSharesView();
 };
 
