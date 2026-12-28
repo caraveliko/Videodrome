@@ -13,6 +13,9 @@ docs
 wiki
 Asset
 docker-data
+fuzz/
+bucket/
+packaging/
 
 # Nunca incluir claves privadas ni documentos locales en el contexto de imagen.
 release_ed25519.key
