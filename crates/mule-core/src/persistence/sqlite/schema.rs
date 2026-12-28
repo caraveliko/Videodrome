@@ -4,6 +4,9 @@
 use crate::error::CoreError;
 use rusqlite::Connection;
 
+/// Versión actual del esquema SQLite (incrementar en cada migración incompatible o aditiva).
+pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+
 pub fn init_schema(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch(
         "
@@ -687,6 +690,8 @@ pub fn init_schema(conn: &Connection) -> Result<(), CoreError> {
         let _ = conn
             .execute_batch("ALTER TABLE ed2k_servers ADD COLUMN files INTEGER NOT NULL DEFAULT 0;");
     }
+
+    conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
 
     Ok(())
 }
