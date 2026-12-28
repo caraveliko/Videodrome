@@ -690,6 +690,10 @@ fn inject_range_impl(
     if let Some(pf) = &mut act.part_file {
         pf.write_segment(offset, data)
             .map_err(|e| DaemonError::Business(format!("Write error: {e}")))?;
+        // Volcar el búfer en RAM al descriptor del sistema operativo antes de registrar
+        // el rango en SQLite para evitar cobertura fantasma ante cierres abruptos.
+        pf.flush_pending()
+            .map_err(|e| DaemonError::Business(format!("Flush error: {e}")))?;
     }
     // Fsync diferido: `sync_data` se procesa en lotes mediante `persist_pending_ranges`
     // (cadencia `PART_PERSIST_INTERVAL` + puntos críticos) — sin fsync
