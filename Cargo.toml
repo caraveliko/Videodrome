@@ -19,6 +19,8 @@ members = [
 version = "0.6.5"
 edition = "2021"
 license = "GPL-2.0-or-later"
+homepage = "https://videodrome.es/"
+repository = "https://github.com/caraveliko/Videodrome"
 authors = ["Laurent Geynet \"Loulach\" <Dev.iptvmediacenter@gmail.com>"]
 
 [workspace.dependencies]
