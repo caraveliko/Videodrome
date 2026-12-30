@@ -260,6 +260,20 @@
         </div>
 
         <div class="topbar-right">
+          <!-- Enlaces destacados del proyecto (Web oficial y GitHub) -->
+          <div class="topbar-project-group" aria-label="Proyecto Videodrome">
+            <a class="topbar-project-link" href="https://videodrome.es" target="_blank" rel="noopener noreferrer" title="Web oficial · videodrome.es" aria-label="Web oficial videodrome.es">
+              <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=4#pc-globe"></use></svg>
+              <span class="topbar-project-label">videodrome.es</span>
+            </a>
+            <span class="topbar-project-sep" aria-hidden="true"></span>
+            <a class="topbar-project-link" href="https://github.com/caraveliko/Videodrome" target="_blank" rel="noopener noreferrer" title="Código fuente en GitHub" aria-label="Repositorio en GitHub">
+              <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=4#pc-github"></use></svg>
+              <span class="topbar-project-label">GitHub</span>
+            </a>
+          </div>
+          <div class="topbar-cta-divider topbar-project-divider" aria-hidden="true"></div>
+
           <!-- Botón de estado compacto solo visible en móvil -->
           <button type="button" class="btn btn-sm header-icon-btn mobile-status-btn" id="mobile-status-btn" onclick="toggleTelemetrySheet()" aria-label="Estado del servidor y redes" title="Estado del servidor y redes">
             <span id="mobile-status-dot" class="smart-status-dot"></span>
@@ -2517,6 +2531,22 @@
                 <div style="display: flex; justify-content: space-between;"><span style="color: var(--text-muted);">Modo de ejecución:</span><span style="font-weight: 600; color: #e2e8f0;" id="update-runtime-mode-val">Detectando...</span></div>
                 <div style="display: flex; justify-content: space-between;"><span style="color: var(--text-muted);">Escritura en disco:</span><span style="font-weight: 600;" id="update-writable-val">Comprobando...</span></div>
                 <div style="display: flex; justify-content: space-between;"><span style="color: var(--text-muted);">Última comprobación:</span><span style="color: var(--text-muted);" id="update-last-check-val">Sin comprobar</span></div>
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 6px; margin-top: 2px; border-top: 1px solid rgba(255,255,255,0.05);">
+                  <span style="color: var(--text-muted);">Proyecto:</span>
+                  <div class="project-inline-links">
+                    <a class="project-inline-link" href="https://videodrome.es" target="_blank" rel="noopener noreferrer">
+                      <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=4#pc-globe"></use></svg>
+                      <span>videodrome.es</span>
+                    </a>
+                    <a class="project-inline-link" href="https://github.com/caraveliko/Videodrome" target="_blank" rel="noopener noreferrer">
+                      <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=4#pc-github"></use></svg>
+                      <span>GitHub</span>
+                    </a>
+                    <a class="project-inline-link" href="https://github.com/caraveliko/Videodrome/issues" target="_blank" rel="noopener noreferrer">
+                      <span>Incidencias</span>
+                    </a>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -2992,6 +3022,8 @@
         <button type="button" class="mobile-sheet-item ui-advanced-only" onclick="navigateShell('tab-logs')"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-terminal"></use></svg><span>Registro</span></button>
         <button type="button" class="mobile-sheet-item" onclick="toggleMobileMoreSheet(false); openUpdateModal()"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-update"></use></svg><span>Actualizaciones</span></button>
         <button type="button" class="mobile-sheet-item" onclick="toggleMobileMoreSheet(false); toggleAssistantDrawer()"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-help"></use></svg><span>Ayuda y Guía</span></button>
+        <a class="mobile-sheet-item" href="https://videodrome.es" target="_blank" rel="noopener noreferrer" onclick="toggleMobileMoreSheet(false)"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=4#pc-globe"></use></svg><span>videodrome.es</span></a>
+        <a class="mobile-sheet-item" href="https://github.com/caraveliko/Videodrome" target="_blank" rel="noopener noreferrer" onclick="toggleMobileMoreSheet(false)"><svg class="pc-ico pc-ico--md" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=4#pc-github"></use></svg><span>GitHub</span></a>
       </div>
     </div>
   </div>
@@ -4084,176 +4116,190 @@
     </div>
   </div>
 
-  <!-- MODAL: CENTRO DE ACTUALIZACIONES DE PULSE CORE -->
+  <!-- MODAL: ACTUALIZACIONES -->
   <div class="modal-overlay" id="modal-system-update" onclick="if(event.target === this && !window._updateModalLocked) closeModal('modal-system-update')">
-    <div class="modal" style="max-width: 660px; width: 94%; max-height: 90vh; display: flex; flex-direction: column;">
-      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 14px;">
-        <div style="display: flex; align-items: center; gap: 10px;">
-          <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(94, 106, 210, 0.18); border: 1px solid rgba(99, 102, 241, 0.4); display: flex; align-items: center; justify-content: center; font-size: 1.2rem;">🔄</div>
+    <div class="modal upd-modal">
+      <div class="upd-modal-head">
+        <div class="upd-modal-head-left">
+          <div class="upd-modal-icon" aria-hidden="true">
+            <svg class="pc-ico pc-ico--md"><use href="/assets/pulse-icons.svg?v=3#pc-update"></use></svg>
+          </div>
           <div>
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-              <h3 style="margin: 0; font-size: 1.05rem; color: #fff;">Centro de actualizaciones</h3>
-              <span id="modal-update-status-badge" class="badge" style="background: rgba(148, 163, 184, 0.16); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.3);">En espera</span>
+            <div class="upd-modal-title-row">
+              <h3>Actualizaciones</h3>
+              <span id="modal-update-status-badge" class="badge">En espera</span>
             </div>
-            <div style="font-size: 0.76rem; color: var(--text-muted);">Gestión de lanzamientos oficiales (Ed25519) o binario local compilado en Linux</div>
+            <div class="upd-env-strip">
+              <span id="modal-upd-env-ver">Versión: —</span>
+              <span aria-hidden="true">·</span>
+              <span id="modal-upd-env-arch" class="upd-mono">Arquitectura: —</span>
+              <span aria-hidden="true">·</span>
+              <span id="modal-upd-env-mode">Entorno: —</span>
+              <span aria-hidden="true">·</span>
+              <span id="modal-upd-env-write">Escritura: —</span>
+            </div>
           </div>
         </div>
-        <button class="btn btn-sm" id="btn-modal-update-close-x" onclick="closeModal('modal-system-update')" style="padding: 2px 8px; font-size: 1.1rem;">✕</button>
+        <button class="btn btn-sm upd-close-btn" id="btn-modal-update-close-x" onclick="closeModal('modal-system-update')" aria-label="Cerrar">
+          <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-close"></use></svg>
+        </button>
       </div>
 
-      <div style="overflow-y: auto; padding-right: 4px; display: flex; flex-direction: column; gap: 14px;">
-        <!-- Insignias reales del entorno del servidor -->
-        <div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.75rem;">
-          <span class="badge" style="background: rgba(255,255,255,0.06); color: #f8fafc; border-color: rgba(255,255,255,0.12);" id="modal-upd-env-ver">Versión: —</span>
-          <span class="badge" style="background: rgba(99, 102, 241, 0.14); color: #a5b4fc; border-color: rgba(99, 102, 241, 0.35); font-family: var(--font-mono);" id="modal-upd-env-arch">Arquitectura: —</span>
-          <span class="badge" style="background: rgba(14, 165, 233, 0.14); color: #38bdf8; border-color: rgba(14, 165, 233, 0.35);" id="modal-upd-env-mode">Entorno: —</span>
-          <span class="badge" style="background: rgba(16, 185, 129, 0.14); color: #34d399; border-color: rgba(16, 185, 129, 0.35);" id="modal-upd-env-write">Escritura: —</span>
-        </div>
-
+      <div class="upd-modal-body">
         <!-- Aviso si el directorio del ejecutable no es escribible -->
-        <div id="modal-upd-readonly-warn" style="display: none; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.38); border-radius: 6px; padding: 10px 12px; font-size: 0.78rem; color: #fde68a; line-height: 1.4;">
-          <strong>Permisos de escritura limitados:</strong> el directorio del ejecutable no admite escritura directa (<code id="modal-upd-exe-path" style="color: #fff;">—</code>). En Linux con <code>systemd</code> añade esa ruta a <code>ReadWritePaths</code> o usa <code>scripts/update_linux.sh --ssh</code>.
+        <div id="modal-upd-readonly-warn" class="upd-alert upd-alert--warn" style="display: none;">
+          <strong>Permisos limitados:</strong> no se puede escribir en <code id="modal-upd-exe-path">—</code>. En Linux con <code>systemd</code> añade esa ruta a <code>ReadWritePaths</code>.
         </div>
 
-        <!-- Mensaje de estado integrado (errores/éxitos sin ventanas del navegador) -->
-        <div id="modal-upd-feedback" style="display: none; border-radius: 6px; padding: 10px 12px; font-size: 0.8rem; line-height: 1.4;"></div>
+        <!-- Mensaje de estado integrado -->
+        <div id="modal-upd-feedback" class="upd-alert" style="display: none;"></div>
 
         <!-- Panel de reconexión tras reinicio -->
-        <div id="modal-upd-restarting-panel" style="display: none; background: rgba(94, 106, 210, 0.14); border: 1px solid rgba(99, 102, 241, 0.45); border-radius: 8px; padding: 14px; text-align: center;">
-          <div style="font-weight: 700; color: #e0e7ff; margin-bottom: 4px;" id="modal-upd-restart-title">Reiniciando Videodrome de forma ordenada…</div>
-          <div style="font-size: 0.78rem; color: var(--text-muted);" id="modal-upd-restart-sub">Esperando respuesta de salud en /health para recargar la interfaz automáticamente.</div>
+        <div id="modal-upd-restarting-panel" class="upd-restarting-panel" style="display: none;">
+          <div id="modal-upd-restart-title" class="upd-restarting-title">Reiniciando Videodrome…</div>
+          <div id="modal-upd-restart-sub" class="upd-restarting-sub">Esperando respuesta en /health para recargar la interfaz automáticamente.</div>
         </div>
 
-        <!-- Bloque 1: Lanzamiento Oficial -->
-        <div style="border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: rgba(15, 23, 42, 0.45);">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
-            <div style="font-weight: 700; color: #fff; font-size: 0.9rem;">🌐 Versión oficial (GitHub Releases + Ed25519)</div>
-            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-              <select id="modal-update-channel-select" onchange="changeUpdateChannel(this.value)" title="Canal de actualización en GitHub" style="background: rgba(15,23,42,0.85); color: #e2e8f0; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 0.76rem;">
+        <!-- Bloque principal: Versión oficial -->
+        <div class="upd-card">
+          <div class="upd-card-head">
+            <div class="upd-card-title">
+              <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=4#pc-github"></use></svg>
+              <span>Versión oficial</span>
+            </div>
+            <div class="upd-card-controls">
+              <select id="modal-update-channel-select" class="upd-select" onchange="changeUpdateChannel(this.value)" title="Canal de actualizaciones">
                 <option value="stable">Canal: Estable</option>
                 <option value="beta">Canal: Beta</option>
               </select>
-              <button class="btn btn-sm btn-primary" id="btn-modal-check-update" onclick="checkSystemUpdate(true, false)">🔍 Comprobar ahora</button>
-            </div>
-          </div>
-          <div id="modal-upd-official-title" style="font-size: 0.83rem; font-weight: 600; color: #e2e8f0; margin-bottom: 4px;">
-            En espera de comprobación
-          </div>
-          <div id="modal-upd-official-desc" style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.4;">
-            Consulta el canal oficial configurado para descargar lanzamientos firmados criptográficamente.
-          </div>
-
-          <div id="modal-upd-official-progress" style="display: none; margin-top: 10px;">
-            <div style="display: flex; justify-content: space-between; font-size: 0.74rem; color: var(--text-muted); margin-bottom: 4px;">
-              <span id="modal-upd-official-prog-label">Descargando paquete oficial…</span>
-              <span id="modal-upd-official-prog-pct">0%</span>
-            </div>
-            <div style="width: 100%; height: 7px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
-              <div id="modal-upd-official-prog-bar" style="width: 0%; height: 100%; background: linear-gradient(90deg, var(--primary), #10b981); transition: width 0.25s ease;"></div>
+              <button class="btn btn-sm btn-primary upd-check-btn" id="btn-modal-check-update" onclick="checkSystemUpdate(true, false)">
+                <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-refresh"></use></svg>
+                <span>Comprobar</span>
+              </button>
             </div>
           </div>
 
-          <div id="modal-upd-confirm-box" style="display: none; margin-top: 10px; padding: 10px; border-radius: 6px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4);">
-            <div style="font-size: 0.79rem; color: #fde68a; margin-bottom: 8px;">
-              Se descargará el binario verificado, se sustituirá en disco y Videodrome se reiniciará automáticamente. ¿Continuar?
+          <div class="upd-status-box">
+            <div id="modal-upd-official-title" class="upd-status-title">En espera de comprobación</div>
+            <div id="modal-upd-official-desc" class="upd-status-desc">
+              Comprueba lanzamientos oficiales verificados con firma Ed25519.
             </div>
-            <div style="display: flex; gap: 8px; justify-content: flex-end;">
+          </div>
+
+          <div id="modal-upd-official-progress" class="upd-progress-wrap" style="display: none;">
+            <div class="upd-progress-meta">
+              <span id="modal-upd-official-prog-label">Descargando actualización…</span>
+              <span id="modal-upd-official-prog-pct" class="tabular-nums">0%</span>
+            </div>
+            <div class="upd-progress-track">
+              <div id="modal-upd-official-prog-bar" class="upd-progress-bar"></div>
+            </div>
+          </div>
+
+          <div id="modal-upd-confirm-box" class="upd-confirm-box" style="display: none;">
+            <div class="upd-confirm-text">
+              Se descargará la versión verificada y Videodrome se reiniciará automáticamente. ¿Continuar?
+            </div>
+            <div class="upd-confirm-actions">
               <button class="btn btn-sm" onclick="cancelOfficialUpdateConfirm()">Cancelar</button>
               <button class="btn btn-sm btn-success" onclick="confirmAndApplyOfficialUpdate()">Confirmar e instalar</button>
             </div>
           </div>
 
-          <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+          <div class="upd-apply-row" id="btn-modal-apply-official-wrap">
+            <button class="btn btn-sm btn-success" id="btn-modal-apply-official" onclick="requestOfficialUpdateConfirm()" style="display: none; font-weight: 600;">
+              Instalar actualización
+            </button>
+          </div>
+
+          <label class="upd-switch-row" for="modal-update-auto-switch">
             <div>
-              <div style="font-size: 0.81rem; font-weight: 600; color: #f8fafc;">Auto-actualización desatendida (Servidor / Raspberry Pi)</div>
-              <div style="font-size: 0.73rem; color: var(--text-muted);">Comprueba cada 6 h, descarga, verifica firma Ed25519, guarda copia <code>.old</code> y reinicia vía <code>systemd</code>.</div>
+              <div class="upd-switch-title">Actualización automática</div>
+              <div class="upd-switch-sub">Comprueba e instala nuevas versiones en segundo plano cada 6 h.</div>
             </div>
             <input type="checkbox" id="modal-update-auto-switch" class="opt-switch" onchange="changeAutoUpdateMode(this.checked)">
-          </div>
+          </label>
+        </div>
 
-          <div style="margin-top: 10px; display: flex; justify-content: flex-end;">
-            <button class="btn btn-sm btn-success" id="btn-modal-apply-official" onclick="requestOfficialUpdateConfirm()" style="display: none; font-weight: 700;">
-              🚀 Descargar e instalar
+        <!-- Rollback compacto hacia .old (solo visible si existe copia anterior) -->
+        <div id="modal-upd-rollback-section" class="upd-rollback-bar" style="display: none;">
+          <div class="upd-rollback-row">
+            <div class="upd-rollback-copy">
+              <strong>Versión anterior disponible</strong>
+              <span>Restaura la copia de seguridad <code>.old</code> si notas algún fallo.</span>
+            </div>
+            <button class="btn btn-sm upd-rollback-btn" id="btn-modal-rollback-trigger" onclick="requestRollbackConfirm()">
+              Revertir
             </button>
+          </div>
+          <div id="modal-upd-rollback-confirm" class="upd-rollback-confirm" style="display: none;">
+            <span>¿Restaurar la versión anterior y reiniciar?</span>
+            <button class="btn btn-sm" onclick="cancelRollbackConfirm()">Cancelar</button>
+            <button class="btn btn-sm upd-rollback-confirm-btn" onclick="confirmAndRollbackUpdate()">Confirmar</button>
           </div>
         </div>
 
-        <!-- Bloque 2: Subida de binario local compilado en Linux -->
-        <div style="border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: rgba(15, 23, 42, 0.45);">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
-            <div style="font-weight: 700; color: #fff; font-size: 0.9rem;">📦 Actualizar con binario compilado en Linux</div>
-            <span style="font-size: 0.71rem; color: var(--text-muted); font-family: var(--font-mono);">ELF64 / PE verificado</span>
-          </div>
-          <div style="font-size: 0.77rem; color: var(--text-muted); margin-bottom: 10px; line-height: 1.4;">
-            Ideal tras compilar <code>cargo build --release -p mule-daemon</code> en local o para Raspberry Pi (<code>aarch64</code>). También puedes automatizarlo desde terminal con <code>scripts/update_linux.sh</code>.
-          </div>
-
-          <input type="file" id="input-local-update-file" hidden>
-          <div id="update-dropzone" class="update-dropzone" tabindex="0">
-            <div style="font-size: 1.35rem; margin-bottom: 4px;">⬆️</div>
-            <div style="font-size: 0.82rem; font-weight: 600; color: #e2e8f0;" id="update-dropzone-title">
-              Arrastra aquí tu binario <code>mule-daemon</code> o haz clic para seleccionarlo
-            </div>
-            <div style="font-size: 0.73rem; color: var(--text-muted); margin-top: 3px;" id="update-dropzone-sub">
-              El servidor rechazará automáticamente binarios de otra arquitectura antes de sustituir en disco.
-            </div>
-          </div>
-
-          <div id="local-file-selected-info" style="display: none; margin-top: 8px; padding: 8px 10px; background: rgba(94, 106, 210, 0.14); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 6px; font-size: 0.78rem; justify-content: space-between; align-items: center; gap: 8px;">
-            <div>
-              <strong id="local-file-name" style="color: #fff; font-family: var(--font-mono);">—</strong>
-              <span id="local-file-size" style="color: #a5b4fc; margin-left: 8px;">—</span>
-            </div>
-            <button class="btn btn-sm" onclick="clearSelectedLocalBinary()" style="padding: 2px 8px;">Quitar</button>
-          </div>
-
-          <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px;">
-            <input type="text" id="input-local-update-sha256" class="form-control" style="font-family: var(--font-mono); font-size: 0.76rem;" placeholder="Opcional: suma SHA-256 esperada (64 caracteres hexadecimales)">
-            <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 0.78rem; color: var(--text); cursor: pointer;">
-              <input type="checkbox" id="chk-local-auto-restart" checked> Reiniciar Videodrome automáticamente tras sustituir el binario
-            </label>
-          </div>
-
-          <div id="modal-upd-upload-progress" style="display: none; margin-top: 10px;">
-            <div style="display: flex; justify-content: space-between; font-size: 0.74rem; color: var(--text-muted); margin-bottom: 4px;">
-              <span id="modal-upd-upload-prog-label">Subiendo binario al servidor…</span>
-              <span id="modal-upd-upload-prog-pct">0%</span>
-            </div>
-            <div style="width: 100%; height: 7px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
-              <div id="modal-upd-upload-prog-bar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #38bdf8, #10b981); transition: width 0.2s ease;"></div>
-            </div>
-          </div>
-
-          <div style="margin-top: 10px; display: flex; justify-content: flex-end;">
-            <button class="btn btn-sm btn-primary" id="btn-modal-upload-local" onclick="uploadLocalUpdateBinary()" disabled style="font-weight: 700;">
-              ⬆️ Subir e instalar binario
-            </button>
-          </div>
-        </div>
-
-        <!-- Bloque 3 (condicional): Rollback rápido hacia .old -->
-        <div id="modal-upd-rollback-section" style="display: none; border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 8px; padding: 12px 14px; background: rgba(245, 158, 11, 0.08);">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
-            <div>
-              <div style="font-weight: 700; color: #fde68a; font-size: 0.86rem;">↩️ Copia de respaldo anterior disponible (.old)</div>
-              <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 2px;">
-                Si la versión actual presenta algún problema, puedes restaurar al instante el binario anterior conservado en disco.
+        <!-- Bloque secundario colapsado por defecto: Instalación manual -->
+        <details class="upd-advanced-details">
+          <summary class="upd-advanced-summary">
+            <span>Instalación manual (binario local)</span>
+            <span class="upd-advanced-hint">ELF64 / PE</span>
+          </summary>
+          <div class="upd-advanced-body">
+            <input type="file" id="input-local-update-file" hidden>
+            <div id="update-dropzone" class="update-dropzone upd-dropzone-compact" tabindex="0">
+              <div class="upd-dropzone-title" id="update-dropzone-title">
+                Arrastra aquí el binario <code>mule-daemon</code> o haz clic para seleccionarlo
+              </div>
+              <div class="upd-dropzone-sub" id="update-dropzone-sub">
+                La arquitectura se verifica antes de sustituir el ejecutable.
               </div>
             </div>
-            <button class="btn btn-sm" id="btn-modal-rollback-trigger" onclick="requestRollbackConfirm()" style="border-color: rgba(245, 158, 11, 0.5); color: #fbbf24;">
-              ↩️ Revertir versión
-            </button>
+
+            <div id="local-file-selected-info" class="upd-selected-file" style="display: none;">
+              <div>
+                <strong id="local-file-name" class="upd-mono">—</strong>
+                <span id="local-file-size" class="upd-selected-size">—</span>
+              </div>
+              <button class="btn btn-sm" onclick="clearSelectedLocalBinary()" style="padding: 2px 8px;">Quitar</button>
+            </div>
+
+            <input type="text" id="input-local-update-sha256" class="form-control upd-sha-input" placeholder="SHA-256 esperado (opcional, 64 hex)">
+
+            <div id="modal-upd-upload-progress" class="upd-progress-wrap" style="display: none;">
+              <div class="upd-progress-meta">
+                <span id="modal-upd-upload-prog-label">Subiendo binario…</span>
+                <span id="modal-upd-upload-prog-pct" class="tabular-nums">0%</span>
+              </div>
+              <div class="upd-progress-track">
+                <div id="modal-upd-upload-prog-bar" class="upd-progress-bar upd-progress-bar--cyan"></div>
+              </div>
+            </div>
+
+            <div class="upd-manual-footer">
+              <label class="upd-check-inline">
+                <input type="checkbox" id="chk-local-auto-restart" checked>
+                <span>Reiniciar tras instalar</span>
+              </label>
+              <button class="btn btn-sm btn-primary" id="btn-modal-upload-local" onclick="uploadLocalUpdateBinary()" disabled>
+                Subir e instalar
+              </button>
+            </div>
           </div>
-          <div id="modal-upd-rollback-confirm" style="display: none; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(245, 158, 11, 0.25); justify-content: flex-end; gap: 8px;">
-            <span style="font-size: 0.77rem; color: #fde68a; margin-right: auto; align-self: center;">¿Restaurar la copia <code>.old</code> y reiniciar Videodrome?</span>
-            <button class="btn btn-sm" onclick="cancelRollbackConfirm()">Cancelar</button>
-            <button class="btn btn-sm" onclick="confirmAndRollbackUpdate()" style="background: rgba(245, 158, 11, 0.25); border-color: rgba(245, 158, 11, 0.6); color: #fef3c7; font-weight: 700;">Confirmar rollback</button>
-          </div>
-        </div>
+        </details>
       </div>
 
-      <div class="modal-footer" style="margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; display: flex; justify-content: space-between; align-items: center;">
-        <span style="font-size: 0.73rem; color: var(--text-muted);">Autenticación protegida por token Bearer de sesión</span>
+      <div class="modal-footer upd-modal-footer">
+        <div class="project-inline-links">
+          <a class="project-inline-link" href="https://videodrome.es" target="_blank" rel="noopener noreferrer">
+            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=4#pc-globe"></use></svg>
+            <span>videodrome.es</span>
+          </a>
+          <a class="project-inline-link" href="https://github.com/caraveliko/Videodrome/releases" target="_blank" rel="noopener noreferrer">
+            <svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=4#pc-github"></use></svg>
+            <span>GitHub Releases</span>
+          </a>
+        </div>
         <button class="btn" id="btn-modal-update-close" onclick="closeModal('modal-system-update')">Cerrar</button>
       </div>
     </div>
@@ -4442,6 +4488,7 @@
           <button type="button" class="pc-player-btn pc-player-btn--accent" id="pc-player-err-retry-btn">Reintentar</button>
           <button type="button" class="pc-player-btn" id="pc-player-err-transcode-btn" style="display: none;">Forzar transcodificación</button>
           <button type="button" class="pc-player-btn" id="pc-player-err-external-btn">Reproductor externo</button>
+          <button type="button" class="pc-player-btn pc-player-btn--accent" id="pc-player-err-install-ffmpeg-btn" style="display: none;">Instalar ffmpeg y reintentar</button>
           <button type="button" class="pc-player-btn" id="pc-player-goto-ffmpeg-btn" style="display: none;" onclick="window.closePulseVideoPlayer(); if (typeof navigateShell === 'function') navigateShell('settings'); if (typeof switchOptTab === 'function') switchOptTab('integration');">Configurar ffmpeg</button>
         </div>
       </div>
