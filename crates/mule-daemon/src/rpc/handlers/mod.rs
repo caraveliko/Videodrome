@@ -15,6 +15,7 @@ pub mod settings;
 pub mod shares;
 pub mod sources;
 pub mod system_ops;
+pub mod trakt;
 pub mod updater;
 pub mod updater_upload;
 pub mod upnp;

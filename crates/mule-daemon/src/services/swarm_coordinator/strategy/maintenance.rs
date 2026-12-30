@@ -3,7 +3,43 @@
 
 use super::*;
 
+/// Tiempo máximo de espera al arranque para que UPnP complete su primer mapeo antes de conectar a eD2K.
+const UPNP_INITIAL_WAIT_SECS: u64 = 5;
+/// Intervalo de comprobación mientras se espera el mapeo inicial UPnP.
+const UPNP_INITIAL_POLL_MS: u64 = 100;
+
 impl SwarmCoordinator {
+    /// Espera brevemente en el arranque a que UPnP complete su primer mapeo de puertos
+    /// antes de enviar `OP_LOGINREQUEST`, evitando falsos LowID por condición de carrera.
+    async fn wait_for_initial_upnp(&self) {
+        if self.state.network_policy.profile().is_loopback_only() {
+            return;
+        }
+        let initial = self.state.upnp.snapshot().await;
+        if !initial.enabled || initial.updated_at_unix_ms > 0 {
+            return;
+        }
+        let cancel = self.state.network_policy.cancellation_token();
+        let deadline = Instant::now() + std::time::Duration::from_secs(UPNP_INITIAL_WAIT_SECS);
+        while Instant::now() < deadline {
+            if cancel.is_cancelled() {
+                return;
+            }
+            let snap = self.state.upnp.snapshot().await;
+            if snap.updated_at_unix_ms > 0 {
+                tracing::debug!(
+                    tcp_mapped = snap.tcp_mapped,
+                    "UPnP inicial completado antes de conectar al servidor eD2K"
+                );
+                return;
+            }
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                _ = tokio::time::sleep(std::time::Duration::from_millis(UPNP_INITIAL_POLL_MS)) => {}
+            }
+        }
+        tracing::debug!("Tiempo de espera inicial de UPnP agotado; continuando conexión eD2K");
+    }
     /// Conmutación por error automática de servidor. Mientras está desconectado, elige
     /// periódicamente un servidor conocido habilitado (excluyendo el que acaba de caer y
     /// cualquier dirección intentada dentro de `SERVER_FAIL_COOLDOWN`) y se reconecta.
@@ -47,6 +83,8 @@ impl SwarmCoordinator {
                 return;
             }
         }
+
+        self.wait_for_initial_upnp().await;
 
         // Elegir un servidor habilitado y no bloqueado no intentado recientemente; priorizar
         // servidores con menos fallos, vistos recientemente, mayor preferencia y menor ping.

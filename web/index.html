@@ -330,49 +330,6 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
               <span class="notif-badge" id="header-notif-badge" style="display: none;">0</span>
             </button>
-            <div id="notifications-popover" class="notif-popover" onclick="event.stopPropagation()">
-              <div class="notif-popover-header">
-                <div style="display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 0.85rem; color: var(--text);">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
-                  <span>Notificaciones</span>
-                  <span id="popover-unread-label" class="badge" style="font-size: 0.65rem; background: rgba(var(--primary-rgb), 0.2); color: var(--primary);">0 nuevas</span>
-                </div>
-                <div style="display: flex; align-items: center; gap: 5px;">
-                  <button type="button" class="btn btn-sm" onclick="markAllNotificationsRead()" title="Marcar todas como leídas" style="padding: 3px 7px; font-size: 0.7rem;">✓ Leídas</button>
-                  <button type="button" class="btn btn-sm" onclick="clearNotificationsHistory()" title="Limpiar historial" style="padding: 4px 6px; display: inline-flex; align-items: center;">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                  </button>
-                  <button type="button" class="btn btn-sm" onclick="openNotificationSettingsTab()" title="Configurar notificaciones y canales push" style="padding: 4px 6px; display: inline-flex; align-items: center;">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                  </button>
-                </div>
-              </div>
-              <div class="notif-popover-filters" id="notif-popover-filters">
-                <button type="button" class="notif-filter-chip active" data-notif-filter="all" onclick="setNotificationFilter('all')">Todas</button>
-                <button type="button" class="notif-filter-chip" data-notif-filter="unread" onclick="setNotificationFilter('unread')">No leídas</button>
-                <button type="button" class="notif-filter-chip" data-notif-filter="downloads" onclick="setNotificationFilter('downloads')">Descargas</button>
-                <button type="button" class="notif-filter-chip" data-notif-filter="media" onclick="setNotificationFilter('media')">Biblioteca</button>
-                <button type="button" class="notif-filter-chip" data-notif-filter="system" onclick="setNotificationFilter('system')">Sistema</button>
-              </div>
-              <div class="notif-popover-list" id="notifications-popover-list">
-                <div style="padding: 20px 14px; text-align: center; color: var(--text-muted); font-size: 0.78rem;">
-                  <img src="/assets/empty-notifications.svg?v=2" alt="" class="pc-empty-mini-img">
-                  <div>Sin notificaciones registradas todavía.</div>
-                </div>
-              </div>
-              <div class="notif-popover-footer">
-                <label class="notif-toggle-pill">
-                  <input type="checkbox" id="notif-quick-browser" onchange="toggleQuickBrowserNotifications(this.checked)">
-                  <span class="notif-switch-track" aria-hidden="true"></span>
-                  <span>Avisos navegador</span>
-                </label>
-                <label class="notif-toggle-pill">
-                  <input type="checkbox" id="notif-quick-sound" onchange="toggleQuickSoundNotifications(this.checked)">
-                  <span class="notif-switch-track" aria-hidden="true"></span>
-                  <span>Sonido discreto</span>
-                </label>
-              </div>
-            </div>
           </div>
 
           <!-- Indicador Inteligente de Actualizaciones -->
@@ -2054,6 +2011,103 @@
                     <option value="ita">Italiano (ita)</option>
                     <option value="ger">Alemán (ger)</option>
                   </select>
+                </div>
+              </div>
+              <div class="opt-row">
+                <div class="opt-row-info">
+                  <div class="opt-row-title">Proveedores de subtítulos habilitados</div>
+                  <div class="opt-row-desc">Lista separada por comas y ordenada por prioridad (<code>opensubtitles, bsplayer, podnapisi, subdl</code>).</div>
+                </div>
+                <div class="opt-row-ctrl">
+                  <input type="text" class="form-control opt-input" id="pref-subtitles-providers" placeholder="opensubtitles,bsplayer,podnapisi,subdl" style="min-width: 240px;">
+                </div>
+              </div>
+              <div class="opt-row">
+                <div class="opt-row-info">
+                  <div class="opt-row-title">Clave API de SubDL (opcional)</div>
+                  <div class="opt-row-desc">Habilita las búsquedas en SubDL. Si se deja vacía, el proveedor se omite sin errores.</div>
+                </div>
+                <div class="opt-row-ctrl">
+                  <input type="password" class="form-control opt-input" id="pref-subdl-api-key" placeholder="Opcional" autocomplete="off" style="min-width: 240px;">
+                </div>
+              </div>
+              <div class="opt-row">
+                <div class="opt-row-info">
+                  <div class="opt-row-title">Respaldo automático a Versión Original + Subtítulos</div>
+                  <div class="opt-row-desc">Si una película no tiene versión en español tras varias rondas y los días de espera, descarga la mejor Versión Original y busca subtítulos en español.</div>
+                </div>
+                <div class="opt-row-ctrl">
+                  <input type="checkbox" class="opt-switch" id="pref-vo-fallback-enabled">
+                </div>
+              </div>
+              <div class="opt-row">
+                <div class="opt-row-info">
+                  <div class="opt-row-title">Días tras el estreno antes del respaldo VO</div>
+                  <div class="opt-row-desc">Margen de espera en días antes de aceptar automáticamente la Versión Original.</div>
+                </div>
+                <div class="opt-row-ctrl">
+                  <input type="number" class="form-control opt-input-sm" id="pref-vo-fallback-days" min="0" max="3650" value="90">
+                </div>
+              </div>
+            </div>
+
+            <div class="opt-card">
+              <div class="opt-card-header" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <h4 class="opt-card-title"><svg class="pc-ico pc-ico--sm" aria-hidden="true"><use href="/assets/pulse-icons.svg?v=3#pc-cinema"></use></svg> <span>Trakt.tv (Scrobbling, Vistos y Watchlist)</span></h4>
+                <span class="badge" id="trakt-status-badge">Desconectado</span>
+              </div>
+              <div class="opt-row">
+                <div class="opt-row-info">
+                  <div class="opt-row-title">Client ID de Trakt</div>
+                  <div class="opt-row-desc">Obtén tu Client ID y Client Secret gratis en <a href="https://trakt.tv/oauth/applications" target="_blank" rel="noopener">trakt.tv/oauth/applications</a>.</div>
+                </div>
+                <div class="opt-row-ctrl">
+                  <input type="text" class="form-control" id="pref-trakt-client-id" placeholder="Client ID de tu app Trakt" style="min-width: 240px;">
+                </div>
+              </div>
+              <div class="opt-row">
+                <div class="opt-row-info">
+                  <div class="opt-row-title">Client Secret de Trakt</div>
+                  <div class="opt-row-desc">Se guarda cifrado/oculto localmente en SQLite.</div>
+                </div>
+                <div class="opt-row-ctrl">
+                  <input type="password" class="form-control" id="pref-trakt-client-secret" placeholder="Client Secret" style="min-width: 240px;">
+                </div>
+              </div>
+              <div class="opt-row">
+                <div class="opt-row-info">
+                  <div class="opt-row-title">Vinculación de cuenta (Device Flow)</div>
+                  <div class="opt-row-desc">Autoriza tu cuenta en <code>trakt.tv/activate</code> sin introducir contraseñas aquí. Los datos de reproducción se enviarán bajo tu propia cuenta de Trakt.</div>
+                </div>
+                <div class="opt-row-ctrl" style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-trakt-connect" onclick="startTraktDeviceAuth()">🔗 Conectar con Trakt.tv</button>
+                  <button type="button" class="btn btn-sm" id="btn-trakt-sync-watchlist" onclick="syncTraktWatchlistNow()" style="display:none;">📥 Importar Watchlist</button>
+                  <button type="button" class="btn btn-danger btn-sm" id="btn-trakt-disconnect" onclick="disconnectTraktAccount()" style="display:none;">Desconectar</button>
+                </div>
+              </div>
+              <div id="trakt-device-auth-box" style="display:none; margin: 8px 0 12px; padding: 12px; border-radius: 8px; background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(56, 189, 248, 0.35);">
+                <div style="font-size:0.84rem; color:#e2e8f0; margin-bottom:6px;">
+                  1. Abre <a id="trakt-verify-link" href="https://trakt.tv/activate" target="_blank" rel="noopener" style="color:#38bdf8; font-weight:700;">https://trakt.tv/activate</a> e introduce el código:
+                </div>
+                <div id="trakt-user-code" style="font-size:1.35rem; font-weight:800; letter-spacing:3px; color:#fbbf24; margin-bottom:6px;"></div>
+                <div id="trakt-poll-status" style="font-size:0.78rem; color:#94a3b8;">Esperando confirmación en Trakt.tv...</div>
+              </div>
+              <div class="opt-row">
+                <div class="opt-row-info">
+                  <div class="opt-row-title">Scrobble automático al reproducir</div>
+                  <div class="opt-row-desc">Registra en Trakt lo que ves en el reproductor integrado y marca como visto al superar el 80%.</div>
+                </div>
+                <div class="opt-row-ctrl">
+                  <input type="checkbox" class="opt-switch" id="pref-trakt-scrobble">
+                </div>
+              </div>
+              <div class="opt-row">
+                <div class="opt-row-info">
+                  <div class="opt-row-title">Sincronizar Watchlist con Biblioteca</div>
+                  <div class="opt-row-desc">Permite importar a tu biblioteca lo que añadas en tu Watchlist de <code>app.trakt.tv</code>.</div>
+                </div>
+                <div class="opt-row-ctrl">
+                  <input type="checkbox" class="opt-switch" id="pref-trakt-sync-watchlist">
                 </div>
               </div>
             </div>
@@ -4305,6 +4359,51 @@
       </div>
     </div>
   </div>
+
+  <!-- DRAWER LATERAL DEL CENTRO DE NOTIFICACIONES -->
+  <div id="notifications-drawer-backdrop" class="notif-drawer-backdrop" onclick="closeNotificationsPopover()" aria-hidden="true"></div>
+  <aside id="notifications-popover" class="notif-popover notif-drawer" aria-label="Centro de notificaciones" onclick="event.stopPropagation()">
+    <div class="notif-popover-header">
+      <div class="notif-drawer-title-group">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+        <span>Notificaciones</span>
+        <span id="popover-unread-label" class="badge notif-drawer-unread-badge">0 nuevas</span>
+      </div>
+      <div class="notif-drawer-actions">
+        <button type="button" class="btn btn-sm notif-header-btn" onclick="markAllNotificationsRead()" title="Marcar todas como leídas">✓ Leídas</button>
+        <button type="button" class="btn btn-sm notif-header-icon-btn" onclick="clearNotificationsHistory()" aria-label="Limpiar historial" title="Limpiar historial">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+        <button type="button" class="btn btn-sm notif-header-icon-btn" onclick="openNotificationSettingsTab()" aria-label="Configurar notificaciones" title="Configurar notificaciones y canales push">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <button type="button" class="btn btn-sm notif-header-icon-btn" onclick="closeNotificationsPopover()" aria-label="Cerrar notificaciones" title="Cerrar (Esc)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="notif-popover-filters" id="notif-popover-filters">
+      <button type="button" class="notif-filter-chip active" data-notif-filter="all" onclick="setNotificationFilter('all')">Todas <span class="notif-filter-count" data-notif-count="all" style="display: none;">0</span></button>
+      <button type="button" class="notif-filter-chip" data-notif-filter="unread" onclick="setNotificationFilter('unread')">No leídas <span class="notif-filter-count" data-notif-count="unread" style="display: none;">0</span></button>
+      <button type="button" class="notif-filter-chip" data-notif-filter="downloads" onclick="setNotificationFilter('downloads')">Descargas <span class="notif-filter-count" data-notif-count="downloads" style="display: none;">0</span></button>
+      <button type="button" class="notif-filter-chip" data-notif-filter="media" onclick="setNotificationFilter('media')">Biblioteca <span class="notif-filter-count" data-notif-count="media" style="display: none;">0</span></button>
+      <button type="button" class="notif-filter-chip" data-notif-filter="network" onclick="setNotificationFilter('network')">Red <span class="notif-filter-count" data-notif-count="network" style="display: none;">0</span></button>
+      <button type="button" class="notif-filter-chip" data-notif-filter="system" onclick="setNotificationFilter('system')">Sistema <span class="notif-filter-count" data-notif-count="system" style="display: none;">0</span></button>
+    </div>
+    <div class="notif-popover-list" id="notifications-popover-list">
+      <div class="notif-empty-state">
+        <img src="/assets/empty-notifications.svg?v=2" alt="" class="pc-empty-mini-img">
+        <div>Sin notificaciones registradas todavía.</div>
+      </div>
+    </div>
+    <div class="notif-popover-footer">
+      <label class="notif-toggle-pill" title="Activa avisos del navegador y sonido discreto al recibir notificaciones">
+        <input type="checkbox" id="notif-quick-alerts" onchange="toggleQuickLiveAlerts(this.checked)">
+        <span class="notif-switch-track" aria-hidden="true"></span>
+        <span>Avisos y sonido</span>
+      </label>
+    </div>
+  </aside>
 
   <!-- PANEL / DRAWER GUÍA LOCAL (NICKI BRAND) -->
   <div id="assistant-drawer" class="assistant-drawer" style="display: none;">

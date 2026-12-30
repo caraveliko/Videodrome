@@ -109,21 +109,27 @@ pub async fn handle_subtitles_search(
             std::collections::HashSet::new()
         };
 
-    let mut candidates = crate::services::SubtitleService::search_subtitles_scored(
-        video_path.as_deref(),
-        release_name.as_deref(),
-        &title,
-        year,
-        imdb_id.as_deref(),
-        is_movie,
-        season_ep,
-        lang,
-        &cfg.prefs,
-        &blacklisted,
-        None,
-    )
-    .await
-    .map_err(JsonRpcError::business)?;
+    let providers = crate::services::subtitles::providers::build_enabled_providers(
+        &cfg.providers,
+        cfg.subdl_api_key.as_deref(),
+    );
+    let mut candidates =
+        crate::services::SubtitleService::search_subtitles_scored_with_providers(
+            &providers,
+            video_path.as_deref(),
+            release_name.as_deref(),
+            &title,
+            year,
+            imdb_id.as_deref(),
+            is_movie,
+            season_ep,
+            lang,
+            &cfg.prefs,
+            &blacklisted,
+            None,
+        )
+        .await
+        .map_err(JsonRpcError::business)?;
 
     // Respaldo para anime/series: si no hay resultados por título principal, probar con el primer título alternativo (español o Romaji).
     if candidates.is_empty() && !is_movie {
@@ -145,7 +151,8 @@ pub async fn handle_subtitles_search(
                         .find(|t| !t.trim().is_empty() && !t.eq_ignore_ascii_case(&title))
                     {
                         if let Ok(alt_cands) =
-                            crate::services::SubtitleService::search_subtitles_scored(
+                            crate::services::SubtitleService::search_subtitles_scored_with_providers(
+                                &providers,
                                 video_path.as_deref(),
                                 release_name.as_deref(),
                                 alt_title,

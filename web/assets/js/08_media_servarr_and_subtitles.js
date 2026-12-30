@@ -1568,7 +1568,8 @@ async function openMediaDetail(mediaId) {
     const backdropUrl = details.backdropUrl || item.backdropPath || (cachedItem ? cachedItem.backdropPath : '') || posterUrl;
     if (backdropEl) {
       if (backdropUrl) {
-        backdropEl.style.backgroundImage = `url('${backdropUrl.replace(/'/g, "\\'")}')`;
+        const safeBackdropUrl = String(backdropUrl).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        backdropEl.style.backgroundImage = `url('${safeBackdropUrl}')`;
         backdropEl.style.display = 'block';
       } else {
         backdropEl.style.backgroundImage = 'none';
@@ -1716,7 +1717,7 @@ async function openMediaDetail(mediaId) {
     const movieSpecificEl = document.getElementById('media-sheet-movie-specific');
     const tableWrapEl = document.getElementById('series-episodes-table-wrap');
 
-    const safeTitleAttr = escapeHtml(item.title).replace(/'/g, "\\'");
+    const safeTitleAttr = escapeHtml(String(item.title || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 
     if (isMovie) {
       if (tableWrapEl) tableWrapEl.style.display = 'none';
@@ -1727,9 +1728,16 @@ async function openMediaDetail(mediaId) {
           .filter(d => d.department === 'directing')
           .map(d => escapeHtml(d.name))
           .join(', ');
+        const currentProf = item.qualityProfile || '1080p-es';
+        const profSelectHtml = `
+          <select class="form-control" style="display:inline-block; width:auto; padding:2px 8px; font-size:0.8rem; height:auto; margin-left:6px;" onchange="changeMediaQualityProfile('${escapeHtml(item.id)}', this.value, '${safeTitleAttr}')" title="Cambiar perfil de calidad/idioma">
+            ${['1080p-es', '1080p-vose', '1080p-vo', '2160p-es', '2160p-vo', '720p-es', '720p-vo'].map(p =>
+              `<option value="${p}"${currentProf === p ? ' selected' : ''}>${p}</option>`
+            ).join('')}
+          </select>`;
         statsEl.innerHTML = directorsNames
-          ? `<div style="font-size: 0.88rem; color: #e2e8f0;">🎬 Dirigida por <strong style="color:#fbbf24;">${directorsNames}</strong> • Perfil de calidad: <strong>${escapeHtml(item.qualityProfile || '1080p')}</strong></div>`
-          : `<div style="font-size: 0.88rem; color: #e2e8f0;">Perfil de calidad objetivo: <strong>${escapeHtml(item.qualityProfile || '1080p')}</strong></div>`;
+          ? `<div style="font-size: 0.88rem; color: #e2e8f0;">🎬 Dirigida por <strong style="color:#fbbf24;">${directorsNames}</strong> • Perfil: ${profSelectHtml}</div>`
+          : `<div style="font-size: 0.88rem; color: #e2e8f0;">Perfil de calidad objetivo: ${profSelectHtml}</div>`;
       }
 
       if (actionsEl) {
@@ -1961,6 +1969,12 @@ function renderAutoGrabDiagnosticBanner(mediaId, autoGrab) {
       statusLabel = '🗓 Por estrenar · AutoGrabber en espera';
       borderCol = 'rgba(56, 189, 248, 0.4)';
       textCol = '#7dd3fc';
+    } else if (diag.lastStatus === 'spanish_unavailable') {
+      statusLabel = diag.voLikelyUntranslated
+        ? '🌐 Sin traducción al español (Solo VO)'
+        : '⏳ Pendiente de español (VO disponible)';
+      borderCol = 'rgba(245, 158, 11, 0.45)';
+      textCol = '#fcd34d';
     } else if (diag.lastStatus === 'rejected_all' || diag.lastStatus === 'no_results') {
       statusLabel = '⏳ Smart Backoff (Esperando Release Válida)';
       borderCol = 'rgba(248, 113, 113, 0.35)';
@@ -1984,8 +1998,37 @@ function renderAutoGrabDiagnosticBanner(mediaId, autoGrab) {
         </div>
       </div>
       ${diag && diag.summaryMessage ? `<div style="color: #cbd5e1; line-height: 1.4;">${escapeHtml(diag.summaryMessage)}</div>` : ''}
+      ${diag && diag.lastStatus === 'spanish_unavailable' ? `
+        <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
+          <button class="btn btn-sm btn-primary" onclick="switchMediaToVoAndGrab('${escapeHtml(mediaId)}')" title="Cambiar perfil a Versión Original (VO) y descargar ahora con subtítulos en español">
+            🌐 Descargar en VO + Subtítulos
+          </button>
+        </div>
+      ` : ''}
     </div>
   `;
+}
+
+async function changeMediaQualityProfile(mediaId, qualityProfile, titleLabel) {
+  try {
+    await client.call('media.setQualityProfile', { mediaId, qualityProfile });
+    showToastNotification(`Perfil actualizado a ${qualityProfile}`, 'success', '🎞️');
+    if (typeof loadMediaLibrary === 'function') {
+      await loadMediaLibrary();
+    }
+    if (titleLabel && qualityProfile.endsWith('-vo')) {
+      await triggerSingleAutoGrab(mediaId, null, titleLabel);
+    }
+  } catch (e) {
+    showToastNotification('Error cambiando perfil: ' + (e.message || e), 'error', '❌');
+  }
+}
+
+async function switchMediaToVoAndGrab(mediaId) {
+  const item = (typeof _allMediaItems !== 'undefined' ? _allMediaItems : []).find(m => m.id === mediaId);
+  const cur = String((item && item.qualityProfile) || '1080p-es').toLowerCase();
+  const targetVo = (cur.includes('2160p') || cur.includes('4k')) ? '2160p-vo' : (cur.includes('720p') ? '720p-vo' : '1080p-vo');
+  await changeMediaQualityProfile(mediaId, targetVo, (item && item.title) || 'Versión Original');
 }
 
 async function triggerSingleAutoGrab(mediaId, episodeId, label) {
@@ -2277,7 +2320,6 @@ function renderCurrentSeriesSeason() {
     summaryEl.textContent = `Temporada ${selectedSeason}: ${completedInSeason} de ${seasonEps.length} completados`;
   }
 
-  const safeSeriesTitle = escapeHtml(item.title).replace(/'/g, "\\'");
   const smartBarEl = document.getElementById('series-season-smart-bar');
   if (smartBarEl) {
     const pendingInSeason = seasonEps.filter(e => e.status !== 'completed').length;
@@ -2345,7 +2387,6 @@ function renderCurrentSeriesSeason() {
     const airDateText = ep.airDate || rich.airDate || '';
     const overviewText = rich.overview || '';
     const cleanFileName = ep.filePath ? ep.filePath.split('/').pop() : '';
-    const safeFilePathAttr = escapeHtml(ep.filePath || '').replace(/'/g, "\\'");
 
     return `
       <div class="episode-card ${cardStateClass}">
@@ -2522,7 +2563,7 @@ async function openSubtitlesModal(mediaId, title, isMovie, season, episode, file
       </span>
     `;
     if (check && check.subtitles && check.subtitles.length > 0) {
-      badgesEl.innerHTML = check.subtitles.map(l => `<span class="badge badge-dl" style="font-size:0.75rem; margin-right:4px;">✓ ${l.toUpperCase()} detectado</span>`).join('') + syncBar;
+      badgesEl.innerHTML = check.subtitles.map(l => `<span class="badge badge-dl" style="font-size:0.75rem; margin-right:4px;">✓ ${escapeHtml(String(l).toUpperCase())} detectado</span>`).join('') + syncBar;
     } else {
       badgesEl.innerHTML = '<span class="badge badge-wait" style="font-size:0.75rem;">⚠️ Sin subtítulos locales</span>';
     }
@@ -2542,7 +2583,7 @@ async function searchSubtitlesForCurrentMedia() {
   const tbody = document.getElementById('subtitles-table-body');
 
   if (msgEl) {
-    msgEl.innerHTML = `<div style="font-size: 1.5rem; margin-bottom:8px;">⏳</div>Buscando en OpenSubtitles (${lang.toUpperCase()})...`;
+    msgEl.innerHTML = `<div style="font-size: 1.5rem; margin-bottom:8px;">⏳</div>Buscando en proveedores de subtítulos (${escapeHtml(lang.toUpperCase())})...`;
     msgEl.style.display = 'block';
   }
   if (tableEl) tableEl.style.display = 'none';
@@ -2562,7 +2603,7 @@ async function searchSubtitlesForCurrentMedia() {
     if (msgEl) msgEl.style.display = 'none';
 
     if (!candidates || candidates.length === 0) {
-      if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 30px; color: var(--text-muted);">No se encontraron subtítulos en OpenSubtitles para este título en ${lang.toUpperCase()}.</td></tr>`;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 30px; color: var(--text-muted);">No se encontraron subtítulos para este título en ${escapeHtml(lang.toUpperCase())}.</td></tr>`;
       if (tableEl) tableEl.style.display = 'table';
       return;
     }
@@ -2578,6 +2619,7 @@ async function searchSubtitlesForCurrentMedia() {
             ? '<span class="badge" style="background:rgba(56,189,248,0.14); color:#38bdf8; font-weight:600; font-size:0.75rem;">⚡ IMDb · sincronizable</span>'
             : '<span class="badge" style="background:rgba(255,255,255,0.06); font-size:0.75rem;">📝 Texto · verificar sync</span>';
 
+        const providerBadge = `<span class="badge" style="background:rgba(168,85,247,0.14); color:#c084fc; font-size:0.7rem; margin-left:4px;">${escapeHtml(c.provider || 'opensubtitles')}</span>`;
         const scoreBadge = `<span class="badge badge-dl" style="font-size:0.7rem; margin-left:4px;">${c.score ?? 0} pts</span>`;
         const fpsBadge = c.fpsMilli ? `<span class="badge" style="background:rgba(56,189,248,0.12); color:#38bdf8; font-size:0.7rem; margin-left:4px;">${(c.fpsMilli / 1000).toFixed(3)} fps</span>` : '';
         const variantLabel = c.variant === 'es-ES' ? 'ES (España)' : c.variant;
@@ -2589,7 +2631,7 @@ async function searchSubtitlesForCurrentMedia() {
           <tr class="release-table-row">
             <td>
               <div style="font-weight:600; font-size:0.84rem; word-break:break-all;">${escapeHtml(c.title)}</div>
-              <div style="font-size:0.72rem; color:var(--text-muted);">Calificación: ${c.rating || '0.0'}★ ${scoreBadge}${variantBadge}${fpsBadge}${hiBadge}${autoBadge}</div>
+              <div style="font-size:0.72rem; color:var(--text-muted);">Calificación: ${c.rating || '0.0'}★ ${providerBadge}${scoreBadge}${variantBadge}${fpsBadge}${hiBadge}${autoBadge}</div>
             </td>
             <td><span class="badge" style="font-size:0.75rem;">${escapeHtml(c.language.toUpperCase())}</span></td>
             <td>${matchBadge}</td>
@@ -2619,6 +2661,7 @@ async function downloadSubtitleCandidate(idx) {
   try {
     const payload = {
       mediaId: currentSubtitleMediaId,
+      provider: candidate.provider || 'opensubtitles',
       downloadLink: candidate.download_link || candidate.downloadLink,
       lang: candidate.language || 'es',
       fpsMilli: candidate.fpsMilli || null,
@@ -2683,7 +2726,7 @@ async function triggerAutoSubtitles() {
   const origHtml = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span>⏳</span> <span>Buscando subs...</span>'; }
 
-  startMediaOperation('Buscando subtítulos...', 'Conectando con OpenSubtitles para pistas en español de vídeos sin subs...', '💬');
+  startMediaOperation('Buscando subtítulos...', 'Consultando los proveedores configurados para pistas en español de vídeos sin subs...', '💬');
   updateMediaOperation(35, 'Comprobando películas y capítulos de series completados...');
 
   try {

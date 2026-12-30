@@ -159,6 +159,17 @@ pub async fn handle_settings_get(state: &AppState) -> Result<Value, JsonRpcError
         });
         if let Some(obj) = base_settings.as_object_mut() {
             obj.insert(
+                "voFallbackEnabled".to_string(),
+                json!(get_bool("vo_fallback_enabled", false)),
+            );
+            obj.insert(
+                "voFallbackAfterDays".to_string(),
+                json!(get_str("vo_fallback_after_days")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .filter(|&d| d >= 0)
+                    .unwrap_or(90)),
+            );
+            obj.insert(
                 "externalPlayerMode".to_string(),
                 json!(get_str("external_player_mode").unwrap_or("m3u")),
             );
@@ -208,6 +219,41 @@ pub async fn handle_settings_get(state: &AppState) -> Result<Value, JsonRpcError
                 "subtitlesAllowHi".to_string(),
                 json!(get_bool("subtitles_allow_hi", false)),
             );
+            let trakt_secret = get_str("trakt_client_secret").unwrap_or_default();
+            let trakt_tok = get_str("trakt_access_token").unwrap_or_default();
+            obj.insert(
+                "traktEnabled".to_string(),
+                json!(get_bool("trakt_enabled", false)),
+            );
+            obj.insert(
+                "traktClientId".to_string(),
+                json!(get_str("trakt_client_id").unwrap_or_default()),
+            );
+            obj.insert(
+                "traktClientSecret".to_string(),
+                json!(if trakt_secret.is_empty() {
+                    ""
+                } else {
+                    MASKED_SECRET_SENTINEL
+                }),
+            );
+            obj.insert(
+                "hasTraktClientSecret".to_string(),
+                json!(!trakt_secret.is_empty()),
+            );
+            obj.insert("traktConnected".to_string(), json!(!trakt_tok.is_empty()));
+            obj.insert(
+                "traktUsername".to_string(),
+                json!(get_str("trakt_username").unwrap_or_default()),
+            );
+            obj.insert(
+                "traktScrobbleEnabled".to_string(),
+                json!(get_bool("trakt_scrobble_enabled", true)),
+            );
+            obj.insert(
+                "traktSyncWatchlist".to_string(),
+                json!(get_bool("trakt_sync_watchlist", false)),
+            );
             obj.insert(
                 "subtitlesMinScore".to_string(),
                 json!(get_u64("subtitles_min_score", 40) as u32),
@@ -216,6 +262,15 @@ pub async fn handle_settings_get(state: &AppState) -> Result<Value, JsonRpcError
                 "subtitlesAutoSync".to_string(),
                 json!(get_str("subtitles_auto_sync").unwrap_or("embedded_sub")),
             );
+            let providers_list = get_str("subtitles_providers")
+                .map(crate::services::subtitles::parse_subtitles_providers_setting)
+                .unwrap_or_else(|| {
+                    crate::services::subtitles::providers::DEFAULT_SUBTITLE_PROVIDERS
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect()
+                });
+            obj.insert("subtitlesProviders".to_string(), json!(providers_list));
             let os_key = get_str("opensubtitles_api_key").unwrap_or_default();
             obj.insert(
                 "opensubtitlesApiKey".to_string(),
@@ -229,6 +284,16 @@ pub async fn handle_settings_get(state: &AppState) -> Result<Value, JsonRpcError
                 "hasOpensubtitlesApiKey".to_string(),
                 json!(!os_key.is_empty()),
             );
+            let subdl_key = get_str("subdl_api_key").unwrap_or_default();
+            obj.insert(
+                "subdlApiKey".to_string(),
+                json!(if subdl_key.is_empty() {
+                    ""
+                } else {
+                    MASKED_SECRET_SENTINEL
+                }),
+            );
+            obj.insert("hasSubdlApiKey".to_string(), json!(!subdl_key.is_empty()));
             let tmdb_key = get_str("tmdb_api_key").unwrap_or_default();
             obj.insert(
                 "tmdbApiKey".to_string(),

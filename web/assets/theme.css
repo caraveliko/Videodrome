@@ -1717,7 +1717,6 @@ select option {
 
 .modal,
 .spotlight-modal,
-.notif-popover,
 .assistant-drawer,
 .context-menu,
 .context-submenu,
@@ -2034,8 +2033,13 @@ select option {
   border-color: var(--border-subtle) !important;
 }
 
-.notif-popover {
-  background: rgba(9, 13, 24, 0.96) !important;
+.notif-popover.notif-drawer {
+  background: var(--glass-elevated) !important;
+  backdrop-filter: blur(28px) saturate(155%);
+  -webkit-backdrop-filter: blur(28px) saturate(155%);
+  border-left: 1px solid var(--border-specular) !important;
+  border-radius: 0 !important;
+  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.62) !important;
 }
 
 .notif-toggle-pill {

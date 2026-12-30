@@ -895,13 +895,11 @@ function isSoundNotifPrefEnabled() {
 function syncNotificationLocalPrefControls() {
   const browserOn = isBrowserNotifPrefEnabled();
   const soundOn = isSoundNotifPrefEnabled();
-  const qBrowser = document.getElementById('notif-quick-browser');
+  const qAlerts = document.getElementById('notif-quick-alerts');
   const pBrowser = document.getElementById('notif-pref-browser');
-  const qSound = document.getElementById('notif-quick-sound');
   const pSound = document.getElementById('notif-pref-sound');
-  if (qBrowser) qBrowser.checked = browserOn;
+  if (qAlerts) qAlerts.checked = browserOn || soundOn;
   if (pBrowser) pBrowser.checked = browserOn;
-  if (qSound) qSound.checked = soundOn;
   if (pSound) pSound.checked = soundOn;
 
   const statusEl = document.getElementById('notif-browser-status-text');
@@ -971,6 +969,29 @@ async function toggleQuickBrowserNotifications(checked) {
   }
 }
 
+async function toggleQuickLiveAlerts(checked) {
+  if (checked) {
+    localStorage.setItem('pulse_sound_notifs', '1');
+    playNotificationChime('info');
+    if ('Notification' in window) {
+      if (Notification.permission === 'granted') {
+        localStorage.setItem('pulse_browser_notifs', '1');
+      } else if (Notification.permission !== 'denied') {
+        try {
+          const perm = await Notification.requestPermission();
+          localStorage.setItem('pulse_browser_notifs', perm === 'granted' ? '1' : '0');
+        } catch (_) {
+          localStorage.setItem('pulse_browser_notifs', '0');
+        }
+      }
+    }
+  } else {
+    localStorage.setItem('pulse_browser_notifs', '0');
+    localStorage.setItem('pulse_sound_notifs', '0');
+  }
+  syncNotificationLocalPrefControls();
+}
+
 function toggleQuickSoundNotifications(checked) {
   localStorage.setItem('pulse_sound_notifs', checked ? '1' : '0');
   syncNotificationLocalPrefControls();
@@ -1016,6 +1037,152 @@ function updateNotificationBadges() {
   }
   if (btn) btn.classList.toggle('has-unread', count > 0);
   if (popLabel) popLabel.textContent = count === 1 ? '1 nueva' : `${count} nuevas`;
+  updateNotificationFilterCounts();
+}
+
+function updateNotificationFilterCounts() {
+  const counts = {
+    all: 0,
+    unread: 0,
+    downloads: 0,
+    media: 0,
+    network: 0,
+    system: 0,
+  };
+  for (const item of notifItems) {
+    if (!item.isRead) {
+      counts.all += 1;
+      counts.unread += 1;
+      if (item.category && Object.prototype.hasOwnProperty.call(counts, item.category)) {
+        counts[item.category] += 1;
+      }
+    }
+  }
+  document.querySelectorAll('#notif-popover-filters [data-notif-count]').forEach(badge => {
+    const key = badge.dataset.notifCount;
+    const val = counts[key] || 0;
+    badge.textContent = val > 99 ? '99+' : String(val);
+    badge.style.display = val > 0 ? 'inline-flex' : 'none';
+  });
+}
+
+function getNotifDateGroupLabel(unixMs) {
+  const ts = Number(unixMs);
+  if (!Number.isFinite(ts) || ts <= 0) return 'Anteriores';
+  const target = new Date(ts);
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startYesterday = startToday - 86400000;
+  const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+  if (targetDay >= startToday) return 'Hoy';
+  if (targetDay >= startYesterday) return 'Ayer';
+  return 'Anteriores';
+}
+
+function getNotifSeverityClass(severity) {
+  const sev = String(severity || 'info').toLowerCase();
+  if (sev === 'success' || sev === 'warning' || sev === 'error' || sev === 'info') {
+    return `sev-${sev}`;
+  }
+  return 'sev-info';
+}
+
+function getNotifActionDescriptor(item) {
+  if (!item) return null;
+  const meta = item.metadata && typeof item.metadata === 'object' ? item.metadata : {};
+  switch (item.kind) {
+    case 'updateAvailable':
+      return {
+        label: 'Abrir actualización →',
+        run: () => {
+          if (typeof openUpdateModal === 'function') openUpdateModal();
+        },
+      };
+    case 'diskLow':
+      return {
+        label: 'Revisar almacenamiento →',
+        run: () => {
+          document.querySelector('.nav-btn[data-tab="tab-settings"]')?.click();
+          if (typeof switchOptionsTab === 'function') switchOptionsTab('opt-folders');
+        },
+      };
+    case 'serverDisconnected':
+      return {
+        label: 'Ir a Red P2P →',
+        run: () => {
+          document.querySelector('.nav-btn[data-tab="tab-servers"]')?.click();
+        },
+      };
+    case 'downloadCompleted':
+    case 'downloadFailed':
+      return {
+        label: 'Ver en Descargas →',
+        run: () => {
+          if (typeof window.openDownloadInQueue === 'function') {
+            window.openDownloadInQueue(meta.downloadId || null);
+          }
+        },
+      };
+    case 'mediaGrabbed':
+    case 'mediaReady':
+      if (meta.mediaId && typeof openMediaDetail === 'function') {
+        return {
+          label: 'Ver ficha en Biblioteca →',
+          run: () => {
+            document.querySelector('.nav-btn[data-tab="tab-media"]')?.click();
+            if (typeof switchMediaSubView === 'function') switchMediaSubView('library');
+            openMediaDetail(meta.mediaId);
+          },
+        };
+      }
+      if (meta.downloadId && typeof window.openDownloadInQueue === 'function') {
+        return {
+          label: 'Ver descarga →',
+          run: () => {
+            window.openDownloadInQueue(meta.downloadId);
+          },
+        };
+      }
+      return {
+        label: 'Ir a Biblioteca →',
+        run: () => {
+          document.querySelector('.nav-btn[data-tab="tab-media"]')?.click();
+          if (typeof switchMediaSubView === 'function') switchMediaSubView('library');
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+function renderNotifItemCard(item) {
+  const icon = notifIconFor(item);
+  const title = escapeHtmlNotif(item.title || 'Notificación');
+  const body = escapeHtmlNotif(item.body || '');
+  const rel = escapeHtmlNotif(formatNotifRelativeTime(item.createdAtUnixMs));
+  const sevCls = getNotifSeverityClass(item.severity);
+  const action = getNotifActionDescriptor(item);
+  const classes = [
+    'notif-item',
+    sevCls,
+    item.isRead ? '' : 'unread',
+    action ? 'is-actionable' : '',
+  ].filter(Boolean).join(' ');
+  const unreadDot = item.isRead ? '' : '<span class="notif-unread-dot" aria-hidden="true"></span>';
+  const actionHint = action
+    ? `<div class="notif-item-meta"><span class="notif-item-action-hint">${escapeHtmlNotif(action.label)}</span></div>`
+    : '';
+  return `<div class="${classes}" data-notif-id="${Number(item.id)}" onclick="handleNotificationClick(${Number(item.id)})">
+    <div class="notif-item-icon">${icon}</div>
+    <div class="notif-item-content">
+      <div class="notif-item-top">
+        <div class="notif-item-title-wrap">${unreadDot}<div class="notif-item-title">${title}</div></div>
+        <div class="notif-item-time">${rel}</div>
+      </div>
+      <div class="notif-item-body">${body}</div>
+      ${actionHint}
+    </div>
+  </div>`;
 }
 
 function renderNotificationsPopover() {
@@ -1029,27 +1196,41 @@ function renderNotificationsPopover() {
   });
 
   if (filtered.length === 0) {
-    listEl.innerHTML = `<div style="padding: 26px 14px; text-align: center; color: var(--text-muted); font-size: 0.78rem;">No hay notificaciones en esta vista.</div>`;
+    listEl.innerHTML = `<div class="notif-empty-state">
+      <img src="/assets/empty-notifications.svg?v=2" alt="" class="pc-empty-mini-img">
+      <div>No hay notificaciones en esta vista.</div>
+    </div>`;
     return;
   }
 
-  listEl.innerHTML = filtered.map(item => {
-    const icon = notifIconFor(item);
-    const title = escapeHtmlNotif(item.title || 'Notificación');
-    const body = escapeHtmlNotif(item.body || '');
-    const rel = escapeHtmlNotif(formatNotifRelativeTime(item.createdAtUnixMs));
-    const cls = item.isRead ? 'notif-item' : 'notif-item unread';
-    return `<div class="${cls}" onclick="markNotificationRead(${Number(item.id)})">
-      <div class="notif-item-icon">${icon}</div>
-      <div class="notif-item-content">
-        <div class="notif-item-top">
-          <div class="notif-item-title">${title}</div>
-          <div class="notif-item-time">${rel}</div>
-        </div>
-        <div class="notif-item-body">${body}</div>
-      </div>
-    </div>`;
-  }).join('');
+  const groupsOrder = ['Hoy', 'Ayer', 'Anteriores'];
+  const grouped = { Hoy: [], Ayer: [], Anteriores: [] };
+  for (const item of filtered) {
+    const label = getNotifDateGroupLabel(item.createdAtUnixMs);
+    grouped[label].push(item);
+  }
+
+  listEl.innerHTML = groupsOrder
+    .filter(label => grouped[label].length > 0)
+    .map(label => {
+      const cards = grouped[label].map(renderNotifItemCard).join('');
+      return `<div class="notif-date-group">
+        <div class="notif-date-group-header">${label}</div>
+        ${cards}
+      </div>`;
+    })
+    .join('');
+}
+
+function handleNotificationClick(id) {
+  if (!id) return;
+  const target = notifItems.find(n => Number(n.id) === Number(id));
+  const action = getNotifActionDescriptor(target);
+  void markNotificationRead(id);
+  if (action && typeof action.run === 'function') {
+    closeNotificationsPopover();
+    action.run();
+  }
 }
 
 async function refreshNotifications() {
@@ -1066,25 +1247,39 @@ async function refreshNotifications() {
   }
 }
 
+function handleNotificationsDrawerKeydown(ev) {
+  if (ev.key === 'Escape') {
+    closeNotificationsPopover();
+  }
+}
+
 function toggleNotificationsPopover(ev) {
   if (ev) ev.stopPropagation();
   const pop = document.getElementById('notifications-popover');
+  const backdrop = document.getElementById('notifications-drawer-backdrop');
   const btn = document.getElementById('btn-header-notifications');
   if (!pop) return;
   const opening = !pop.classList.contains('open');
   pop.classList.toggle('open', opening);
+  if (backdrop) backdrop.classList.toggle('open', opening);
   if (btn) btn.classList.toggle('open', opening);
   if (opening) {
+    document.addEventListener('keydown', handleNotificationsDrawerKeydown);
     syncNotificationLocalPrefControls();
     refreshNotifications();
+  } else {
+    document.removeEventListener('keydown', handleNotificationsDrawerKeydown);
   }
 }
 
 function closeNotificationsPopover() {
   const pop = document.getElementById('notifications-popover');
+  const backdrop = document.getElementById('notifications-drawer-backdrop');
   const btn = document.getElementById('btn-header-notifications');
   if (pop) pop.classList.remove('open');
+  if (backdrop) backdrop.classList.remove('open');
   if (btn) btn.classList.remove('open');
+  document.removeEventListener('keydown', handleNotificationsDrawerKeydown);
 }
 
 function setNotificationFilter(filterKey) {
@@ -1097,15 +1292,31 @@ function setNotificationFilter(filterKey) {
 
 async function markNotificationRead(id) {
   if (!id) return;
-  try {
-    const res = await client.call('notifications.markRead', { id });
-    const target = notifItems.find(n => Number(n.id) === Number(id));
-    if (target) target.isRead = true;
-    if (res && typeof res.unreadCount === 'number') {
-      notifUnreadCount = res.unreadCount;
-    }
-    updateNotificationBadges();
+  const numId = Number(id);
+  const target = notifItems.find(n => Number(n.id) === numId);
+  const wasUnread = Boolean(target && !target.isRead);
+  if (target) target.isRead = true;
+  if (wasUnread && notifUnreadCount > 0) {
+    notifUnreadCount -= 1;
+  }
+  updateNotificationBadges();
+
+  if (notifActiveFilter === 'unread') {
     renderNotificationsPopover();
+  } else {
+    const card = document.querySelector(`#notifications-popover-list .notif-item[data-notif-id="${numId}"]`);
+    if (card) {
+      card.classList.remove('unread');
+      card.querySelector('.notif-unread-dot')?.remove();
+    }
+  }
+
+  try {
+    const res = await client.call('notifications.markRead', { id: numId });
+    if (res && typeof res.unreadCount === 'number' && res.unreadCount !== notifUnreadCount) {
+      notifUnreadCount = res.unreadCount;
+      updateNotificationBadges();
+    }
   } catch (e) {
     console.warn('Error marcando notificación como leída:', e);
   }

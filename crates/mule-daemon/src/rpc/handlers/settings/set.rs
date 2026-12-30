@@ -722,6 +722,10 @@ pub async fn handle_settings_set(
         ("scorerAntiFake", "scorer_anti_fake"),
         ("subtitlesAutoDownload", "subtitles_auto_download"),
         ("subtitlesAllowHi", "subtitles_allow_hi"),
+        ("voFallbackEnabled", "vo_fallback_enabled"),
+        ("traktEnabled", "trakt_enabled"),
+        ("traktScrobbleEnabled", "trakt_scrobble_enabled"),
+        ("traktSyncWatchlist", "trakt_sync_watchlist"),
         ("cleanerEnabled", "cleaner_enabled"),
         ("legalDisclaimerAccepted", "legal_disclaimer_accepted"),
     ] {
@@ -736,6 +740,18 @@ pub async fn handle_settings_set(
                 .set_setting(snake, if v { "1" } else { "0" })?;
             keys.push(camel);
         }
+    }
+    if let Some(val) = params.get("voFallbackAfterDays") {
+        let days = val
+            .as_i64()
+            .filter(|&d| (0..=3650).contains(&d))
+            .ok_or_else(|| JsonRpcError::invalid_params("Invalid 'voFallbackAfterDays'"))?;
+        state
+            .downloads
+            .lock()
+            .await
+            .set_setting("vo_fallback_after_days", &days.to_string())?;
+        keys.push("voFallbackAfterDays");
     }
     if let Some(val) = params.get("mediaServerProfile") {
         let profile = val
@@ -823,9 +839,9 @@ pub async fn handle_settings_set(
             .as_str()
             .ok_or_else(|| JsonRpcError::invalid_params("Invalid 'subtitlesAutoSync'"))?
             .trim();
-        if !["off", "fps_only", "embedded_sub"].contains(&mode) {
+        if !["off", "fps_only", "embedded_sub", "audio_vad"].contains(&mode) {
             return Err(JsonRpcError::invalid_params(
-                "'subtitlesAutoSync' must be 'off', 'fps_only' or 'embedded_sub'",
+                "'subtitlesAutoSync' must be 'off', 'fps_only', 'embedded_sub' or 'audio_vad'",
             ));
         }
         state
@@ -847,6 +863,79 @@ pub async fn handle_settings_set(
                 .await
                 .set_setting("opensubtitles_api_key", key)?;
             keys.push("opensubtitlesApiKey");
+        }
+    }
+    if let Some(val) = params.get("subdlApiKey") {
+        let key = val
+            .as_str()
+            .ok_or_else(|| JsonRpcError::invalid_params("Invalid 'subdlApiKey'"))?
+            .trim();
+        if key != super::get::MASKED_SECRET_SENTINEL {
+            state
+                .downloads
+                .lock()
+                .await
+                .set_setting("subdl_api_key", key)?;
+            keys.push("subdlApiKey");
+        }
+    }
+    if let Some(val) = params.get("subtitlesProviders") {
+        let parsed: Vec<String> = if let Some(arr) = val.as_array() {
+            arr.iter()
+                .filter_map(|v| v.as_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        } else if let Some(s) = val.as_str() {
+            crate::services::subtitles::parse_subtitles_providers_setting(s)
+        } else {
+            return Err(JsonRpcError::invalid_params(
+                "Invalid 'subtitlesProviders': expected string array or comma-separated string",
+            ));
+        };
+        for p in &parsed {
+            if !matches!(
+                p.as_str(),
+                "opensubtitles" | "bsplayer" | "podnapisi" | "subdl"
+            ) {
+                return Err(JsonRpcError::invalid_params(
+                    "Unknown provider in 'subtitlesProviders'",
+                ));
+            }
+        }
+        let encoded = serde_json::to_string(&parsed)
+            .map_err(|e| JsonRpcError::business(format!("Serialization error: {e}")))?;
+        state
+            .downloads
+            .lock()
+            .await
+            .set_setting("subtitles_providers", &encoded)?;
+        keys.push("subtitlesProviders");
+    }
+    if let Some(val) = params.get("traktClientId") {
+        let cid = val
+            .as_str()
+            .ok_or_else(|| JsonRpcError::invalid_params("Invalid 'traktClientId'"))?
+            .trim();
+        state
+            .downloads
+            .lock()
+            .await
+            .set_setting("trakt_client_id", cid)?;
+        keys.push("traktClientId");
+    }
+    if let Some(val) = params.get("traktClientSecret") {
+        let sec = val
+            .as_str()
+            .ok_or_else(|| JsonRpcError::invalid_params("Invalid 'traktClientSecret'"))?
+            .trim();
+        if sec != super::get::MASKED_SECRET_SENTINEL {
+            state
+                .downloads
+                .lock()
+                .await
+                .set_setting("trakt_client_secret", sec)?;
+            keys.push("traktClientSecret");
         }
     }
     if let Some(val) = params.get("tmdbApiKey") {

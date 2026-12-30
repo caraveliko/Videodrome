@@ -743,6 +743,20 @@ pub fn update_media_release_info(
     Ok(())
 }
 
+/// Actualiza el perfil de calidad objetivo de un elemento multimedia (p. ej. `1080p-es` a `1080p-vo`).
+pub fn update_media_quality_profile(
+    conn: &Connection,
+    id: &str,
+    quality_profile: &str,
+    now_ms: i64,
+) -> Result<(), CoreError> {
+    conn.execute(
+        "UPDATE media_library SET quality_profile = ?1, updated_at = ?2 WHERE id = ?3",
+        params![quality_profile, now_ms, id],
+    )?;
+    Ok(())
+}
+
 fn set_table_original_release_name(
     conn: &Connection,
     table: &str,

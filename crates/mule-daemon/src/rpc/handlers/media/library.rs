@@ -1330,3 +1330,63 @@ pub async fn handle_media_refresh_unreleased(
         "item": last_item_json,
     }))
 }
+
+/// Perfiles de calidad válidos aceptados por `media.setQualityProfile`.
+const ALLOWED_QUALITY_PROFILES: &[&str] = &[
+    "1080p-es",
+    "1080p-vose",
+    "1080p-vo",
+    "2160p-es",
+    "2160p-vose",
+    "2160p-vo",
+    "720p-es",
+    "720p-vo",
+    "4k-es",
+    "4k-vo",
+    "vo",
+];
+
+/// Actualiza el perfil de calidad/idioma de un elemento multimedia de la biblioteca (`media.setQualityProfile`).
+pub async fn handle_media_set_quality_profile(
+    state: &AppState,
+    params: Option<Value>,
+) -> Result<Value, JsonRpcError> {
+    let params = params.unwrap_or(Value::Null);
+    let media_id = params["mediaId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| JsonRpcError::invalid_params("Se requiere 'mediaId'"))?;
+    let profile = params["qualityProfile"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| JsonRpcError::invalid_params("Se requiere 'qualityProfile'"))?
+        .to_ascii_lowercase();
+
+    if !ALLOWED_QUALITY_PROFILES.contains(&profile.as_str()) {
+        return Err(JsonRpcError::invalid_params(&format!(
+            "Perfil de calidad no reconocido: '{profile}'"
+        )));
+    }
+
+    let dl_svc = state.downloads.lock().await;
+    let exists = dl_svc
+        .db()
+        .get_media_item(media_id)
+        .map_err(|e| JsonRpcError::business(format!("Error leyendo biblioteca: {e}")))?
+        .is_some();
+    if !exists {
+        return Err(JsonRpcError::business("Elemento multimedia no encontrado"));
+    }
+    dl_svc
+        .db()
+        .update_media_quality_profile(media_id, &profile, crate::services::downloads::now_ms())
+        .map_err(|e| JsonRpcError::business(format!("Error actualizando perfil: {e}")))?;
+
+    Ok(json!({
+        "ok": true,
+        "mediaId": media_id,
+        "qualityProfile": profile,
+    }))
+}

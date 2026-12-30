@@ -49,6 +49,12 @@ pub struct GrabDiagnostic {
     pub grabbed_quality: Option<String>,
     pub grabbed_language: Option<String>,
     pub grabbed_score: Option<i32>,
+    /// Número de candidatos válidos en Versión Original descartados únicamente por idioma español.
+    #[serde(default)]
+    pub vo_candidates_count: usize,
+    /// Indica si los metadatos y la antigüedad sugieren que el título nunca tuvo ni tendrá traducción al español.
+    #[serde(default)]
+    pub vo_likely_untranslated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -218,6 +224,8 @@ impl AutoGrabberState {
                     grabbed_quality: row.grabbed_quality,
                     grabbed_language: row.grabbed_language,
                     grabbed_score: row.grabbed_score,
+                    vo_candidates_count: 0,
+                    vo_likely_untranslated: false,
                 },
             );
         }

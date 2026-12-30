@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.6"
+version = "0.6.7"
 edition = "2021"
 license = "GPL-2.0-or-later"
 homepage = "https://videodrome.es/"
@@ -57,6 +57,7 @@ unicode-normalization = "0.1"
 igd-next = "0.18"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 flate2 = "1.0"
+quick-xml = "0.41"
 time = { version = "0.3", features = ["formatting", "local-offset"] }
 rust-embed = "8.5"
 mime_guess = "2.0"

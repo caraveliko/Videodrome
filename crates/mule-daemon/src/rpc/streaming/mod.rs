@@ -557,7 +557,18 @@ pub(crate) async fn handle_media_progress(
 
     let dl_svc = state.downloads.lock().await;
     match dl_svc.db().upsert_playback_state(&record) {
-        Ok(()) => Json(json!({ "ok": true, "completed": completed })).into_response(),
+        Ok(()) => {
+            drop(dl_svc);
+            crate::services::trakt::TraktService::spawn_scrobble_from_playback(
+                &state,
+                source_kind_key(kind),
+                clean_id,
+                pos,
+                if dur > 0.0 { Some(dur) } else { None },
+                completed,
+            );
+            Json(json!({ "ok": true, "completed": completed })).into_response()
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e.to_string() })),

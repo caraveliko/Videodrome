@@ -1059,6 +1059,7 @@ impl AutoGrabber {
                         show_diag.summary_message = msg;
 
                         grabbed_episodes.push(json!({
+                            "mediaId": item.id,
                             "series": item.title,
                             "season": ep.season_number,
                             "episode": ep.episode_number,
@@ -1067,6 +1068,7 @@ impl AutoGrabber {
                             "language": best.language,
                             "score": best.score,
                             "protocol": best.protocol,
+                            "indexerName": best.indexer_name,
                             "downloadId": dl_id_str
                         }));
                         continue;

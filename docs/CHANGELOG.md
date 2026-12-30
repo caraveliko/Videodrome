@@ -3,6 +3,23 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/), y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.6.7] - 2026-12-30
+
+- **Rediseño integral del Centro de Notificaciones (`mule-daemon`, `web`)**:
+  - Nuevo cajón lateral deslizable (*Drawer*) a la derecha con fondo difuminado, cierre con `Esc` y adaptación a ancho completo en móvil.
+  - Rejilla simétrica 3×2 de filtros (`Todas`, `No leídas`, `Descargas`, `Biblioteca`, `Red`, `Sistema`) con contadores de no leídas por categoría, agrupación por fecha (`Hoy`, `Ayer`, `Anteriores`), indicadores de severidad por color y opción unificada **«Avisos y sonido»**.
+  - Navegación contextual optimista al hacer clic (Filmoteca, Cola de descargas, Red P2P, Almacenamiento o Actualizaciones) con actualización quirúrgica del DOM sin reiniciar el scroll.
+  - Mensajes detallados en `MediaGrabbed` y `MediaReady` con título de película/episodio, calidad, idioma, indexador y metadatos `mediaId`/`downloadId`.
+- **Integración nativa con Trakt (`mule-core`, `mule-daemon`, `web`)**:
+  - Nuevo módulo `services::trakt` y manejadores RPC (`rpc/handlers/trakt.rs`) con autenticación OAuth/dispositivo, sincronización bidireccional de historial visto y lista de seguimiento (*watchlist*), persistencia en SQLite y controles en Ajustes y Filmoteca.
+- **Motor de subtítulos multi-proveedor y sincronización automática (`mule-daemon`, `web`)**:
+  - Reestructuración modular en `services::subtitles::{providers, archive, sync}` con búsqueda paralela multi-proveedor, descompresión segura de archivos y alineación automática de subtítulos (VAD sobre audio y pista embebida).
+- **Auto-Grabber, Puntuador y arranque HighID (`mule-daemon`)**:
+  - Mejoras de evaluación y respaldo en `auto_grabber` (`movies.rs`, `dispatch.rs`, `state.rs`) y `scorer`.
+  - Sincronización en `SwarmCoordinator::wait_for_initial_upnp` para esperar hasta 5 s al primer mapeo UPnP antes de enviar `OP_LOGINREQUEST`, evitando falsos LowID por condición de carrera al reiniciar.
+- **Instalador Windows, seguridad WebUI y marca (`packaging/windows`, `mule-daemon`, `web`)**:
+  - Renovación del instalador Inno Setup (`videodrome.iss`), semilla inicial (`installer_seed.rs`), correcciones de sanitización/XSS en la WebUI e integración de nuevos stickers de Max Renn.
+
 ## [0.6.6] - 2026-12-30
 
 - **Resolución automática de `ffmpeg` en Windows (`mule-daemon`, `web`, `scripts`, `.github/workflows`)**:
