@@ -195,14 +195,14 @@ pub(crate) fn are_paths_on_same_device(
     }
 }
 
-/// Instala `ffmpeg` automáticamente en Windows mediante `winget` o devuelve el comando
-/// recomendado para el gestor de paquetes en Linux/macOS.
+/// Instala `ffmpeg` automáticamente en Windows (vía `winget` o descarga directa de respaldo)
+/// o devuelve el comando recomendado para el gestor de paquetes en Linux/macOS.
 pub async fn handle_system_install_ffmpeg(
     _state: &AppState,
     _params: Option<Value>,
 ) -> Result<Value, JsonRpcError> {
     use crate::rpc::streaming::ffmpeg_locator::{
-        invalidate_ffmpeg_cache, recommended_ffmpeg_install_info, resolve_media_binary,
+        recommended_ffmpeg_install_info, resolve_media_binary,
     };
 
     if let Some(existing) = resolve_media_binary("ffmpeg").await {
@@ -215,32 +215,23 @@ pub async fn handle_system_install_ffmpeg(
 
     #[cfg(windows)]
     {
-        let status = tokio::process::Command::new("winget")
-            .args([
-                "install",
-                "-e",
-                "--id",
-                "Gyan.FFmpeg",
-                "--accept-source-agreements",
-                "--accept-package-agreements",
-            ])
-            .status()
-            .await
-            .map_err(|e| JsonRpcError::business(format!("No se pudo ejecutar winget: {e}")))?;
-
-        invalidate_ffmpeg_cache().await;
-        let path = resolve_media_binary("ffmpeg").await;
-        Ok(json!({
-            "ok": status.success() && path.is_some(),
-            "alreadyInstalled": false,
-            "path": path.map(|p| p.to_string_lossy().into_owned()),
-            "hint": recommended_ffmpeg_install_info(),
-        }))
+        match crate::rpc::streaming::ffmpeg_installer::install_ffmpeg_windows().await {
+            Ok(outcome) => Ok(json!({
+                "ok": true,
+                "alreadyInstalled": false,
+                "method": outcome.method,
+                "path": outcome.path.to_string_lossy(),
+                "hint": recommended_ffmpeg_install_info(),
+            })),
+            Err(err) => Err(JsonRpcError::business(format!(
+                "No se pudo instalar ffmpeg automáticamente: {err}"
+            ))),
+        }
     }
 
     #[cfg(not(windows))]
     {
-        invalidate_ffmpeg_cache().await;
+        crate::rpc::streaming::ffmpeg_locator::invalidate_ffmpeg_cache().await;
         Ok(json!({
             "ok": false,
             "manualRequired": true,

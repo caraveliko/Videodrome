@@ -299,6 +299,36 @@
         subtitle: s.state.subtitle,
       });
     });
+    s.getEl('pc-player-err-install-ffmpeg-btn')?.addEventListener('click', async () => {
+      const btn = s.getEl('pc-player-err-install-ffmpeg-btn');
+      if (!window.client?.call) return;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Instalando ffmpeg…';
+      }
+      try {
+        const res = await window.client.call('system.installFfmpeg', {});
+        if (res?.ok) {
+          if (s.state.info) s.state.info.ffmpegAvailable = true;
+          s.setState({ lastError: null });
+          window.showToast?.('✅ ffmpeg instalado correctamente');
+          e.retryPlayback(true);
+          return;
+        }
+        const cmd = res?.hint?.command || '';
+        if (cmd && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(cmd).catch(() => {});
+        }
+        window.showToast?.(cmd ? `📋 Ejecuta en tu terminal: ${cmd}` : 'Instala ffmpeg en el sistema para continuar');
+      } catch (err) {
+        window.showToast?.(`❌ Error instalando ffmpeg: ${err?.message || err}`);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Instalar ffmpeg y reintentar';
+        }
+      }
+    });
 
     s.getEl('pc-player-back10-btn')?.addEventListener('click', () => {
       e.seekToSeconds(e.getCurrentPlaybackTime() - SEEK_STEP_SECONDS);

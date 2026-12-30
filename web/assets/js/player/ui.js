@@ -285,6 +285,7 @@
     const titleEl = s?.getEl('pc-player-error-title');
     const descEl = s?.getEl('pc-player-error-desc');
     const transcodeBtn = s?.getEl('pc-player-err-transcode-btn');
+    const installFfmpegBtn = s?.getEl('pc-player-err-install-ffmpeg-btn');
     const ffmpegBtn = s?.getEl('pc-player-goto-ffmpeg-btn');
     if (!s || !box) return;
 
@@ -297,6 +298,11 @@
     if (titleEl) titleEl.textContent = err.title || 'Error de reproducción';
     if (descEl) descEl.textContent = err.desc || '';
     if (transcodeBtn) transcodeBtn.style.display = err.canForceTranscode ? 'inline-flex' : 'none';
+    if (installFfmpegBtn) {
+      installFfmpegBtn.style.display = err.needsFfmpeg ? 'inline-flex' : 'none';
+      installFfmpegBtn.disabled = false;
+      installFfmpegBtn.textContent = 'Instalar ffmpeg y reintentar';
+    }
     if (ffmpegBtn) ffmpegBtn.style.display = err.needsFfmpeg ? 'inline-flex' : 'none';
   }
 

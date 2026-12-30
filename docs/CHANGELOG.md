@@ -3,6 +3,14 @@
 Todos los cambios notables de este proyecto se documentan en este archivo.
 El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/), y este proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
+## [0.6.6] - 2026-12-30
+
+- **Resolución automática de `ffmpeg` en Windows (`mule-daemon`, `web`, `scripts`, `.github/workflows`)**:
+  - Ampliada la detección en `ffmpeg_locator.rs` para incluir el directorio gestionado (`tools\ffmpeg` o `%LOCALAPPDATA%\eMuleRust\tools\ffmpeg`), paquetes de WinGet (`Packages\*ffmpeg*`), Scoop, Chocolatey y lectura directa del `Path` en el registro de Windows (`HKCU`/`HKLM`) sin reiniciar el daemon.
+  - Nuevo instalador de respaldo en `ffmpeg_installer.rs` para `system.installFfmpeg`: intenta `winget` y, si no está disponible o falla, descarga automáticamente el paquete estático oficial GPL (`ffmpeg-release-essentials.zip`) y extrae `ffmpeg.exe` y `ffprobe.exe`.
+  - Nuevo parámetro `-BundleFfmpeg` en `scripts/build_windows_server.ps1` (activado en `.github/workflows/release.yml`) para empaquetar `ffmpeg.exe` y `ffprobe.exe` directamente en el paquete e instalador de Windows.
+  - Botón directo **«Instalar ffmpeg y reintentar»** (`#pc-player-err-install-ffmpeg-btn`) en el cuadro de error del reproductor WebUI.
+
 ## [0.6.5] - 2026-12-28
 
 - **Endurecimiento de seguridad del plano de control y permisos (`mule-daemon`, `web`, `scripts`)**:

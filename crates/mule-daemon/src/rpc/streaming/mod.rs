@@ -4,6 +4,7 @@
 //! Endpoints HTTP autenticados para reproducción local de vídeo, metadatos de pista,
 //! conversión de subtítulos a WebVTT, progreso persistente y respaldo al vuelo con `ffmpeg`.
 
+pub mod ffmpeg_installer;
 pub mod ffmpeg_locator;
 pub mod range;
 pub mod resolver;

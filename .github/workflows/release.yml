@@ -95,7 +95,7 @@ jobs:
       - name: Compilar paquete servidor estándar e instalador (release)
         shell: pwsh
         run: |
-          $buildArgs = @('-Installer')
+          $buildArgs = @('-Installer', '-BundleFfmpeg')
           if ($env:THUMB) {
             $buildArgs += @('-CertificateThumbprint', $env:THUMB)
           }

@@ -27,6 +27,7 @@ param(
     [string]$OutputDir = "",
     [switch]$Portable = $false,
     [switch]$Installer = $false,
+    [switch]$BundleFfmpeg = $false,
     [string]$InnoSetupCompiler = "",
     [string]$CertificateThumbprint = ""
 )
@@ -122,6 +123,41 @@ if ($Portable) {
     Write-Host " -> Modo portable activado (portable.flag)" -ForegroundColor Gray
 }
 
+if ($BundleFfmpeg) {
+    Write-Host " -> Empaquetando ffmpeg.exe y ffprobe.exe en tools\ffmpeg\..." -ForegroundColor Yellow
+    $FfmpegDestDir = Join-Path $DestPath "tools\ffmpeg"
+    New-Item -ItemType Directory -Path $FfmpegDestDir -Force | Out-Null
+
+    $FfmpegCacheDir = Join-Path $Root "target\ffmpeg-cache"
+    $CachedFfmpeg = Join-Path $FfmpegCacheDir "ffmpeg.exe"
+    $CachedFfprobe = Join-Path $FfmpegCacheDir "ffprobe.exe"
+
+    if (!(Test-Path $CachedFfmpeg) -or !(Test-Path $CachedFfprobe)) {
+        New-Item -ItemType Directory -Path $FfmpegCacheDir -Force | Out-Null
+        $FfmpegZip = Join-Path $FfmpegCacheDir "ffmpeg-release-essentials.zip"
+        $FfmpegExtract = Join-Path $FfmpegCacheDir "extracted"
+        $FfmpegUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+        Write-Host "    Descargando $FfmpegUrl..." -ForegroundColor Gray
+        Invoke-WebRequest -Uri $FfmpegUrl -OutFile $FfmpegZip -UseBasicParsing
+        if (Test-Path $FfmpegExtract) { Remove-Item -Path $FfmpegExtract -Recurse -Force }
+        Expand-Archive -LiteralPath $FfmpegZip -DestinationPath $FfmpegExtract -Force
+
+        $FoundFfmpeg = Get-ChildItem -Path $FfmpegExtract -Filter "ffmpeg.exe" -Recurse -File | Select-Object -First 1
+        $FoundFfprobe = Get-ChildItem -Path $FfmpegExtract -Filter "ffprobe.exe" -Recurse -File | Select-Object -First 1
+        if (!$FoundFfmpeg) { throw "No se encontró ffmpeg.exe en el paquete descargado." }
+
+        Copy-Item -Path $FoundFfmpeg.FullName -Destination $CachedFfmpeg -Force
+        if ($FoundFfprobe) { Copy-Item -Path $FoundFfprobe.FullName -Destination $CachedFfprobe -Force }
+        Remove-Item -Path $FfmpegExtract -Recurse -Force
+        Remove-Item -Path $FfmpegZip -Force -ErrorAction SilentlyContinue
+    }
+
+    Copy-Item -Path $CachedFfmpeg -Destination (Join-Path $FfmpegDestDir "ffmpeg.exe") -Force
+    if (Test-Path $CachedFfprobe) {
+        Copy-Item -Path $CachedFfprobe -Destination (Join-Path $FfmpegDestDir "ffprobe.exe") -Force
+    }
+}
+
 # 4. Crear lanzadores cómodos para Windows
 Write-Host "`n[3/5] Generando scripts de arranque..." -ForegroundColor Yellow
 
@@ -154,6 +190,8 @@ if ([string]::IsNullOrWhiteSpace($GitCommit) -or $GitCommit.Length -ne 40) {
 $ArtifactList = [System.Collections.Generic.List[object]]::new()
 $CoreFiles = @("mule-daemon.exe", "mule-cli.exe", "Iniciar Servidor.bat", "Detener Servidor.bat")
 if (Test-Path (Join-Path $DestPath "mule-assistant.exe")) { $CoreFiles += "mule-assistant.exe" }
+if (Test-Path (Join-Path $DestPath "tools\ffmpeg\ffmpeg.exe")) { $CoreFiles += "tools\ffmpeg\ffmpeg.exe" }
+if (Test-Path (Join-Path $DestPath "tools\ffmpeg\ffprobe.exe")) { $CoreFiles += "tools\ffmpeg\ffprobe.exe" }
 if ($Portable) { $CoreFiles += "portable.flag" }
 
 foreach ($rel in $CoreFiles) {
