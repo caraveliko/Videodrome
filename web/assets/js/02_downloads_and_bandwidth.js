@@ -1498,17 +1498,18 @@ function showSmartTooltip(targetEl, type) {
   let html = '';
 
   if (type === 'host') {
-    const hostName = document.getElementById('host-name-label')?.textContent || 'Servidor';
-    const hostAddr = document.getElementById('host-addr-label')?.textContent || location.hostname || '127.0.0.1';
-    const daemonVer = document.getElementById('statusbar-version-label')?.textContent || '—';
-    const osName = lastDiskSpaceInfo?.host?.os || 'linux';
-    const ramTotal = lastDiskSpaceInfo?.host?.memTotalBytes ? `${(lastDiskSpaceInfo.host.memTotalBytes / (1024 * 1024 * 1024)).toFixed(1)} GB RAM` : '--';
-    const primaryPath = lastDiskSpaceInfo?.incoming?.path || lastDiskSpaceInfo?.dataDir?.path || '-';
+    const hostName = escapeHtml(document.getElementById('host-name-label')?.textContent || 'Servidor');
+    const hostAddr = escapeHtml(document.getElementById('host-addr-label')?.textContent || location.hostname || '127.0.0.1');
+    const daemonVer = escapeHtml(document.getElementById('statusbar-version-label')?.textContent || '—');
+    const osName = escapeHtml(lastDiskSpaceInfo?.host?.os || 'linux');
+    const ramTotal = escapeHtml(lastDiskSpaceInfo?.host?.memTotalBytes ? `${(lastDiskSpaceInfo.host.memTotalBytes / (1024 * 1024 * 1024)).toFixed(1)} GB RAM` : '--');
+    const primaryPath = escapeHtml(lastDiskSpaceInfo?.incoming?.path || lastDiskSpaceInfo?.dataDir?.path || '-');
+    const portStr = escapeHtml(location.port || '4660');
     html = `
       <div class="stt-header" style="color: #10b981;">🖥️ Servidor Host (${hostName})</div>
       <div class="stt-desc">Demonio P2P y automatización multimedia Videodrome en ejecución.</div>
       <div class="stt-grid">
-        <span class="stt-lbl">Dirección:</span><span class="stt-val">${hostAddr}:${location.port || '4660'}</span>
+        <span class="stt-lbl">Dirección:</span><span class="stt-val">${hostAddr}:${portStr}</span>
         <span class="stt-lbl">Sistema / RAM:</span><span class="stt-val">${osName} · ${ramTotal}</span>
         <span class="stt-lbl">Descargas:</span><span class="stt-val">${primaryPath}</span>
         <span class="stt-lbl">Conexión:</span><span class="stt-val" style="color: #22c55e;">WebSocket RPC Activo</span>
@@ -1516,22 +1517,24 @@ function showSmartTooltip(targetEl, type) {
       </div>
     `;
   } else if (type === 'header-speed') {
+    const globalDown = escapeHtml(document.getElementById('global-down')?.textContent || '0.0 kB/s');
+    const globalUp = escapeHtml(document.getElementById('global-up')?.textContent || '0.0 kB/s');
     html = `
       <div class="stt-header" style="color: #38bdf8;">⚡ Telemetría Global de Red</div>
       <div class="stt-desc">Ancho de banda agregado en tiempo real entre todas las transferencias.</div>
       <div class="stt-grid">
-        <span class="stt-lbl">Tasa Bajada:</span><span class="stt-val" style="color: #38bdf8; font-weight:700;">${document.getElementById('global-down')?.textContent || '0.0 kB/s'}</span>
-        <span class="stt-lbl">Tasa Subida:</span><span class="stt-val" style="color: #34d399; font-weight:700;">${document.getElementById('global-up')?.textContent || '0.0 kB/s'}</span>
-        <span class="stt-lbl">Pico Bajada / Subida:</span><span class="stt-val">${formatSpeed(sessionPeakDown)} / ${formatSpeed(sessionPeakUp)}</span>
+        <span class="stt-lbl">Tasa Bajada:</span><span class="stt-val" style="color: #38bdf8; font-weight:700;">${globalDown}</span>
+        <span class="stt-lbl">Tasa Subida:</span><span class="stt-val" style="color: #34d399; font-weight:700;">${globalUp}</span>
+        <span class="stt-lbl">Pico Bajada / Subida:</span><span class="stt-val">${escapeHtml(formatSpeed(sessionPeakDown))} / ${escapeHtml(formatSpeed(sessionPeakUp))}</span>
         <span class="stt-lbl">Modo Tortuga:</span><span class="stt-val">${turtleModeActive ? 'Activado (500/100 kB/s)' : 'Desactivado (Sin límites)'}</span>
         <span class="stt-lbl">Monitor en vivo:</span><span class="stt-val" style="color: #38bdf8;">Haz clic para abrir gráfica detallada</span>
       </div>
     `;
   } else if (type === 'header-network') {
-    const ed2kName = document.getElementById('cs-name')?.textContent || 'Servidor eD2k';
-    const ed2kHigh = document.getElementById('cs-highid-badge')?.textContent || 'HighID';
-    const kadNodes = document.getElementById('kad-card-nodes')?.textContent || '40';
-    const natText = document.getElementById('nat-pill')?.textContent || 'Abierto (OK)';
+    const ed2kName = escapeHtml(document.getElementById('cs-name')?.textContent || 'Servidor eD2k');
+    const ed2kHigh = escapeHtml(document.getElementById('cs-highid-badge')?.textContent || 'HighID');
+    const kadNodes = escapeHtml(document.getElementById('kad-card-nodes')?.textContent || '40');
+    const natText = escapeHtml(document.getElementById('nat-pill')?.textContent || 'Abierto (OK)');
     html = `
       <div class="stt-header" style="color: #fbbf24;">🌐 Redes P2P y Enjambres Activos</div>
       <div class="stt-desc">Estado unificado de servidores eDonkey2000 y Kademlia DHT.</div>
@@ -1542,15 +1545,15 @@ function showSmartTooltip(targetEl, type) {
       </div>
     `;
   } else if (type === 'header-storage') {
-    const storageLabel = document.getElementById('sidebar-storage-label')?.textContent || 'Almacenamiento';
+    const storageLabel = escapeHtml(document.getElementById('sidebar-storage-label')?.textContent || 'Almacenamiento');
     const nasInfo = lastDiskSpaceInfo?.nas || {};
     const nfsInfo = nasInfo.nfs || {};
-    const freeStr = document.getElementById('sidebar-nas-free')?.textContent || '--';
-    const totalStr = document.getElementById('sidebar-nas-total')?.textContent || '';
-    const pctStr = document.getElementById('sidebar-nas-pct')?.textContent || '--%';
-    const fsKind = nfsInfo.fsKind ? nfsInfo.fsKind.toUpperCase() : 'LOCAL';
-    const remoteExport = nfsInfo.remoteExport || nasInfo.path || '-';
-    const primaryFree = document.getElementById('rpi-disk-val')?.textContent || '--';
+    const freeStr = escapeHtml(document.getElementById('sidebar-nas-free')?.textContent || '--');
+    const totalStr = escapeHtml(document.getElementById('sidebar-nas-total')?.textContent || '');
+    const pctStr = escapeHtml(document.getElementById('sidebar-nas-pct')?.textContent || '--%');
+    const fsKind = escapeHtml(nfsInfo.fsKind ? nfsInfo.fsKind.toUpperCase() : 'LOCAL');
+    const remoteExport = escapeHtml(nfsInfo.remoteExport || nasInfo.path || '-');
+    const primaryFree = escapeHtml(document.getElementById('rpi-disk-val')?.textContent || '--');
     html = `
       <div class="stt-header" style="color: #f59e0b;">🗄️ Volumen ${storageLabel} (${fsKind})</div>
       <div class="stt-desc">Almacenamiento secundario configurado para la biblioteca multimedia.</div>

@@ -970,13 +970,21 @@ function renderCardQualityLogo(item) {
       backStatusClass = '';
       cardStatusClass = ' media-card-on-air';
     } else if (isEffectivelyWanted) {
+      const spanishUnavailable = item.lastAutoGrabStatus === 'spanish_unavailable';
       const noSourcesFound = item.lastAutoGrabStatus === 'no_results' || item.lastAutoGrabStatus === 'rejected_all';
-      statusBadge = noSourcesFound
-        ? `<span class="badge badge-err media-exception-badge">🔴 Sin fuentes</span>`
-        : `<span class="badge badge-wait media-exception-badge">🟡 Buscada</span>`;
-      backStatusLabel = noSourcesFound ? '🔴 Sin fuentes' : '🟡 Buscada';
-      backStatusClass = noSourcesFound ? 'is-err' : 'is-wait';
-      cardStatusClass = noSourcesFound ? ' media-card-no-sources' : ' media-card-wanted';
+      if (spanishUnavailable) {
+        statusBadge = `<span class="badge badge-warn media-exception-badge" title="Sin versión en español; hay candidatos en Versión Original disponibles">🟠 Sin español (VO)</span>`;
+        backStatusLabel = '🟠 Sin español (VO)';
+        backStatusClass = 'is-warn';
+        cardStatusClass = ' media-card-wanted';
+      } else {
+        statusBadge = noSourcesFound
+          ? `<span class="badge badge-err media-exception-badge">🔴 Sin fuentes</span>`
+          : `<span class="badge badge-wait media-exception-badge">🟡 Buscada</span>`;
+        backStatusLabel = noSourcesFound ? '🔴 Sin fuentes' : '🟡 Buscada';
+        backStatusClass = noSourcesFound ? 'is-err' : 'is-wait';
+        cardStatusClass = noSourcesFound ? ' media-card-no-sources' : ' media-card-wanted';
+      }
     } else if (item.status === 'unreleased') {
       const effectiveDate = item.digitalReleaseDate || item.releaseDate;
       const countdown = effectiveDate ? formatReleaseCountdown(effectiveDate) : '';
@@ -1025,7 +1033,7 @@ function renderCardQualityLogo(item) {
          <div class="media-poster-fallback" style="display: none;">${typeIcon}<br><strong style="margin-top:8px;color:#f1f5f9;">${escapeHtml(item.title)}</strong><small style="color:var(--text-muted);margin-top:4px;">${yearStr}</small></div>`
       : `<div class="media-poster-fallback">${typeIcon}<br><strong style="margin-top:8px;color:#f1f5f9;">${escapeHtml(item.title)}</strong><small style="color:var(--text-muted);margin-top:4px;">${yearStr}</small></div>`;
 
-    const bgUrl = (item.backdropPath || item.posterPath || '').replace(/'/g, "\\'");
+    const bgUrl = String(item.backdropPath || item.posterPath || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const bgStyle = bgUrl ? `style="background-image: url('${escapeHtml(bgUrl)}');"` : '';
     const cachedMeta = mediaFlipDetailsCache.get(item.id);
     const cachedExtraHtml = (cachedMeta && typeof cachedMeta === 'object' && cachedMeta.extraHtml)

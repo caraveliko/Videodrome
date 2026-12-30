@@ -245,7 +245,7 @@
     }
     mediaBackdropTimer = setTimeout(() => {
       if (lastBackdropUrl !== url) {
-        const escaped = url.replace(/"/g, '\\"');
+        const escaped = String(url).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
         layer.style.backgroundImage = `url("${escaped}")`;
         lastBackdropUrl = url;
       }
