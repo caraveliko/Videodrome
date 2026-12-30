@@ -66,6 +66,11 @@ const SCORE_LANG_DUAL: i32 = 60;
 const SCORE_LANG_SECONDARY_VOSE: i32 = 30;
 /// Bonificación para Castellano cuando el perfil solicita explícitamente VOSE.
 const SCORE_LANG_VOSE_PROFILE_CASTELLANO: i32 = 40;
+/// Bonificación base para lanzamientos en Versión Original (`English`, `Foreign`, `Unknown`)
+/// cuando el perfil solicita explícitamente VO con subtítulos externos (`*-vo`).
+const SCORE_LANG_VO_FALLBACK: i32 = 25;
+/// Prefijo canónico de rechazo por idioma en `evaluate_release`.
+const LANGUAGE_REJECTION_PREFIX: &str = "Idioma '";
 /// Penalización en eD2K cuando solo se detecta 1 fuente (alto riesgo de par desconectado o LowID).
 const ED2K_SINGLE_SOURCE_PENALTY: i32 = 30;
 /// Bonificación en eD2K para lanzamientos con disponibilidad saludable (3 a 5 fuentes).
@@ -504,13 +509,31 @@ pub fn evaluate_release(
             "Unknown".to_string()
         };
 
-    let prefers_vose =
-        pref_lower.contains("vose") || preferred_language.to_lowercase().contains("vose");
-    let wants_spanish = preferred_language.to_lowercase().contains("es")
-        || preferred_language.to_lowercase().contains("spa")
-        || preferred_language.to_lowercase().contains("castellano");
+    let prefers_vo = is_vo_profile(&pref_lower) || is_vo_profile(preferred_language);
+    let prefers_vose = !prefers_vo
+        && (pref_lower.contains("vose") || preferred_language.to_lowercase().contains("vose"));
+    let wants_spanish = !prefers_vo
+        && (preferred_language.to_lowercase().contains("es")
+            || preferred_language.to_lowercase().contains("spa")
+            || preferred_language.to_lowercase().contains("castellano"));
 
-    if wants_spanish || prefers_vose {
+    if prefers_vo {
+        match language.as_str() {
+            "Castellano" => score += SCORE_LANG_PRIMARY,
+            "Dual" => score += SCORE_LANG_DUAL,
+            "VOSE" => score += SCORE_LANG_PRIMARY,
+            "English" | "Foreign" | "Unknown" => score += SCORE_LANG_VO_FALLBACK,
+            "Latino" => {
+                if !is_rejected {
+                    is_rejected = true;
+                    rejection_reason = Some(format!(
+                        "{LANGUAGE_REJECTION_PREFIX}{language}' descartado en perfil VO (se prioriza Versión Original)"
+                    ));
+                }
+            }
+            _ => score += SCORE_LANG_VO_FALLBACK,
+        }
+    } else if wants_spanish || prefers_vose {
         match language.as_str() {
             "Castellano" => {
                 score += if prefers_vose {
@@ -531,7 +554,7 @@ pub fn evaluate_release(
                 if !is_rejected {
                     is_rejected = true;
                     rejection_reason = Some(format!(
-                        "Idioma '{language}' descartado (se requiere Castellano, Dual o VOSE explícito)"
+                        "{LANGUAGE_REJECTION_PREFIX}{language}' descartado (se requiere Castellano, Dual o VOSE explícito)"
                     ));
                 }
             }
@@ -689,6 +712,34 @@ pub fn castilian_confidence_level(release: &ScoredRelease) -> &'static str {
 /// Indica si un lanzamiento supera el filtro estricto de Castellano de España.
 pub fn is_strict_castilian_release(release: &ScoredRelease) -> bool {
     !release.is_rejected && castilian_confidence_level(release) != "none"
+}
+
+/// Indica si un perfil de calidad solicita Versión Original (VO) con subtítulos externos,
+/// distinguiéndolo de `vose` (que exige subtítulos explícitos en el lanzamiento).
+pub fn is_vo_profile(profile: &str) -> bool {
+    let lower = profile.trim().to_ascii_lowercase();
+    lower == "vo" || lower.ends_with("-vo") || lower.contains("-vo-") || lower.starts_with("vo-")
+}
+
+/// Convierte un perfil de calidad (p. ej. `1080p-es` o `2160p-es`) a su equivalente
+/// en Versión Original (`1080p-vo` o `2160p-vo`) conservando la resolución objetivo.
+pub fn to_vo_profile(profile: &str) -> String {
+    let lower = profile.trim().to_ascii_lowercase();
+    if is_vo_profile(&lower) {
+        return lower;
+    }
+    if lower.contains("2160p") || lower.contains("4k") {
+        "2160p-vo".to_string()
+    } else if lower.contains("720p") {
+        "720p-vo".to_string()
+    } else {
+        "1080p-vo".to_string()
+    }
+}
+
+/// Indica si un motivo de rechazo procede exclusivamente de la ausencia de audio/subtítulos en español.
+pub fn is_language_only_rejection(reason: Option<&str>) -> bool {
+    reason.is_some_and(|r| r.starts_with(LANGUAGE_REJECTION_PREFIX))
 }
 
 /// Aplica el filtro estricto de Castellano de España sobre un lote de lanzamientos evaluados,

@@ -121,6 +121,7 @@ pub async fn handle_request(
             handle_media_replace_wrong_language(state, req.params).await
         }
         "media.setSeasonMonitored" => handle_media_set_season_monitored(state, req.params).await,
+        "media.setQualityProfile" => handle_media_set_quality_profile(state, req.params).await,
         "media.deleteSeason" => handle_media_delete_season(state, req.params).await,
         "media.organize" => handle_media_organize(state, req.params).await,
         "media.clean" => handle_media_clean(state, req.params).await,
@@ -133,6 +134,15 @@ pub async fn handle_request(
         "subtitles.blacklistAndRetry" => {
             handle_subtitles_blacklist_and_retry(state, req.params).await
         }
+        // Integración opcional con Trakt.tv
+        "trakt.status" => crate::rpc::handlers::trakt::handle_trakt_status(state).await,
+        "trakt.startAuth" => crate::rpc::handlers::trakt::handle_trakt_start_auth(state).await,
+        "trakt.pollAuth" => crate::rpc::handlers::trakt::handle_trakt_poll_auth(state).await,
+        "trakt.disconnect" => crate::rpc::handlers::trakt::handle_trakt_disconnect(state).await,
+        "trakt.syncWatchlist" => {
+            crate::rpc::handlers::trakt::handle_trakt_sync_watchlist(state).await
+        }
+        "trakt.watchedMap" => crate::rpc::handlers::trakt::handle_trakt_watched_map(state).await,
         "indexer.list" => handle_indexer_list(state).await,
         "indexer.add" => handle_indexer_add(state, req.params).await,
         "indexer.delete" => handle_indexer_delete(state, req.params).await,

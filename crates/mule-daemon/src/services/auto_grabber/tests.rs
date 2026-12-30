@@ -403,3 +403,73 @@ fn test_undated_episode_eligibility_skips_ongoing_or_future_seasons() {
         false,
     ));
 }
+
+#[test]
+fn vo_fallback_distinguishes_pending_spanish_from_untranslated_release() {
+    let today = time::OffsetDateTime::now_utc().date();
+    let recent_date = (today - time::Duration::days(35)).to_string();
+    let old_date = (today - time::Duration::days(120)).to_string();
+
+    // 1. Estreno reciente con título traducido al español (p. ej. El criadero / Breeder, 35 días):
+    //    NO debe clasificarse como "nunca traducida" ni activar respaldo automático VO.
+    let (likely_recent, _) = AutoGrabber::classify_untranslated_status(
+        "El criadero",
+        Some("Breeder"),
+        Some(2026),
+        None,
+        Some(&recent_date),
+        5,
+        90,
+    );
+    assert!(!likely_recent);
+    assert!(!AutoGrabber::should_trigger_vo_fallback(
+        true,
+        90,
+        5,
+        3,
+        "El criadero",
+        Some("Breeder"),
+        Some(2026),
+        None,
+        Some(&recent_date),
+        "1080p-es",
+    ));
+
+    // 2. Título sin traducción española tras 120 días y >= 3 rondas:
+    //    SÍ se clasifica como probable Solo VO y dispara respaldo si vo_enabled=true.
+    let (likely_old, _) = AutoGrabber::classify_untranslated_status(
+        "Indie Horror Film",
+        Some("Indie Horror Film"),
+        Some(2024),
+        None,
+        Some(&old_date),
+        3,
+        90,
+    );
+    assert!(likely_old);
+    assert!(AutoGrabber::should_trigger_vo_fallback(
+        true,
+        90,
+        3,
+        2,
+        "Indie Horror Film",
+        Some("Indie Horror Film"),
+        Some(2024),
+        None,
+        Some(&old_date),
+        "1080p-es",
+    ));
+    // Con vo_enabled=false nunca dispara automáticamente.
+    assert!(!AutoGrabber::should_trigger_vo_fallback(
+        false,
+        90,
+        3,
+        2,
+        "Indie Horror Film",
+        Some("Indie Horror Film"),
+        Some(2024),
+        None,
+        Some(&old_date),
+        "1080p-es",
+    ));
+}

@@ -1443,6 +1443,19 @@ async function loadPreferences() {
     setChk('pref-cleaner-enabled', s.cleanerEnabled !== false);
     setChk('pref-subtitles-auto', s.subtitlesAutoDownload !== false);
     if (s.subtitlesLanguage) setVal('pref-subtitles-language', s.subtitlesLanguage);
+    if (Array.isArray(s.subtitlesProviders)) {
+      setVal('pref-subtitles-providers', s.subtitlesProviders.join(','));
+    }
+    setVal('pref-subdl-api-key', s.subdlApiKey || '');
+    setChk('pref-vo-fallback-enabled', s.voFallbackEnabled === true);
+    setVal('pref-vo-fallback-days', s.voFallbackAfterDays ?? 90);
+    setVal('pref-trakt-client-id', s.traktClientId || '');
+    setVal('pref-trakt-client-secret', s.traktClientSecret || '');
+    setChk('pref-trakt-scrobble', s.traktScrobbleEnabled !== false);
+    setChk('pref-trakt-sync-watchlist', s.traktSyncWatchlist === true);
+    if (typeof updateTraktStatusUi === 'function') {
+      updateTraktStatusUi(s);
+    }
     if (s.playerAccelMode) setVal('pref-player-accel-mode', s.playerAccelMode);
     setVal('pref-external-player-mode', s.externalPlayerMode || 'm3u');
     if (s.playerMaxQuality) setVal('pref-player-max-quality', s.playerMaxQuality);
@@ -1956,6 +1969,27 @@ async function savePreferences() {
     if (subAuto !== null) payload.subtitlesAutoDownload = subAuto;
     const subLang = getStr('pref-subtitles-language');
     if (subLang) payload.subtitlesLanguage = subLang;
+    const subProvidersRaw = getStr('pref-subtitles-providers');
+    if (subProvidersRaw !== null && subProvidersRaw.trim() !== '') {
+      payload.subtitlesProviders = subProvidersRaw
+        .split(',')
+        .map(p => p.trim().toLowerCase())
+        .filter(Boolean);
+    }
+    const subdlKey = getStr('pref-subdl-api-key');
+    if (subdlKey !== null) payload.subdlApiKey = subdlKey;
+    const voFallback = getBool('pref-vo-fallback-enabled');
+    if (voFallback !== null) payload.voFallbackEnabled = voFallback;
+    const voDays = getInt('pref-vo-fallback-days');
+    if (voDays !== null && voDays >= 0) payload.voFallbackAfterDays = voDays;
+    const traktCid = getStr('pref-trakt-client-id');
+    if (traktCid !== null) payload.traktClientId = traktCid;
+    const traktSec = getStr('pref-trakt-client-secret');
+    if (traktSec !== null && traktSec !== '') payload.traktClientSecret = traktSec;
+    const traktScrobble = getBool('pref-trakt-scrobble');
+    if (traktScrobble !== null) payload.traktScrobbleEnabled = traktScrobble;
+    const traktWl = getBool('pref-trakt-sync-watchlist');
+    if (traktWl !== null) payload.traktSyncWatchlist = traktWl;
     const playerAccel = getStr('pref-player-accel-mode');
     if (playerAccel) payload.playerAccelMode = playerAccel;
     const extPlayer = getStr('pref-external-player-mode');
@@ -2373,4 +2407,110 @@ async function applySmartSpeedProfile(profileId) {
 window.runSmartBandwidthScanner = runSmartBandwidthScanner;
 window.applySmartSpeedProfile = applySmartSpeedProfile;
 renderSmartSpeedProfiles();
+
+let _traktPollTimer = null;
+
+function updateTraktStatusUi(s) {
+  const badge = document.getElementById('trakt-status-badge');
+  const btnConn = document.getElementById('btn-trakt-connect');
+  const btnDisc = document.getElementById('btn-trakt-disconnect');
+  const btnSync = document.getElementById('btn-trakt-sync-watchlist');
+  const connected = Boolean(s && (s.traktConnected || s.connected));
+  const username = (s && (s.traktUsername || s.username)) || '';
+
+  if (badge) {
+    badge.textContent = connected
+      ? `✅ Conectado${username ? ' (@' + username + ')' : ''}`
+      : 'Desconectado';
+    badge.className = connected ? 'badge badge-ok' : 'badge';
+  }
+  if (btnConn) btnConn.style.display = connected ? 'none' : 'inline-flex';
+  if (btnDisc) btnDisc.style.display = connected ? 'inline-flex' : 'none';
+  if (btnSync) btnSync.style.display = connected ? 'inline-flex' : 'none';
+}
+
+async function startTraktDeviceAuth() {
+  if (_traktPollTimer) {
+    clearInterval(_traktPollTimer);
+    _traktPollTimer = null;
+  }
+  try {
+    const cidEl = document.getElementById('pref-trakt-client-id');
+    const secEl = document.getElementById('pref-trakt-client-secret');
+    const cid = cidEl ? cidEl.value.trim() : '';
+    const sec = secEl ? secEl.value.trim() : '';
+    if (cid || sec) {
+      const payload = {};
+      if (cid) payload.traktClientId = cid;
+      if (sec) payload.traktClientSecret = sec;
+      await client.call('settings.set', payload);
+    }
+
+    const res = await client.call('trakt.startAuth', {});
+    const box = document.getElementById('trakt-device-auth-box');
+    const codeEl = document.getElementById('trakt-user-code');
+    const linkEl = document.getElementById('trakt-verify-link');
+    const pollEl = document.getElementById('trakt-poll-status');
+    if (box) box.style.display = 'block';
+    if (codeEl) codeEl.textContent = res.userCode || '';
+    if (linkEl && res.verificationUrl) linkEl.href = res.verificationUrl;
+    if (pollEl) pollEl.textContent = 'Esperando confirmación en Trakt.tv...';
+
+    const intervalMs = Math.max(5000, Number(res.interval || 5) * 1000);
+    _traktPollTimer = setInterval(async () => {
+      try {
+        const poll = await client.call('trakt.pollAuth', {});
+        if (poll.status === 'authorized') {
+          clearInterval(_traktPollTimer);
+          _traktPollTimer = null;
+          if (box) box.style.display = 'none';
+          updateTraktStatusUi({ traktConnected: true, traktUsername: poll.username || '' });
+          showToast(`Trakt.tv conectado (@${poll.username || 'usuario'})`, 'success', '✅');
+        } else if (poll.status === 'expired') {
+          clearInterval(_traktPollTimer);
+          _traktPollTimer = null;
+          if (pollEl) pollEl.textContent = poll.error || 'Código caducado.';
+        }
+      } catch (e) {
+        if (pollEl) pollEl.textContent = 'Error comprobando autorización: ' + (e.message || e);
+      }
+    }, intervalMs);
+  } catch (e) {
+    showToast('Error iniciando Trakt: ' + (e.message || e), 'error', '❌');
+  }
+}
+
+async function disconnectTraktAccount() {
+  try {
+    await client.call('trakt.disconnect', {});
+    updateTraktStatusUi({ traktConnected: false, traktUsername: '' });
+    showToast('Cuenta de Trakt.tv desvinculada', 'info', 'ℹ️');
+  } catch (e) {
+    showToast('Error desvinculando Trakt: ' + (e.message || e), 'error', '❌');
+  }
+}
+
+async function syncTraktWatchlistNow() {
+  try {
+    showToast('Sincronizando Watchlist de Trakt.tv...', 'info', '📥');
+    const res = await client.call('trakt.syncWatchlist', {});
+    const total = (res.addedMovies || 0) + (res.addedShows || 0);
+    showToast(
+      `Watchlist sincronizada: ${res.addedMovies || 0} película(s) y ${res.addedShows || 0} serie(s) añadidas`,
+      total > 0 ? 'success' : 'info',
+      '✅'
+    );
+    if (total > 0 && typeof loadMediaLibrary === 'function') {
+      await loadMediaLibrary();
+    }
+  } catch (e) {
+    showToast('Error sincronizando Watchlist: ' + (e.message || e), 'error', '❌');
+  }
+}
+
+window.updateTraktStatusUi = updateTraktStatusUi;
+window.startTraktDeviceAuth = startTraktDeviceAuth;
+window.disconnectTraktAccount = disconnectTraktAccount;
+window.syncTraktWatchlistNow = syncTraktWatchlistNow;
+
 

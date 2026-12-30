@@ -298,7 +298,7 @@
       } else {
         const hasOpenMenu = Boolean(
           document.querySelector('#topbar-add-split.open') ||
-          document.querySelector('#notif-popover.visible')
+          document.querySelector('#notifications-popover.open')
         );
         const delta = top - lastScrollTop;
         const isHidden = topbarEl.classList.contains('topbar-hidden');

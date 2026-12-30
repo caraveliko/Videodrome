@@ -620,7 +620,9 @@ impl AutoGrabber {
         let mut releases = aggregator
             .search_all(state, &query, !is_episode, &item.quality_profile)
             .await;
-        crate::services::scorer::apply_strict_castilian_filter(&mut releases);
+        if !is_vo_profile(&item.quality_profile) {
+            crate::services::scorer::apply_strict_castilian_filter(&mut releases);
+        }
 
         releases.into_iter().any(|r| {
             !r.is_rejected
@@ -715,7 +717,9 @@ impl AutoGrabber {
         let quality_below_cutoff = current_quality == "SD"
             || current_quality == "720p"
             || (wants_4k && current_quality != "2160p");
-        let language_below_cutoff = current_language != "Castellano" && current_language != "Dual";
+        let language_below_cutoff = !is_vo_profile(&item.quality_profile)
+            && current_language != "Castellano"
+            && current_language != "Dual";
 
         if quality_below_cutoff || language_below_cutoff {
             Some((current_quality, current_language, current_score))

@@ -1310,6 +1310,16 @@ impl Database {
         )
     }
 
+    /// Actualiza el perfil de calidad objetivo de un elemento multimedia en biblioteca.
+    pub fn update_media_quality_profile(
+        &self,
+        id: &str,
+        quality_profile: &str,
+        now_ms: i64,
+    ) -> Result<(), CoreError> {
+        media::update_media_quality_profile(&self.conn, id, quality_profile, now_ms)
+    }
+
     pub fn set_episode_original_release_name(
         &self,
         id: &str,

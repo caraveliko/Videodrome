@@ -1260,3 +1260,67 @@ fn test_anime_apothecary_diaries_scoring_and_matching() {
     assert!(vose_pref.score > cast_only.score);
     assert!(unk_vose_prof.is_rejected);
 }
+
+#[test]
+fn test_vo_profile_accepts_original_version_and_distinguishes_vose() {
+    assert!(is_vo_profile("1080p-vo"));
+    assert!(is_vo_profile("2160p-vo"));
+    assert!(is_vo_profile("vo"));
+    assert!(!is_vo_profile("1080p-vose"));
+    assert!(!is_vo_profile("1080p-es"));
+    assert_eq!(to_vo_profile("1080p-es"), "1080p-vo");
+    assert_eq!(to_vo_profile("2160p-es"), "2160p-vo");
+    assert_eq!(to_vo_profile("4k-es"), "2160p-vo");
+    assert_eq!(to_vo_profile("720p-es"), "720p-vo");
+
+    let vo_english = evaluate_release(
+        "Breeder.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264-KyoGo.mkv",
+        "ed2k",
+        "ed2k://|file|Breeder.2026.1080p.mkv|2000000000|11111111111111111111111111111111|/",
+        "11111111111111111111111111111111",
+        2_000_000_000,
+        5,
+        "eD2k/Kad",
+        true,
+        "1080p-vo",
+        "es",
+    );
+    assert!(
+        !vo_english.is_rejected,
+        "1080p-vo debe aceptar Versión Original sin etiqueta de idioma"
+    );
+
+    let es_rejected = evaluate_release(
+        "Breeder.2026.1080p.AMZN.WEB-DL.DDP5.1.H.264-KyoGo.mkv",
+        "ed2k",
+        "ed2k://|file|Breeder.2026.1080p.mkv|2000000000|11111111111111111111111111111111|/",
+        "11111111111111111111111111111111",
+        2_000_000_000,
+        5,
+        "eD2k/Kad",
+        true,
+        "1080p-es",
+        "es",
+    );
+    assert!(es_rejected.is_rejected);
+    assert!(is_language_only_rejection(
+        es_rejected.rejection_reason.as_deref()
+    ));
+
+    let latino_in_vo = evaluate_release(
+        "El.Criadero.2026.1080p.Latino.WEB-DL.mkv",
+        "ed2k",
+        "ed2k://|file|Criadero.2026.1080p.mkv|2000000000|22222222222222222222222222222222|/",
+        "22222222222222222222222222222222",
+        2_000_000_000,
+        5,
+        "eD2k/Kad",
+        true,
+        "1080p-vo",
+        "es",
+    );
+    assert!(
+        latino_in_vo.is_rejected,
+        "1080p-vo debe rechazar Latino cuando se prioriza Versión Original"
+    );
+}

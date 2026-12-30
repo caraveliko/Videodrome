@@ -3,12 +3,12 @@
 
 //! Fachada del servicio de subtítulos: búsqueda puntuada, validación SRT, lista negra y sincronización.
 
-pub mod opensubtitles;
+pub mod archive;
+pub mod providers;
 pub mod scorer;
 pub mod srt;
 pub mod sync;
 
-use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -21,13 +21,18 @@ use crate::services::downloads::types::now_ms;
 use crate::services::media_probe::{probe_video_file, MediaProbeInfo};
 use crate::state::AppState;
 
-use self::opensubtitles::{search_opensubtitles_combined, subtitle_http_client, RawSubtitleItem};
+use self::archive::extract_subtitle_text;
+use self::providers::{
+    build_enabled_providers, search_providers_parallel, subtitle_http_client, RawSubtitleItem,
+    SubtitleProvider, DEFAULT_SUBTITLE_PROVIDERS,
+};
 use self::scorer::{
     score_candidate, ScorableCandidate, SubtitlePreferences, SubtitleTargetContext,
 };
 use self::srt::{format_srt, parse_srt, sanitize_cues, validate_srt_cues};
 use self::sync::{
-    align_cues_to_reference, extract_embedded_srt_via_ffmpeg, rescale_cues_fps, shift_cues_ms,
+    align_cues_to_audio_vad, align_cues_to_reference, extract_audio_vad_frames_via_ffmpeg,
+    extract_embedded_srt_via_ffmpeg, rescale_cues_fps, shift_cues_ms,
 };
 
 pub use self::srt::decode_subtitle_bytes;
@@ -70,6 +75,7 @@ pub enum AutoSyncMode {
     Off,
     FpsOnly,
     EmbeddedSub,
+    AudioVad,
 }
 
 impl AutoSyncMode {
@@ -77,6 +83,7 @@ impl AutoSyncMode {
         match raw.trim().to_lowercase().as_str() {
             "off" | "disabled" | "none" => Self::Off,
             "fps_only" | "fps" => Self::FpsOnly,
+            "audio_vad" | "audio" | "vad" => Self::AudioVad,
             _ => Self::EmbeddedSub,
         }
     }
@@ -89,6 +96,8 @@ pub struct SubtitleRuntimeConfig {
     pub language: String,
     pub prefs: SubtitlePreferences,
     pub auto_sync: AutoSyncMode,
+    pub providers: Vec<String>,
+    pub subdl_api_key: Option<String>,
 }
 
 impl Default for SubtitleRuntimeConfig {
@@ -98,7 +107,46 @@ impl Default for SubtitleRuntimeConfig {
             language: "spa".to_string(),
             prefs: SubtitlePreferences::default(),
             auto_sync: AutoSyncMode::EmbeddedSub,
+            providers: DEFAULT_SUBTITLE_PROVIDERS
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            subdl_api_key: None,
         }
+    }
+}
+
+/// Analiza la lista de proveedores guardada en SQLite (JSON array o CSV).
+pub fn parse_subtitles_providers_setting(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return DEFAULT_SUBTITLE_PROVIDERS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+    }
+    if let Ok(arr) = serde_json::from_str::<Vec<String>>(trimmed) {
+        let cleaned: Vec<String> = arr
+            .into_iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !cleaned.is_empty() {
+            return cleaned;
+        }
+    }
+    let csv: Vec<String> = trimmed
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if csv.is_empty() {
+        DEFAULT_SUBTITLE_PROVIDERS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    } else {
+        csv
     }
 }
 
@@ -209,6 +257,23 @@ impl SubtitleService {
             .ok()
             .flatten()
             .unwrap_or_else(|| "embedded_sub".to_string());
+        let providers = dl_svc
+            .get_setting("subtitles_providers")
+            .ok()
+            .flatten()
+            .map(|raw| parse_subtitles_providers_setting(&raw))
+            .unwrap_or_else(|| {
+                DEFAULT_SUBTITLE_PROVIDERS
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .collect()
+            });
+        let subdl_api_key = dl_svc
+            .get_setting("subdl_api_key")
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
         SubtitleRuntimeConfig {
             enabled,
@@ -219,6 +284,8 @@ impl SubtitleService {
                 min_score,
             },
             auto_sync: AutoSyncMode::from_setting(&auto_sync_raw),
+            providers,
+            subdl_api_key,
         }
     }
 
@@ -272,7 +339,7 @@ impl SubtitleService {
             .unwrap_or_default()
     }
 
-    /// Busca y puntúa candidatos de subtítulos en OpenSubtitles, filtrando descartes y lista negra.
+    /// Busca y puntúa candidatos de subtítulos usando los proveedores por defecto.
     #[allow(clippy::too_many_arguments)]
     pub async fn search_subtitles_scored(
         video_path: Option<&Path>,
@@ -287,8 +354,46 @@ impl SubtitleService {
         blacklisted: &HashSet<(String, String)>,
         probe_opt: Option<&MediaProbeInfo>,
     ) -> Result<Vec<SubtitleCandidate>, String> {
-        let raw_items = search_opensubtitles_combined(
-            video_path, title, year, imdb_id, is_movie, season_ep, lang,
+        let default_names: Vec<String> = DEFAULT_SUBTITLE_PROVIDERS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let providers = build_enabled_providers(&default_names, None);
+        Self::search_subtitles_scored_with_providers(
+            &providers,
+            video_path,
+            release_name,
+            title,
+            year,
+            imdb_id,
+            is_movie,
+            season_ep,
+            lang,
+            prefs,
+            blacklisted,
+            probe_opt,
+        )
+        .await
+    }
+
+    /// Busca y puntúa candidatos de subtítulos en la lista explícita de proveedores habilitados.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn search_subtitles_scored_with_providers(
+        providers: &[Box<dyn SubtitleProvider>],
+        video_path: Option<&Path>,
+        release_name: Option<&str>,
+        title: &str,
+        year: Option<u32>,
+        imdb_id: Option<&str>,
+        is_movie: bool,
+        season_ep: Option<(u32, u32)>,
+        lang: &str,
+        prefs: &SubtitlePreferences,
+        blacklisted: &HashSet<(String, String)>,
+        probe_opt: Option<&MediaProbeInfo>,
+    ) -> Result<Vec<SubtitleCandidate>, String> {
+        let raw_items = search_providers_parallel(
+            providers, video_path, title, year, imdb_id, is_movie, season_ep, lang,
         )
         .await;
 
@@ -399,7 +504,7 @@ impl SubtitleService {
         .await
     }
 
-    /// Descarga los bytes de un subtítulo, descomprime gzip si es necesario y decodifica a UTF-8.
+    /// Descarga los bytes de un subtítulo, descomprime `.gz`/`.zip` si es necesario y decodifica a UTF-8.
     async fn fetch_and_decode_subtitle(download_url: &str) -> Result<String, String> {
         let client = subtitle_http_client();
         let resp = client
@@ -412,28 +517,9 @@ impl SubtitleService {
         }
         let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
 
-        tokio::task::spawn_blocking(move || -> Result<String, String> {
-            const MAX_SUBTITLE_DECOMPRESSED_BYTES: u64 = 4 * 1024 * 1024;
-            let raw_data = if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
-                let gz = GzDecoder::new(&bytes[..]);
-                let mut out = Vec::new();
-                gz.take(MAX_SUBTITLE_DECOMPRESSED_BYTES + 1)
-                    .read_to_end(&mut out)
-                    .map_err(|e| format!("Fallo descomprimiendo gzip: {e}"))?;
-                if out.len() as u64 > MAX_SUBTITLE_DECOMPRESSED_BYTES {
-                    return Err("Subtítulo gzip supera el límite de 4 MiB".to_string());
-                }
-                out
-            } else {
-                if bytes.len() as u64 > MAX_SUBTITLE_DECOMPRESSED_BYTES {
-                    return Err("Subtítulo supera el límite de 4 MiB".to_string());
-                }
-                bytes.to_vec()
-            };
-            Ok(decode_subtitle_bytes(&raw_data))
-        })
-        .await
-        .map_err(|e| format!("Error en tarea de decodificación: {e}"))?
+        tokio::task::spawn_blocking(move || extract_subtitle_text(&bytes))
+            .await
+            .map_err(|e| format!("Error en tarea de decodificación: {e}"))?
     }
 
     /// Descarga, valida, sanea, sincroniza opcionalmente y guarda un subtítulo SRT.
@@ -466,6 +552,8 @@ impl SubtitleService {
 
         let mut fps_rescaled = false;
         let mut aligned_offset_ms: i64 = 0;
+        let mut sync_method = "none";
+        let mut drift_applied = false;
 
         if !is_exact_hash && auto_sync != AutoSyncMode::Off {
             if let (Some(sub_fps), Some(vid_fps)) = (
@@ -493,11 +581,35 @@ impl SubtitleService {
                         let align_res = align_cues_to_reference(&mut cues, &ref_cues);
                         if align_res.applied {
                             aligned_offset_ms = align_res.offset_ms;
+                            sync_method = "embedded_sub";
                             info!(
                                 "[SUBTITLES] Alineación sub-a-sub aplicada ({} ms, coincidencias {} -> {}) en '{}'",
                                 align_res.offset_ms,
                                 align_res.matched_before,
                                 align_res.matched_after,
+                                target_srt_path.display()
+                            );
+                        }
+                    }
+                }
+            }
+
+            if sync_method == "none"
+                && matches!(auto_sync, AutoSyncMode::EmbeddedSub | AutoSyncMode::AudioVad)
+            {
+                if let Some(vp) = video_path {
+                    if let Some(vad_frames) = extract_audio_vad_frames_via_ffmpeg(vp).await {
+                        let vad_res = align_cues_to_audio_vad(&mut cues, &vad_frames);
+                        if vad_res.applied {
+                            aligned_offset_ms = vad_res.offset_ms;
+                            sync_method = "audio_vad";
+                            drift_applied = vad_res.drift_applied;
+                            info!(
+                                "[SUBTITLES] Alineación VAD contra audio aplicada ({} ms, deriva={}, confianza {:.2} -> {:.2}) en '{}'",
+                                vad_res.offset_ms,
+                                vad_res.drift_applied,
+                                vad_res.confidence_before,
+                                vad_res.confidence_after,
                                 target_srt_path.display()
                             );
                         }
@@ -531,7 +643,9 @@ impl SubtitleService {
             "cueCount": report.cue_count,
             "detectedLang": report.detected_lang,
             "fpsRescaled": fps_rescaled,
-            "alignedOffsetMs": aligned_offset_ms
+            "alignedOffsetMs": aligned_offset_ms,
+            "syncMethod": sync_method,
+            "driftApplied": drift_applied
         }))
     }
 
@@ -574,8 +688,12 @@ impl SubtitleService {
         let mut cues = parse_srt(&decoded).map_err(|e| e.to_string())?;
         let mut applied_offset_ms: i64 = 0;
         let mut fps_rescaled = false;
+        let mut sync_method = "none";
+        let mut drift_applied = false;
+        let mut sync_confidence = 0.0f64;
 
         if mode == "manual" {
+            sync_method = "manual";
             if let (Some(from_f), Some(to_f)) = (from_fps_milli, to_fps_milli) {
                 rescale_cues_fps(&mut cues, from_f, to_f);
                 fps_rescaled = true;
@@ -585,12 +703,27 @@ impl SubtitleService {
                 applied_offset_ms = off;
             }
         } else if let Some(vp) = video_path {
-            let probe = probe_video_file(vp).await;
-            if let Some(sub_idx) = probe.embedded_text_sub_stream {
-                if let Some(ref_cues) = extract_embedded_srt_via_ffmpeg(vp, sub_idx).await {
-                    let res = align_cues_to_reference(&mut cues, &ref_cues);
-                    if res.applied {
-                        applied_offset_ms = res.offset_ms;
+            if mode != "audio_vad" {
+                let probe = probe_video_file(vp).await;
+                if let Some(sub_idx) = probe.embedded_text_sub_stream {
+                    if let Some(ref_cues) = extract_embedded_srt_via_ffmpeg(vp, sub_idx).await {
+                        let res = align_cues_to_reference(&mut cues, &ref_cues);
+                        if res.applied {
+                            applied_offset_ms = res.offset_ms;
+                            sync_method = "embedded_sub";
+                        }
+                    }
+                }
+            }
+
+            if sync_method == "none" {
+                if let Some(vad_frames) = extract_audio_vad_frames_via_ffmpeg(vp).await {
+                    let vad_res = align_cues_to_audio_vad(&mut cues, &vad_frames);
+                    if vad_res.applied {
+                        applied_offset_ms = vad_res.offset_ms;
+                        sync_method = "audio_vad";
+                        drift_applied = vad_res.drift_applied;
+                        sync_confidence = vad_res.confidence_after;
                     }
                 }
             }
@@ -608,6 +741,9 @@ impl SubtitleService {
             "path": srt_path.to_string_lossy(),
             "appliedOffsetMs": applied_offset_ms,
             "fpsRescaled": fps_rescaled,
+            "syncMethod": sync_method,
+            "driftApplied": drift_applied,
+            "syncConfidence": sync_confidence,
             "cueCount": cues.len()
         }))
     }
@@ -644,7 +780,9 @@ impl SubtitleService {
             return Ok(None);
         }
 
-        let candidates = Self::search_subtitles_scored(
+        let providers = build_enabled_providers(&cfg.providers, cfg.subdl_api_key.as_deref());
+        let candidates = Self::search_subtitles_scored_with_providers(
+            &providers,
             Some(video_path),
             release_name,
             title,

@@ -462,6 +462,12 @@ impl AutoGrabber {
         let sources_summary = super::summarize_release_sources(&all_releases);
         let mut rejection_counts: HashMap<String, usize> = HashMap::new();
         let mut valid_releases = Vec::new();
+        let mut vo_only_rejected: Vec<ScoredRelease> = Vec::new();
+        let alt_refs: Vec<&str> = ext_details
+            .alternative_titles
+            .iter()
+            .map(|s| s.as_str())
+            .collect();
 
         for r in all_releases {
             if ag_state.is_release_blacklisted(&item.id, &r.hash, &r.title) {
@@ -471,6 +477,22 @@ impl AutoGrabber {
                 continue;
             }
             if r.is_rejected {
+                let is_lang_only = is_language_only_rejection(r.rejection_reason.as_deref());
+                if is_lang_only
+                    && !is_vo_profile(&effective_profile)
+                    && r.sources > 0
+                    && matches_release_with_alts(
+                        &r.title,
+                        &item.title,
+                        item.original_title.as_deref(),
+                        &alt_refs,
+                        item.year,
+                        true,
+                        None,
+                    )
+                {
+                    vo_only_rejected.push(r.clone());
+                }
                 let reason = r
                     .rejection_reason
                     .clone()
@@ -478,11 +500,6 @@ impl AutoGrabber {
                 *rejection_counts.entry(reason).or_insert(0) += 1;
                 continue;
             }
-            let alt_refs: Vec<&str> = ext_details
-                .alternative_titles
-                .iter()
-                .map(|s| s.as_str())
-                .collect();
             if !matches_release_with_alts(
                 &r.title,
                 &item.title,
@@ -594,15 +611,133 @@ impl AutoGrabber {
                     })),
                 );
                 return Some(json!({
+                    "mediaId": item.id,
                     "title": item.title,
                     "release": best.title,
                     "protocol": best.protocol,
                     "quality": best.quality,
                     "language": best.language,
                     "score": best.score,
+                    "indexerName": best.indexer_name,
                     "isUpgrade": is_upgrade,
                     "downloadId": dl_id
                 }));
+            }
+        }
+
+        let vo_profile = to_vo_profile(&effective_profile);
+        let mut vo_valid_releases: Vec<ScoredRelease> = if valid_count == 0 && !is_upgrade {
+            vo_only_rejected
+                .into_iter()
+                .map(|r| {
+                    evaluate_release(
+                        &r.title,
+                        &r.protocol,
+                        &r.link,
+                        &r.hash,
+                        r.size_bytes,
+                        r.sources,
+                        &r.indexer_name,
+                        true,
+                        &vo_profile,
+                        "es",
+                    )
+                })
+                .filter(|r| !r.is_rejected && r.score >= 20)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        vo_valid_releases.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| b.sources.cmp(&a.sources))
+        });
+        let vo_candidates_count = vo_valid_releases.len();
+
+        let (vo_enabled, vo_after_days) = Self::load_vo_fallback_config(state).await;
+        let next_empty = ag_state
+            .diagnostics
+            .get(&item.id)
+            .map_or(0, |d| d.consecutive_empty_searches)
+            .saturating_add(1);
+        let (vo_likely_untranslated, vo_status_reason) = Self::classify_untranslated_status(
+            &item.title,
+            item.original_title.as_deref(),
+            item.year,
+            item.release_date.as_deref(),
+            item.digital_release_date.as_deref(),
+            next_empty,
+            vo_after_days,
+        );
+
+        if valid_count == 0
+            && vo_candidates_count > 0
+            && !is_upgrade
+            && Self::should_trigger_vo_fallback(
+                vo_enabled,
+                vo_after_days,
+                next_empty,
+                vo_candidates_count,
+                &item.title,
+                item.original_title.as_deref(),
+                item.year,
+                item.release_date.as_deref(),
+                item.digital_release_date.as_deref(),
+                &item.quality_profile,
+            )
+        {
+            if let Some(best_vo) = vo_valid_releases.into_iter().next() {
+                Self::save_state(state, ag_state).await;
+                if let Ok(dl_id) = Self::grab_release(state, &item.id, &best_vo).await {
+                    *ag_state = Self::load_state(state).await;
+                    if let Some(diag) = ag_state.diagnostics.get_mut(&item.id) {
+                        diag.total_candidates = total_candidates;
+                        diag.valid_candidates = vo_candidates_count;
+                        diag.vo_candidates_count = vo_candidates_count;
+                        diag.vo_likely_untranslated = vo_likely_untranslated;
+                        diag.top_rejection_reasons = formatted_reasons;
+                        diag.summary_message = format!(
+                            "Sin español tras {} rondas → Respaldo VO+Subtítulos: '{}' [{} · {} · {} pts]",
+                            next_empty, best_vo.title, best_vo.quality, best_vo.language, best_vo.score
+                        );
+                    }
+                    Self::save_state(state, ag_state).await;
+                    super::emit_autograb_progress(
+                        state,
+                        "grabbed",
+                        &item.title,
+                        &format!(
+                            "Respaldo VO+Subtítulos: '{}' [{} · {} · {} pts · {} fuentes]",
+                            best_vo.title, best_vo.quality, best_vo.language, best_vo.score, best_vo.sources
+                        ),
+                        90,
+                        Some(json!({
+                            "sources": sources_summary,
+                            "protocol": best_vo.protocol,
+                            "release": best_vo.title,
+                            "quality": best_vo.quality,
+                            "language": best_vo.language,
+                            "score": best_vo.score,
+                            "peerSources": best_vo.sources,
+                            "indexerName": best_vo.indexer_name,
+                            "voFallback": true,
+                        })),
+                    );
+                    return Some(json!({
+                        "mediaId": item.id,
+                        "title": item.title,
+                        "release": best_vo.title,
+                        "protocol": best_vo.protocol,
+                        "quality": best_vo.quality,
+                        "language": best_vo.language,
+                        "score": best_vo.score,
+                        "indexerName": best_vo.indexer_name,
+                        "isUpgrade": false,
+                        "voFallback": true,
+                        "downloadId": dl_id
+                    }));
+                }
             }
         }
 
@@ -611,6 +746,8 @@ impl AutoGrabber {
         diag.last_search_ms = now;
         diag.total_candidates = total_candidates;
         diag.valid_candidates = 0;
+        diag.vo_candidates_count = vo_candidates_count;
+        diag.vo_likely_untranslated = vo_likely_untranslated;
         diag.consecutive_empty_searches = diag.consecutive_empty_searches.saturating_add(1);
         diag.next_eligible_search_ms = Self::compute_next_backoff_for_release_ms(
             now,
@@ -629,6 +766,11 @@ impl AutoGrabber {
             diag.last_status = "no_results".to_string();
             diag.summary_message =
                 "0 resultados encontrados en la red Kademlia/Torznab. Reintento programado con Smart Backoff.".to_string();
+        } else if vo_candidates_count > 0 && !is_vo_profile(&item.quality_profile) {
+            diag.last_status = "spanish_unavailable".to_string();
+            diag.summary_message = format!(
+                "{vo_status_reason} ({vo_candidates_count} candidato(s) en Versión Original disponibles para bajar con subtítulos)."
+            );
         } else {
             diag.last_status = "rejected_all".to_string();
             diag.summary_message = format!(
@@ -666,7 +808,9 @@ fn movie_upgrade_rejection_reason(
     if release.sources < MIN_UPGRADE_CONFIRMED_SOURCES {
         return Some("Sin fuentes confirmadas para Upgrade");
     }
-    let is_better_lang = release.language == "Castellano" || release.language == "Dual";
+    let is_better_lang = is_vo_profile(quality_profile)
+        || release.language == "Castellano"
+        || release.language == "Dual";
     let profile_lower = quality_profile.to_lowercase();
     let wants_4k = profile_lower.contains("4k") || profile_lower.contains("2160p");
     let is_acceptable_hd = release.quality == "1080p" || (wants_4k && release.quality == "2160p");

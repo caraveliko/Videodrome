@@ -206,10 +206,16 @@
     if (!popover) return;
 
     const willOpen = !popover.classList.contains('open');
-    const notifPopover = document.getElementById('notifications-popover');
-    const notifBtn = document.getElementById('btn-header-notifications');
-    if (notifPopover) notifPopover.classList.remove('open');
-    if (notifBtn) notifBtn.classList.remove('open');
+    if (typeof window.closeNotificationsPopover === 'function') {
+      window.closeNotificationsPopover();
+    } else {
+      const notifPopover = document.getElementById('notifications-popover');
+      const notifBackdrop = document.getElementById('notifications-drawer-backdrop');
+      const notifBtn = document.getElementById('btn-header-notifications');
+      if (notifPopover) notifPopover.classList.remove('open');
+      if (notifBackdrop) notifBackdrop.classList.remove('open');
+      if (notifBtn) notifBtn.classList.remove('open');
+    }
 
     popover.classList.toggle('open', willOpen);
     if (trigger) {

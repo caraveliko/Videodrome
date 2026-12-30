@@ -2583,7 +2583,7 @@ async function searchSubtitlesForCurrentMedia() {
   const tbody = document.getElementById('subtitles-table-body');
 
   if (msgEl) {
-    msgEl.innerHTML = `<div style="font-size: 1.5rem; margin-bottom:8px;">⏳</div>Buscando en OpenSubtitles (${escapeHtml(lang.toUpperCase())})...`;
+    msgEl.innerHTML = `<div style="font-size: 1.5rem; margin-bottom:8px;">⏳</div>Buscando en proveedores de subtítulos (${escapeHtml(lang.toUpperCase())})...`;
     msgEl.style.display = 'block';
   }
   if (tableEl) tableEl.style.display = 'none';
@@ -2603,7 +2603,7 @@ async function searchSubtitlesForCurrentMedia() {
     if (msgEl) msgEl.style.display = 'none';
 
     if (!candidates || candidates.length === 0) {
-      if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 30px; color: var(--text-muted);">No se encontraron subtítulos en OpenSubtitles para este título en ${escapeHtml(lang.toUpperCase())}.</td></tr>`;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 30px; color: var(--text-muted);">No se encontraron subtítulos para este título en ${escapeHtml(lang.toUpperCase())}.</td></tr>`;
       if (tableEl) tableEl.style.display = 'table';
       return;
     }
@@ -2619,6 +2619,7 @@ async function searchSubtitlesForCurrentMedia() {
             ? '<span class="badge" style="background:rgba(56,189,248,0.14); color:#38bdf8; font-weight:600; font-size:0.75rem;">⚡ IMDb · sincronizable</span>'
             : '<span class="badge" style="background:rgba(255,255,255,0.06); font-size:0.75rem;">📝 Texto · verificar sync</span>';
 
+        const providerBadge = `<span class="badge" style="background:rgba(168,85,247,0.14); color:#c084fc; font-size:0.7rem; margin-left:4px;">${escapeHtml(c.provider || 'opensubtitles')}</span>`;
         const scoreBadge = `<span class="badge badge-dl" style="font-size:0.7rem; margin-left:4px;">${c.score ?? 0} pts</span>`;
         const fpsBadge = c.fpsMilli ? `<span class="badge" style="background:rgba(56,189,248,0.12); color:#38bdf8; font-size:0.7rem; margin-left:4px;">${(c.fpsMilli / 1000).toFixed(3)} fps</span>` : '';
         const variantLabel = c.variant === 'es-ES' ? 'ES (España)' : c.variant;
@@ -2630,7 +2631,7 @@ async function searchSubtitlesForCurrentMedia() {
           <tr class="release-table-row">
             <td>
               <div style="font-weight:600; font-size:0.84rem; word-break:break-all;">${escapeHtml(c.title)}</div>
-              <div style="font-size:0.72rem; color:var(--text-muted);">Calificación: ${c.rating || '0.0'}★ ${scoreBadge}${variantBadge}${fpsBadge}${hiBadge}${autoBadge}</div>
+              <div style="font-size:0.72rem; color:var(--text-muted);">Calificación: ${c.rating || '0.0'}★ ${providerBadge}${scoreBadge}${variantBadge}${fpsBadge}${hiBadge}${autoBadge}</div>
             </td>
             <td><span class="badge" style="font-size:0.75rem;">${escapeHtml(c.language.toUpperCase())}</span></td>
             <td>${matchBadge}</td>
@@ -2660,6 +2661,7 @@ async function downloadSubtitleCandidate(idx) {
   try {
     const payload = {
       mediaId: currentSubtitleMediaId,
+      provider: candidate.provider || 'opensubtitles',
       downloadLink: candidate.download_link || candidate.downloadLink,
       lang: candidate.language || 'es',
       fpsMilli: candidate.fpsMilli || null,
@@ -2724,7 +2726,7 @@ async function triggerAutoSubtitles() {
   const origHtml = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span>⏳</span> <span>Buscando subs...</span>'; }
 
-  startMediaOperation('Buscando subtítulos...', 'Conectando con OpenSubtitles para pistas en español de vídeos sin subs...', '💬');
+  startMediaOperation('Buscando subtítulos...', 'Consultando los proveedores configurados para pistas en español de vídeos sin subs...', '💬');
   updateMediaOperation(35, 'Comprobando películas y capítulos de series completados...');
 
   try {

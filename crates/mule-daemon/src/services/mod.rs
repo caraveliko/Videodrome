@@ -38,6 +38,7 @@ pub mod spanish_trailer;
 pub mod streaming_watcher;
 pub mod subtitles;
 pub mod swarm_coordinator;
+pub mod trakt;
 pub mod updater;
 pub mod upload_budget;
 pub mod upload_queue;

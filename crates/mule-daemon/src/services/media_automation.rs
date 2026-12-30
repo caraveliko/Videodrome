@@ -75,6 +75,39 @@ async fn emit_media_ready_notification(
         )
     };
 
+    let first_dl_id = org_res["organized"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|entry| entry.get("downloadId"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let resolved_media_id = if let Some(ref dl_id) = first_dl_id {
+        let dl_svc = state.downloads.lock().await;
+        let db = dl_svc.db();
+        if let Ok(Some(m)) = db.find_media_by_download_id(dl_id) {
+            Some(m.id)
+        } else if let Ok(Some(ep)) = db.find_episode_by_download_id(dl_id) {
+            Some(ep.media_id)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let mut metadata = serde_json::json!({
+        "organizedCount": titles.len(),
+        "subtitlesCount": sub_count,
+    });
+    if let Some(mid) = resolved_media_id {
+        metadata["mediaId"] = serde_json::json!(mid);
+    }
+    if let Some(dl_id) = first_dl_id {
+        metadata["downloadId"] = serde_json::json!(dl_id);
+    }
+
     let _ = state
         .notifications
         .notify(
@@ -85,10 +118,7 @@ async fn emit_media_ready_notification(
                 category: NotificationCategory::Media,
                 title,
                 body,
-                metadata: Some(serde_json::json!({
-                    "organizedCount": titles.len(),
-                    "subtitlesCount": sub_count,
-                })),
+                metadata: Some(metadata),
                 dedupe_key: None,
                 cooldown_secs: 0,
             },
@@ -96,25 +126,135 @@ async fn emit_media_ready_notification(
         .await;
 }
 
+/// Construye una etiqueta legible de origen a partir del indexador o protocolo de captura.
+fn format_grab_source_label(item: &serde_json::Value) -> Option<String> {
+    let indexer = item["indexerName"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let protocol = item["protocol"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (indexer, protocol) {
+        (Some(idx), Some(proto)) if !idx.eq_ignore_ascii_case(proto) => {
+            Some(format!("vía {idx} ({proto})"))
+        }
+        (Some(idx), _) => Some(format!("vía {idx}")),
+        (None, Some(proto)) => Some(format!("vía {}", proto.to_uppercase())),
+        (None, None) => None,
+    }
+}
+
+/// Formatea los detalles técnicos de un lanzamiento capturado (nombre, calidad, idioma, origen).
+fn format_grab_details_body(item: &serde_json::Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(rel) = item["release"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(rel.to_string());
+    }
+    if let Some(q) = item["quality"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unknown"))
+    {
+        parts.push(q.to_string());
+    }
+    if let Some(lang) = item["language"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unknown"))
+    {
+        parts.push(lang.to_string());
+    }
+    if let Some(src) = format_grab_source_label(item) {
+        parts.push(src);
+    }
+    if parts.is_empty() {
+        "Descarga iniciada automáticamente.".to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
 async fn emit_media_grabbed_notification(state: &AppState, grab_res: &serde_json::Value) {
-    let movies = grab_res["grabbedMovies"]
-        .as_array()
-        .map(|a| a.len())
-        .unwrap_or(0);
-    let eps = grab_res["grabbedEpisodes"]
-        .as_array()
-        .map(|a| a.len())
-        .unwrap_or(0);
-    if movies == 0 && eps == 0 {
+    let empty_vec = Vec::new();
+    let movies = grab_res["grabbedMovies"].as_array().unwrap_or(&empty_vec);
+    let eps = grab_res["grabbedEpisodes"].as_array().unwrap_or(&empty_vec);
+    let total = movies.len() + eps.len();
+    if total == 0 {
         return;
     }
 
-    let mut parts = Vec::new();
-    if movies > 0 {
-        parts.push(format!("{movies} película(s)"));
-    }
-    if eps > 0 {
-        parts.push(format!("{eps} episodio(s)"));
+    let (title, body, primary_item) = if movies.len() == 1 && eps.is_empty() {
+        let m = &movies[0];
+        let media_title = m["title"].as_str().unwrap_or("Película");
+        let is_upgrade = m["isUpgrade"].as_bool().unwrap_or(false);
+        let prefix = if is_upgrade {
+            "Mejora capturada"
+        } else {
+            "Película capturada"
+        };
+        (
+            format!("{prefix}: {media_title}"),
+            format_grab_details_body(m),
+            Some(m),
+        )
+    } else if eps.len() == 1 && movies.is_empty() {
+        let e = &eps[0];
+        let series = e["series"].as_str().unwrap_or("Serie");
+        let season = e["season"].as_u64().unwrap_or(0);
+        let ep_num = e["episode"].as_u64().unwrap_or(0);
+        (
+            format!("Episodio capturado: {series} S{season:02}E{ep_num:02}"),
+            format_grab_details_body(e),
+            Some(e),
+        )
+    } else {
+        let mut summaries = Vec::new();
+        for m in movies.iter().take(3) {
+            let t = m["title"].as_str().unwrap_or("Película");
+            let q = m["quality"].as_str().filter(|s| !s.is_empty());
+            summaries.push(match q {
+                Some(qual) => format!("{t} ({qual})"),
+                None => t.to_string(),
+            });
+        }
+        for e in eps.iter().take(3usize.saturating_sub(summaries.len())) {
+            let s = e["series"].as_str().unwrap_or("Serie");
+            let sn = e["season"].as_u64().unwrap_or(0);
+            let en = e["episode"].as_u64().unwrap_or(0);
+            summaries.push(format!("{s} S{sn:02}E{en:02}"));
+        }
+        let suffix = if total > summaries.len() {
+            format!(" (+{} más)", total - summaries.len())
+        } else {
+            String::new()
+        };
+        let first = movies.first().or_else(|| eps.first());
+        (
+            format!("Auto-captura: {total} título(s) en marcha"),
+            format!("{}{suffix}", summaries.join(", ")),
+            first,
+        )
+    };
+
+    let mut metadata = serde_json::json!({
+        "movies": movies.len(),
+        "episodes": eps.len(),
+    });
+    if let Some(item) = primary_item {
+        if let Some(mid) = item["mediaId"].as_str().filter(|s| !s.is_empty()) {
+            metadata["mediaId"] = serde_json::json!(mid);
+        }
+        if let Some(dl_id) = item["downloadId"].as_str().filter(|s| !s.is_empty()) {
+            metadata["downloadId"] = serde_json::json!(dl_id);
+        }
+        if let Some(q) = item["quality"].as_str().filter(|s| !s.is_empty()) {
+            metadata["quality"] = serde_json::json!(q);
+        }
+        if let Some(idx) = item["indexerName"].as_str().filter(|s| !s.is_empty()) {
+            metadata["indexerName"] = serde_json::json!(idx);
+        }
     }
 
     let _ = state
@@ -125,12 +265,9 @@ async fn emit_media_grabbed_notification(state: &AppState, grab_res: &serde_json
                 kind: NotificationKind::MediaGrabbed,
                 severity: NotificationSeverity::Info,
                 category: NotificationCategory::Media,
-                title: "Auto-captura multimedia iniciada".to_string(),
-                body: format!("Se ha iniciado la descarga de {}.", parts.join(" y ")),
-                metadata: Some(serde_json::json!({
-                    "movies": movies,
-                    "episodes": eps,
-                })),
+                title,
+                body,
+                metadata: Some(metadata),
                 dedupe_key: None,
                 cooldown_secs: 0,
             },

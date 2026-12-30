@@ -8,7 +8,7 @@ use super::naming::MediaServerProfile;
 use crate::state::AppState;
 use mule_core::model::MediaItem;
 
-fn xml_escape(input: &str) -> String {
+pub(crate) fn xml_escape(input: &str) -> String {
     input
         .replace('&', "&amp;")
         .replace('<', "&lt;")

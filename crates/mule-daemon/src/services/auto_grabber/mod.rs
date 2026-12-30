@@ -18,8 +18,9 @@ use crate::services::media_probe::probe_video_file;
 use crate::services::organizer::detect_quality_tag;
 use crate::services::scorer::{
     apply_strict_castilian_filter, castilian_confidence_level, evaluate_release,
-    extract_tv_episode_numbers, matches_release_with_alts, matches_release_with_options,
-    spanish_title_search_variants, strip_trailing_year_suffix, ScoredRelease,
+    extract_tv_episode_numbers, is_language_only_rejection, is_vo_profile,
+    matches_release_with_alts, matches_release_with_options, spanish_title_search_variants,
+    strip_trailing_year_suffix, to_vo_profile, ScoredRelease,
 };
 use crate::state::AppState;
 use mule_core::model::{EpisodeItem, MediaItem};
@@ -98,6 +99,12 @@ pub(super) const FRESH_RELEASE_BACKOFF_STEPS_MS: &[i64] = &[
 pub(super) const FRESH_RELEASE_BACKOFF_WINDOW_DAYS: i64 = 2;
 /// Ventana en días desde el estreno para priorizar títulos recién lanzados frente a antiguos (7 días).
 const RECENT_RELEASE_PRIORITY_DAYS: i64 = 7;
+/// Número mínimo de rondas sin versión en español antes de activar el respaldo automático a VO.
+pub(super) const VO_FALLBACK_MIN_EMPTY_SEARCHES: u32 = 3;
+/// Días por defecto tras el estreno digital antes de considerar que un título no tendrá doblaje al español.
+pub(super) const DEFAULT_VO_FALLBACK_AFTER_DAYS: i64 = 90;
+/// Factor multiplicador de espera cuando el título sí posee traducción española oficial (p. ej. distribuidora asignada).
+const VO_TRANSLATED_TITLE_WAIT_FACTOR: i64 = 2;
 /// Presupuesto máximo de títulos con búsqueda activa por ronda automática para no saturar indexadores.
 const MAX_AUTOGRAB_SEARCHES_PER_ROUND: usize = 12;
 /// Tiempo mínimo entre pasadas reactivas de rellenado de series tras completar o eliminar descargas (90 s).
@@ -835,5 +842,99 @@ impl AutoGrabber {
             "grabbedEpisodes": grabbed_episodes,
             "healedDownloads": []
         })
+    }
+
+    /// Lee la configuración de respaldo automático a Versión Original + Subtítulos desde SQLite.
+    pub(super) async fn load_vo_fallback_config(state: &AppState) -> (bool, i64) {
+        let dl_svc = state.downloads.lock().await;
+        let enabled = dl_svc
+            .get_setting("vo_fallback_enabled")
+            .ok()
+            .flatten()
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let after_days = dl_svc
+            .get_setting("vo_fallback_after_days")
+            .ok()
+            .flatten()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .filter(|&d| d >= 0)
+            .unwrap_or(DEFAULT_VO_FALLBACK_AFTER_DAYS);
+        (enabled, after_days)
+    }
+
+    /// Clasifica si un título sin resultados en español probablemente **nunca** tuvo/tendrá traducción
+    /// frente a uno que simplemente **todavía** no ha salido doblado en España.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn classify_untranslated_status(
+        title: &str,
+        original_title: Option<&str>,
+        year: Option<u32>,
+        release_date: Option<&str>,
+        digital_release_date: Option<&str>,
+        consecutive_empty: u32,
+        after_days: i64,
+    ) -> (bool, &'static str) {
+        let has_spanish_title_translation = original_title
+            .map(str::trim)
+            .filter(|o| !o.is_empty())
+            .is_some_and(|o| !o.eq_ignore_ascii_case(title.trim()));
+
+        let today = time::OffsetDateTime::now_utc().date();
+        let current_year = today.year() as u32;
+        let ref_date = digital_release_date.or(release_date);
+        let days_since = ref_date
+            .and_then(|d| crate::services::media_metadata::days_since_iso_date(Some(d), today));
+
+        let required_days = if has_spanish_title_translation {
+            after_days.saturating_mul(VO_TRANSLATED_TITLE_WAIT_FACTOR)
+        } else {
+            after_days
+        };
+
+        let is_old_enough = match days_since {
+            Some(days) => days >= required_days,
+            None => year.is_some_and(|y| y < current_year) && !has_spanish_title_translation,
+        };
+
+        let likely_untranslated =
+            is_old_enough && consecutive_empty >= VO_FALLBACK_MIN_EMPTY_SEARCHES;
+        let reason = if likely_untranslated {
+            "Sin lanzamiento en español tras el periodo de espera; probable título solo en Versión Original"
+        } else if has_spanish_title_translation {
+            "Título traducido al español pero aún sin ripeo en castellano (estreno o distribución reciente)"
+        } else {
+            "Todavía dentro del margen de espera para posible lanzamiento en español"
+        };
+        (likely_untranslated, reason)
+    }
+
+    /// Determina si procede activar el respaldo automático a Versión Original para un título sin español.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn should_trigger_vo_fallback(
+        vo_enabled: bool,
+        after_days: i64,
+        consecutive_empty: u32,
+        vo_candidates: usize,
+        title: &str,
+        original_title: Option<&str>,
+        year: Option<u32>,
+        release_date: Option<&str>,
+        digital_release_date: Option<&str>,
+        quality_profile: &str,
+    ) -> bool {
+        if !vo_enabled || vo_candidates == 0 || is_vo_profile(quality_profile) {
+            return false;
+        }
+        let (likely_untranslated, _) = Self::classify_untranslated_status(
+            title,
+            original_title,
+            year,
+            release_date,
+            digital_release_date,
+            consecutive_empty,
+            after_days,
+        );
+        likely_untranslated
     }
 }

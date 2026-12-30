@@ -7,6 +7,7 @@ pub mod config;
 #[cfg(feature = "ed2k-loopback")]
 pub mod ed2k;
 pub mod error;
+pub mod installer_seed;
 #[cfg(feature = "lab-loopback")]
 pub mod lab;
 pub mod lock;

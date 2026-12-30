@@ -302,6 +302,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let endpoint = format!("ws://{actual_addr}/rpc");
 
     let mut downloads = DownloadService::new(&db_path, temp_dir)?;
+    mule_daemon::installer_seed::apply_if_present(&data_dir, &mut downloads);
     let initial_download_dir = downloads
         .get_setting("default_download_directory")
         .ok()
